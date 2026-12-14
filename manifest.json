@@ -1,1 +1,9 @@
-
+{
+  "name": "INVICTUS — Student Management",
+  "short_name": "INVICTUS",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#090612",
+  "theme_color": "#7c3aed",
+  "description": "Academics, attendance, marks, timetable, goals, and offline progress tracker for students."
+}
