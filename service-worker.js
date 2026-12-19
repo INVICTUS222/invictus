@@ -1,4 +1,5 @@
-const CACHE_NAME = 'invictus-cache-v2';
+const CACHE_PREFIX = 'invictus-cache-';
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -18,13 +19,15 @@ const APP_SHELL = [
   './apple-touch-icon.png',
 ];
 
+function appShellUrls() {
+  return new Set(APP_SHELL.map((path) => new URL(path, self.registration.scope).href));
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
-      .then(() => self.skipWaiting())
-  );
+  // Do not call skipWaiting() here. If an older INVICTUS page is open, the
+  // new worker waits until those tabs close instead of replacing assets or
+  // forcing a reload while HARI may have unsaved typing.
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
 });
 
 self.addEventListener('activate', (event) => {
@@ -34,7 +37,10 @@ self.addEventListener('activate', (event) => {
       .then((cacheNames) =>
         Promise.all(
           cacheNames
-            .filter((cacheName) => cacheName !== CACHE_NAME)
+            .filter(
+              (cacheName) =>
+                cacheName.startsWith(CACHE_PREFIX) && cacheName !== CACHE_NAME
+            )
             .map((cacheName) => caches.delete(cacheName))
         )
       )
@@ -43,6 +49,8 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
+  // Reserved for a future explicit, user-approved update action. The page
+  // does not send this automatically.
   if (event.data?.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
@@ -88,12 +96,23 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  const scopeUrl = new URL(self.registration.scope);
+
+  // GitHub Pages project sites share an origin with other projects. Only
+  // handle requests inside this app's own scope, such as /invictus/.
+  if (url.origin !== scopeUrl.origin || !url.pathname.startsWith(scopeUrl.pathname)) {
+    return;
+  }
 
   if (request.mode === 'navigate') {
     event.respondWith(networkFirst(request));
     return;
   }
+
+  // Cache only the known INVICTUS app-shell files. Other same-origin
+  // requests are left to the browser and are not stored by INVICTUS.
+  const shellUrl = new URL(url.pathname, scopeUrl.origin).href;
+  if (!appShellUrls().has(shellUrl)) return;
 
   event.respondWith(staleWhileRevalidate(request));
 });

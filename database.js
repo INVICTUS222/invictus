@@ -2,7 +2,7 @@ const INVICTUS_STORAGE_KEY = 'invictus_vanilla_db_v1';
 
 const DEFAULT_INVICTUS_DB = {
   profile: {
-    name: 'Matt',
+    name: 'HARI',
     classDivision: 'Class 11 · FYJC',
     institution: 'KES Shroff College',
     academicYear: '2026–27',
@@ -14,7 +14,7 @@ const DEFAULT_INVICTUS_DB = {
     darkMode: true,
     remindersEnabled: true,
   },
-  streakDays: 9,
+  streakDays: 0,
   completedPomodoros: 14,
   points: 1240,
   subjects: [
@@ -85,10 +85,7 @@ const DEFAULT_INVICTUS_DB = {
     { id: 'g1', title: 'Complete 85% Term Syllabus', current: 72, target: 85 },
     { id: 'g2', title: '25 Study Hours This Month', current: 18, target: 25 },
   ],
-  notifications: [
-    { id: 'n1', text: 'Economics assignment due tomorrow', read: false },
-    { id: 'n2', text: 'Overall attendance is above 85%', read: false },
-  ],
+  notifications: [],
 };
 
 function loadInvictusDb() {
