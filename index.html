@@ -1,0 +1,100 @@
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#090612" />
+    <meta name="description" content="INVICTUS is HARI’s personal life-management and student productivity app for academics, planning, habits and goals." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="INVICTUS" />
+    <title>INVICTUS — Personal Life Management</title>
+    <link rel="manifest" href="manifest.json" />
+    <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="responsive.css" />
+  </head>
+  <body class="invictus-dark">
+    <div class="app-shell">
+      <header class="top-header">
+        <div class="brand-row">
+          <div class="brand-badge">IN</div>
+          <div>
+            <p class="brand-kicker" id="boardLabel">Maharashtra State Board / HSC</p>
+            <h1 class="brand-title" id="welcomeTitle">Hello, Matt!</h1>
+          </div>
+        </div>
+        <div class="header-actions">
+          <span class="streak-pill" id="streakPill">9d streak</span>
+          <button type="button" class="icon-btn" id="alertsBtn" aria-label="Notifications">
+            Alerts <span class="badge-dot" id="unreadBadge">2</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="alerts-panel hidden" id="alertsPanel"></section>
+
+      <main id="viewContainer" class="view-container"></main>
+
+      <nav class="bottom-nav" aria-label="Main navigation">
+        <button type="button" class="nav-btn active" data-tab="home">Home</button>
+        <button type="button" class="nav-btn" data-tab="academics">Academics</button>
+        <button type="button" class="nav-btn" data-tab="planner">Planner</button>
+        <button type="button" class="nav-btn" data-tab="progress">Progress</button>
+        <button type="button" class="nav-btn" data-tab="goals">Goals</button>
+        <button type="button" class="nav-btn" data-tab="profile">Profile</button>
+      </nav>
+    </div>
+
+    <script src="database.js"></script>
+    <script src="calculations.js"></script>
+    <script src="attendance.js"></script>
+    <script src="marks.js"></script>
+    <script src="planner.js"></script>
+    <script src="settings.js"></script>
+    <script src="app.js"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        let refreshing = false;
+
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!hadController || refreshing) return;
+          refreshing = true;
+          window.location.reload();
+        });
+
+        window.addEventListener('load', async () => {
+          try {
+            const registration = await navigator.serviceWorker.register('./service-worker.js', {
+              scope: './',
+              updateViaCache: 'none',
+            });
+
+            const activateWaitingWorker = () => {
+              if (registration.waiting && navigator.serviceWorker.controller) {
+                registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+              }
+            };
+
+            activateWaitingWorker();
+            registration.addEventListener('updatefound', () => {
+              const installingWorker = registration.installing;
+              if (!installingWorker) return;
+              installingWorker.addEventListener('statechange', () => {
+                if (installingWorker.state === 'installed') activateWaitingWorker();
+              });
+            });
+
+            await registration.update();
+          } catch (error) {
+            console.warn('INVICTUS offline setup could not start:', error);
+          }
+        });
+      }
+    </script>
+  </body>
+</html>
