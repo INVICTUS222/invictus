@@ -5,7 +5,8 @@
 // Honesty rules:
 // - A streak day is a real dated record: a task/homework/deadline with a
 //   saved completion date, a note on its saved date (daily-note date,
-//   otherwise its creation date), or a "present" attendance record.
+//   otherwise its creation date), a "present" attendance record, a
+//   dated focus session (Step 10), or a habit check-in (Step 10).
 //   Absent/cancelled attendance and future-dated records do not count.
 //   The old stored streakDays counter is never used: it had no dates
 //   behind it and was never updated, so the streak is computed here.
@@ -195,6 +196,12 @@ function goalActivitySources(state, todayKey) {
   (state?.attendanceRecords || []).forEach((record) => {
     if (record.status === 'present') add(record.date, 'attendance');
   });
+  (state?.focusSessions || []).forEach((session) => {
+    if (session.mode === 'focus') add(session.date, 'focus');
+  });
+  (state?.habits || []).forEach((habit) => {
+    (habit.checkIns || []).forEach((dateKey) => add(dateKey, 'habit'));
+  });
   return byDate;
 }
 
@@ -224,8 +231,9 @@ function goalStreaks(state, todayKey) {
     lastActiveDate: dates.length ? dates[dates.length - 1] : null,
     todayActive: byDate.has(todayKey),
     todaySources: [...(byDate.get(todayKey) || [])],
-    definition: 'An active day has a dated completion, a note, or a ' +
-      '“present” attendance record. Absent/cancelled days do not count.',
+    definition: 'An active day has a dated completion, a note, a ' +
+      '“present” attendance record, a focus session, or a habit ' +
+      'check-in. Absent/cancelled days do not count.',
   };
 }
 

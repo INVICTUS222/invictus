@@ -4,9 +4,10 @@
 // the saved streak/Pomodoro/XP counters.
 //
 // Honesty rules:
-// - Pomodoro sessions are NOT stored with dates — only a total counter
-//   (state.completedPomodoros). Nothing here invents focus time or a
-//   focus distribution; the donut shows where completed work went.
+// - Dated focus sessions exist from Step 10 (life.js owns study time
+//   and the focus score). The donut still shows where completed work
+//   went — it is a completion distribution, not focus time — and the
+//   old undated Pomodoro counter never adds minutes anywhere.
 // - A task marked done without a saved completedAt date counts in
 //   all-time totals but is never placed on a guessed day/week/month.
 // - Legacy free-text due values are never treated as real dates.
@@ -103,7 +104,8 @@ function analyticsCompletionsInRange(state, range) {
 }
 
 // Activity days: a dated completion, a note (daily-note date, else its
-// saved creation date) or a dated assessment. Definition is shown in UI.
+// saved creation date), a dated assessment, a dated focus session or
+// a habit check-in. Definition is shown in UI.
 function analyticsActivityDateKeys(state, range) {
   const keys = new Set();
   analyticsCompletionsInRange(state, range).forEach((entry) => keys.add(entry.dateKey));
@@ -117,6 +119,17 @@ function analyticsActivityDateKeys(state, range) {
     (subject.marks || []).forEach((mark) => {
       const key = getAssessmentDateKey(mark);
       if (analyticsInRange(key, range) && key <= range.elapsedEnd) keys.add(key);
+    });
+  });
+  (state?.focusSessions || []).forEach((session) => {
+    if (session.mode === 'focus' && analyticsInRange(session.date, range) &&
+        session.date <= range.elapsedEnd) keys.add(session.date);
+  });
+  (state?.habits || []).forEach((habit) => {
+    (habit.checkIns || []).forEach((dateKey) => {
+      if (analyticsInRange(dateKey, range) && dateKey <= range.elapsedEnd) {
+        keys.add(dateKey);
+      }
     });
   });
   return keys;
@@ -330,7 +343,7 @@ function analyticsInsights(state, period, todayKey) {
   if (summary.elapsedDays > 1 || range.period !== 'day') {
     insights.push({
       title: `Active on ${summary.activeDays} of ${summary.elapsedDays} day${summary.elapsedDays === 1 ? '' : 's'}`,
-      reason: 'An active day has a dated completion, a note, or a dated assessment. ' +
+      reason: 'An active day has a dated completion, a note, a dated assessment, a focus session, or a habit check-in. ' +
         `${summary.completedDays} of those day${summary.completedDays === 1 ? '' : 's'} had a completion.`,
     });
   }

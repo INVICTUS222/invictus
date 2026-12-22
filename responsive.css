@@ -64,3 +64,10 @@
   .badge-grid { grid-template-columns: 1fr; }
   .goals-save { width: 100%; }
 }
+
+@media (max-width: 380px) {
+  .life-timer-ring { width: 164px; height: 164px; }
+  .life-timer-ring span { font-size: 34px; }
+  .life-week { margin-left: 0; flex-wrap: wrap; }
+  .life-timer-actions .btn-primary, .life-timer-actions .btn-secondary { flex: 1; }
+}

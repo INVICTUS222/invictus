@@ -27,6 +27,9 @@ const DEFAULT_INVICTUS_DB = {
   goals: [],
   notes: [],
   notifications: [],
+  focusSessions: [],
+  habits: [],
+  expenses: [],
 };
 
 
@@ -45,8 +48,13 @@ const INVICTUS_DB_NAME = 'invictus-db';
 // Step 9 adds no store and no version bump: goal targetDate and the
 // once-only xpAwarded flags are optional fields inside existing
 // records, normalised on load/import so older data/exports keep working.
-const INVICTUS_DB_VERSION = 3;
-const INVICTUS_SCHEMA_VERSION = 3;
+// Step 10: version 4 only adds focusSessions, habits and expenses
+// stores. The upgrade never clears or rewrites existing stores, so
+// all Step 1-9 data (including the undated completedPomodoros counter
+// and XP total) is preserved exactly. Journal entries reuse the
+// existing daily notes, so they need no new store.
+const INVICTUS_DB_VERSION = 4;
+const INVICTUS_SCHEMA_VERSION = 4;
 const INVICTUS_DATA_STORES = [
   'settings',
   'subjects',
@@ -59,6 +67,9 @@ const INVICTUS_DATA_STORES = [
   'goals',
   'notes',
   'notifications',
+  'focusSessions',
+  'habits',
+  'expenses',
 ];
 const INVICTUS_ALL_STORES = ['meta', ...INVICTUS_DATA_STORES];
 const INVICTUS_MAX_STRING_LENGTH = 10000;
@@ -245,6 +256,12 @@ function invictusValidateSettings(snapshot, errors) {
       if (typeof preferences[field] !== 'boolean') {
         errors.push(`Preference ${field} must be true or false.`);
       }
+    }
+    if (preferences.budgetMonthlyLimit !== null &&
+        preferences.budgetMonthlyLimit !== undefined &&
+        (!Number.isFinite(preferences.budgetMonthlyLimit) ||
+         preferences.budgetMonthlyLimit <= 0)) {
+      errors.push('Preference budgetMonthlyLimit must be above zero, or not set.');
     }
   }
 
@@ -534,6 +551,87 @@ function invictusValidateSnapshot(snapshot) {
     }
   }
 
+  for (const session of snapshot.focusSessions) {
+    optionalSubject('focusSessions', session);
+    if (!['focus', 'shortBreak', 'longBreak'].includes(session.mode)) {
+      errors.push(`Focus session "${session.id}" has an invalid mode.`);
+    }
+    if (!['completed', 'partial'].includes(session.status)) {
+      errors.push(`Focus session "${session.id}" has an invalid status.`);
+    }
+    if (typeof session.label !== 'string') {
+      errors.push(`Focus session "${session.id}" label must be text.`);
+    }
+    if (!Number.isFinite(session.plannedSeconds) ||
+        session.plannedSeconds < 60 || session.plannedSeconds > 10800) {
+      errors.push(`Focus session "${session.id}" has an invalid planned duration.`);
+    }
+    if (!Number.isFinite(session.durationSeconds) ||
+        session.durationSeconds <= 0 ||
+        session.durationSeconds > session.plannedSeconds) {
+      errors.push(`Focus session "${session.id}" has an invalid duration.`);
+    }
+    if (session.mode !== 'focus' && session.plannedSeconds > 3600) {
+      errors.push(`Focus session "${session.id}" break is longer than 60 minutes.`);
+    }
+    if (!invictusValidDateString(session.date)) {
+      errors.push(`Focus session "${session.id}" must have a valid date.`);
+    }
+    for (const field of ['startedAt', 'endedAt']) {
+      if (session[field] !== null && session[field] !== undefined &&
+          !invictusValidDateTime(session[field])) {
+        errors.push(`Focus session "${session.id}" has an invalid ${field}.`);
+      }
+    }
+    if (session.xpAwarded !== null && session.xpAwarded !== undefined &&
+        typeof session.xpAwarded !== 'boolean') {
+      errors.push(`Focus session "${session.id}" xpAwarded must be true or false.`);
+    }
+  }
+
+  for (const habit of snapshot.habits) {
+    if (!invictusCleanString(habit.title)) {
+      errors.push(`Habit "${habit.id}" is missing a title.`);
+    }
+    if (typeof habit.note !== 'string') {
+      errors.push(`Habit "${habit.id}" note must be text.`);
+    }
+    if (!Number.isInteger(habit.targetDaysPerWeek) ||
+        habit.targetDaysPerWeek < 1 || habit.targetDaysPerWeek > 7) {
+      errors.push(`Habit "${habit.id}" target must be 1-7 days a week.`);
+    }
+    if (typeof habit.archived !== 'boolean') {
+      errors.push(`Habit "${habit.id}" archived must be true or false.`);
+    }
+    if (!Array.isArray(habit.checkIns) ||
+        habit.checkIns.some((dateKey) => !invictusValidDateString(dateKey))) {
+      errors.push(`Habit "${habit.id}" check-ins must be valid dates.`);
+    } else if (new Set(habit.checkIns).size !== habit.checkIns.length) {
+      errors.push(`Habit "${habit.id}" has duplicate check-in dates.`);
+    }
+  }
+
+  for (const expense of snapshot.expenses) {
+    if (!['expense', 'income'].includes(expense.kind)) {
+      errors.push(`Expense "${expense.id}" has an invalid kind.`);
+    }
+    if (!invictusCleanString(expense.title)) {
+      errors.push(`Expense "${expense.id}" is missing a title.`);
+    }
+    if (!Number.isFinite(expense.amount) || expense.amount <= 0) {
+      errors.push(`Expense "${expense.id}" amount must be above zero.`);
+    }
+    if (!invictusCleanString(expense.category)) {
+      errors.push(`Expense "${expense.id}" is missing a category.`);
+    }
+    if (!invictusValidDateString(expense.date)) {
+      errors.push(`Expense "${expense.id}" must have a valid date.`);
+    }
+    if (typeof expense.note !== 'string') {
+      errors.push(`Expense "${expense.id}" note must be text.`);
+    }
+  }
+
   for (const notification of snapshot.notifications) {
     if (typeof notification.text !== 'string') {
       errors.push(`Notification "${notification.id}" text must be text.`);
@@ -675,6 +773,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     'profile', 'preferences', 'streakDays', 'completedPomodoros', 'points',
     'subjects', 'timetable', 'homework', 'events', 'goals', 'notes', 'notifications',
     'attendanceRecords', 'legacyArchive',
+    'focusSessions', 'habits', 'expenses',
   ]);
   const unknownTopLevel = {};
   for (const [key, value] of Object.entries(input)) {
@@ -697,6 +796,15 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
   const attendanceInput = invictusRequireArray(
     input, 'attendanceRecords', errors, { optional: true }
   );
+  // Life records arrived in Step 10; older state/exports have none,
+  // which honestly means zero sessions/habits/expenses.
+  const focusSessionsInput = invictusRequireArray(
+    input, 'focusSessions', errors, { optional: true }
+  );
+  const habitsInput = invictusRequireArray(input, 'habits', errors, { optional: true });
+  const expensesInput = invictusRequireArray(
+    input, 'expenses', errors, { optional: true }
+  );
 
   const profile = {
     ...invictusClone(profileInput),
@@ -718,6 +826,18 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
   if (preferences.darkMode === undefined) errors.push('preferences.darkMode is missing.');
   if (preferences.remindersEnabled === undefined) {
     errors.push('preferences.remindersEnabled is missing.');
+  }
+  if (preferences.budgetMonthlyLimit !== null &&
+      preferences.budgetMonthlyLimit !== undefined) {
+    preferences.budgetMonthlyLimit = invictusStrictNumber(
+      preferencesInput, 'budgetMonthlyLimit', 'preferences', errors,
+      { fallback: null, min: 0 }
+    );
+    if (preferences.budgetMonthlyLimit === 0) {
+      errors.push('preferences.budgetMonthlyLimit must be above zero, or not set.');
+    }
+  } else {
+    preferences.budgetMonthlyLimit = null;
   }
   const progress = {
     streakDays: invictusStrictNumber(input, 'streakDays', 'data', errors, { required: true, fallback: 0, min: 0 }),
@@ -1068,6 +1188,119 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     };
   }).filter(Boolean);
 
+  const focusSessionIds = new Set();
+  snapshot.focusSessions = focusSessionsInput.map((session, index) => {
+    const path = `focusSessions[${index}]`;
+    if (!invictusIsObject(session)) return null;
+    const mode = invictusHasOwn(session, 'mode') && session.mode !== null
+      ? session.mode : 'focus';
+    if (!['focus', 'shortBreak', 'longBreak'].includes(mode)) {
+      errors.push(`${path}.mode is invalid.`);
+    }
+    const status = invictusHasOwn(session, 'status') && session.status !== null
+      ? session.status : 'completed';
+    if (!['completed', 'partial'].includes(status)) {
+      errors.push(`${path}.status is invalid.`);
+    }
+    if (invictusHasOwn(session, 'xpAwarded') && session.xpAwarded !== null &&
+        typeof session.xpAwarded !== 'boolean') {
+      errors.push(`${path}.xpAwarded must be true or false.`);
+    }
+    return {
+      ...invictusClone(session),
+      id: invictusRecordId(session, 'focus', path, errors, warnings,
+        focusSessionIds, { remapDuplicates: true }),
+      mode: ['focus', 'shortBreak', 'longBreak'].includes(mode) ? mode : 'focus',
+      status: ['completed', 'partial'].includes(status) ? status : 'completed',
+      label: invictusStrictString(session, 'label', path, errors, { fallback: '' }),
+      subjectId: session.subjectId === null || session.subjectId === undefined
+        ? null
+        : invictusStrictString(session, 'subjectId', path, errors, { fallback: '' }) || null,
+      plannedSeconds: invictusStrictNumber(session, 'plannedSeconds', path, errors, {
+        required: true, fallback: 1500, min: 0,
+      }),
+      durationSeconds: invictusStrictNumber(session, 'durationSeconds', path, errors, {
+        required: true, fallback: 0, min: 0,
+      }),
+      startedAt: session.startedAt ?? null,
+      endedAt: session.endedAt ?? null,
+      date: invictusStrictString(session, 'date', path, errors,
+        { required: true, fallback: '' }),
+      // A completed focus session in saved data already earned its XP
+      // and Pomodoro count when it was recorded; importing it must
+      // never award them again.
+      xpAwarded: session.xpAwarded === true ||
+        (mode === 'focus' && status === 'completed'),
+      createdAt: session.createdAt || session.endedAt || now,
+      updatedAt: session.updatedAt || session.endedAt || session.createdAt || now,
+    };
+  }).filter(Boolean);
+
+  const habitIds = new Set();
+  snapshot.habits = habitsInput.map((habit, index) => {
+    const path = `habits[${index}]`;
+    if (!invictusIsObject(habit)) return null;
+    if (invictusHasOwn(habit, 'checkIns') && habit.checkIns !== null &&
+        !Array.isArray(habit.checkIns)) {
+      errors.push(`${path}.checkIns must be a list.`);
+    }
+    if (invictusHasOwn(habit, 'archived') && habit.archived !== null &&
+        typeof habit.archived !== 'boolean') {
+      errors.push(`${path}.archived must be true or false.`);
+    }
+    const target = invictusHasOwn(habit, 'targetDaysPerWeek') &&
+        habit.targetDaysPerWeek !== null ? habit.targetDaysPerWeek : 7;
+    if (!Number.isInteger(target) || target < 1 || target > 7) {
+      errors.push(`${path}.targetDaysPerWeek must be 1-7.`);
+    }
+    return {
+      ...invictusClone(habit),
+      id: invictusRecordId(habit, 'habit', path, errors, warnings, habitIds, {
+        remapDuplicates: true,
+      }),
+      title: invictusStrictString(habit, 'title', path, errors,
+        { required: true, fallback: '' }),
+      note: invictusStrictString(habit, 'note', path, errors, { fallback: '' }),
+      targetDaysPerWeek: Number.isInteger(target) && target >= 1 && target <= 7
+        ? target : 7,
+      checkIns: [...new Set((Array.isArray(habit.checkIns) ? habit.checkIns : [])
+        .filter((dateKey) => typeof dateKey === 'string'))].sort(),
+      archived: habit.archived === true,
+      createdAt: habit.createdAt || now,
+      updatedAt: habit.updatedAt || habit.createdAt || now,
+    };
+  }).filter(Boolean);
+
+  const expenseIds = new Set();
+  snapshot.expenses = expensesInput.map((expense, index) => {
+    const path = `expenses[${index}]`;
+    if (!invictusIsObject(expense)) return null;
+    const kind = invictusHasOwn(expense, 'kind') && expense.kind !== null
+      ? expense.kind : 'expense';
+    if (!['expense', 'income'].includes(kind)) {
+      errors.push(`${path}.kind is invalid.`);
+    }
+    return {
+      ...invictusClone(expense),
+      id: invictusRecordId(expense, 'expense', path, errors, warnings, expenseIds, {
+        remapDuplicates: true,
+      }),
+      kind: ['expense', 'income'].includes(kind) ? kind : 'expense',
+      title: invictusStrictString(expense, 'title', path, errors,
+        { required: true, fallback: '' }),
+      amount: invictusStrictNumber(expense, 'amount', path, errors, {
+        required: true, fallback: 0, min: 0,
+      }),
+      category: invictusStrictString(expense, 'category', path, errors,
+        { required: true, fallback: '' }),
+      date: invictusStrictString(expense, 'date', path, errors,
+        { required: true, fallback: '' }),
+      note: invictusStrictString(expense, 'note', path, errors, { fallback: '' }),
+      createdAt: expense.createdAt || now,
+      updatedAt: expense.updatedAt || expense.createdAt || now,
+    };
+  }).filter(Boolean);
+
   if (errors.length) throw invictusConversionError([...new Set(errors)]);
   const ordered = invictusWithSortOrder(snapshot);
   const validationErrors = invictusValidateSnapshot(ordered);
@@ -1138,6 +1371,16 @@ function invictusSnapshotToLegacyState(snapshot) {
       .map(({ sortOrder, ...note }) => invictusClone(note)),
     notifications: invictusSortRecords(snapshot.notifications)
       .map(({ sortOrder, ...notification }) => invictusClone(notification)),
+    focusSessions: invictusSortRecords(snapshot.focusSessions)
+      .map(({ sortOrder, ...session }) => ({
+        ...invictusClone(session),
+        xpAwarded: session.xpAwarded === true ||
+          (session.mode === 'focus' && session.status === 'completed'),
+      })),
+    habits: invictusSortRecords(snapshot.habits)
+      .map(({ sortOrder, ...habit }) => invictusClone(habit)),
+    expenses: invictusSortRecords(snapshot.expenses)
+      .map(({ sortOrder, ...expense }) => invictusClone(expense)),
   };
   if (settings.legacyArchive) state.legacyArchive = invictusClone(settings.legacyArchive);
   const unknown = settings.legacyArchive?.unknownTopLevel;
@@ -1158,10 +1401,12 @@ function invictusNormalizeImportedSnapshot(input) {
   const snapshot = invictusEmptySnapshot();
   for (const store of INVICTUS_DATA_STORES) {
     if (!Array.isArray(input[store])) {
-      // Backups/rollbacks from before Step 7 have no notes list; that
-      // honestly means zero notes, not corrupt data.
-      if (store === 'notes' && !invictusHasOwn(input, store)) {
-        snapshot.notes = [];
+      // Backups/rollbacks from before Step 7 have no notes list, and
+      // from before Step 10 have no life lists; that honestly means
+      // zero of those records, not corrupt data.
+      if (['notes', 'focusSessions', 'habits', 'expenses'].includes(store) &&
+          !invictusHasOwn(input, store)) {
+        snapshot[store] = [];
       } else {
         errors.push(`Imported data is missing the ${store} list.`);
       }
@@ -1201,6 +1446,37 @@ function invictusNormalizeImportedSnapshot(input) {
     date: note.date ?? null,
     subjectId: note.subjectId ?? null,
   } : note);
+  snapshot.focusSessions = snapshot.focusSessions.map((session) =>
+    invictusIsObject(session) ? {
+      ...session,
+      mode: session.mode ?? 'focus',
+      status: session.status ?? 'completed',
+      label: typeof session.label === 'string' ? session.label : '',
+      subjectId: session.subjectId ?? null,
+      startedAt: session.startedAt ?? null,
+      endedAt: session.endedAt ?? null,
+      xpAwarded: session.xpAwarded ??
+        ((session.mode ?? 'focus') === 'focus' &&
+         (session.status ?? 'completed') === 'completed'),
+    } : session);
+  snapshot.habits = snapshot.habits.map((habit) => invictusIsObject(habit) ? {
+    ...habit,
+    note: typeof habit.note === 'string' ? habit.note : '',
+    targetDaysPerWeek: habit.targetDaysPerWeek ?? 7,
+    checkIns: Array.isArray(habit.checkIns)
+      ? [...new Set(habit.checkIns)].sort() : habit.checkIns,
+    archived: habit.archived === true,
+  } : habit);
+  snapshot.expenses = snapshot.expenses.map((expense) =>
+    invictusIsObject(expense) ? {
+      ...expense,
+      kind: expense.kind ?? 'expense',
+      note: typeof expense.note === 'string' ? expense.note : '',
+    } : expense);
+  snapshot.settings = snapshot.settings.map((setting) =>
+    setting.id === 'preferences' && invictusIsObject(setting.value)
+      ? { ...setting, value: { budgetMonthlyLimit: null, ...setting.value } }
+      : setting);
   if (errors.length) throw invictusConversionError(errors);
   snapshot.subjects = snapshot.subjects.map((subject) => invictusIsObject(subject) ? {
     ...subject,
@@ -1276,6 +1552,9 @@ function invictusOpenDb() {
       createStore('goals');
       createStore('notes', [['date', 'date'], ['updatedAt', 'updatedAt']]);
       createStore('notifications', [], ['read']);
+      createStore('focusSessions', [['date', 'date'], ['subjectId', 'subjectId']]);
+      createStore('habits');
+      createStore('expenses', [['date', 'date']]);
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -1726,6 +2005,8 @@ const invictusSubjectsApi = {
         tasksUnlinked: draft.tasks.filter((item) => item.subjectId === id).length,
         timetableEntriesUnlinked: draft.timetableEntries.filter((item) => item.subjectId === id).length,
         notesUnlinked: draft.notes.filter((item) => item.subjectId === id).length,
+        focusSessionsUnlinked: draft.focusSessions
+          .filter((item) => item.subjectId === id).length,
       };
       draft.subjects = draft.subjects.filter((item) => item.id !== id);
       draft.assessments = draft.assessments.filter((item) => item.subjectId !== id);
@@ -1740,6 +2021,10 @@ const invictusSubjectsApi = {
       draft.notes = draft.notes.map((note) => note.subjectId === id
         ? { ...note, subjectId: null, updatedAt: invictusNow() }
         : note);
+      draft.focusSessions = draft.focusSessions.map((session) =>
+        session.subjectId === id
+          ? { ...session, subjectId: null, updatedAt: invictusNow() }
+          : session);
       return { subject: invictusClone(subject), counts };
     });
     return result;
@@ -1790,7 +2075,7 @@ function invictusPreviewImportData(data) {
     let snapshot;
     let warnings = [];
     if (data.app === 'INVICTUS' && invictusIsObject(data.data)) {
-      if (![2, INVICTUS_SCHEMA_VERSION].includes(data.schemaVersion)) {
+      if (![2, 3, INVICTUS_SCHEMA_VERSION].includes(data.schemaVersion)) {
         throw invictusConversionError([
           `Unsupported INVICTUS schema version "${data.schemaVersion}".`,
         ]);
@@ -1866,6 +2151,12 @@ const InvictusDB = {
     if (!invictusHasOwn(state, 'notes')) {
       // A state object from before Step 7 must not wipe saved notes.
       converted.snapshot.notes = invictusClone(current.snapshot.notes);
+    }
+    for (const store of ['focusSessions', 'habits', 'expenses']) {
+      if (!invictusHasOwn(state, store)) {
+        // A state object from before Step 10 must not wipe life data.
+        converted.snapshot[store] = invictusClone(current.snapshot[store]);
+      }
     }
     const archive = current.snapshot.settings.find((setting) => setting.id === 'legacyArchive');
     if (archive && !converted.snapshot.settings.some((setting) => setting.id === 'legacyArchive')) {
@@ -1946,6 +2237,31 @@ const InvictusDB = {
     },
   },
   notifications: invictusCrud('notifications', 'Notification', 'notification'),
+  focusSessions: invictusCrud('focusSessions', 'Focus session', 'focus', (record) => ({
+    ...record,
+    mode: record.mode ?? 'focus',
+    status: record.status ?? 'completed',
+    label: typeof record.label === 'string' ? record.label : '',
+    subjectId: record.subjectId ?? null,
+    startedAt: record.startedAt ?? null,
+    endedAt: record.endedAt ?? null,
+    xpAwarded: record.xpAwarded ??
+      ((record.mode ?? 'focus') === 'focus' &&
+       (record.status ?? 'completed') === 'completed'),
+  })),
+  habits: invictusCrud('habits', 'Habit', 'habit', (record) => ({
+    ...record,
+    note: typeof record.note === 'string' ? record.note : '',
+    targetDaysPerWeek: record.targetDaysPerWeek ?? 7,
+    checkIns: Array.isArray(record.checkIns)
+      ? [...new Set(record.checkIns)].sort() : [],
+    archived: record.archived === true,
+  })),
+  expenses: invictusCrud('expenses', 'Expense', 'expense', (record) => ({
+    ...record,
+    kind: record.kind ?? 'expense',
+    note: typeof record.note === 'string' ? record.note : '',
+  })),
   settings: {
     async get() {
       const snapshot = await invictusLoadSnapshot();

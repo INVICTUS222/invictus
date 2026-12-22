@@ -266,7 +266,7 @@ body {
   width: 100%;
   max-width: 440px;
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 4px;
   padding: 8px 6px;
   background: var(--bg-surface);
@@ -280,9 +280,11 @@ body {
   border: none;
   border-radius: 12px;
   padding: 8px 2px;
-  font-size: 9px;
-  letter-spacing: -.02em;
+  font-size: 8.5px;
+  letter-spacing: -.03em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 600;
   cursor: pointer;
 }
@@ -522,3 +524,39 @@ body.invictus-light .analytics-table-wrap summary { color: var(--accent); }
 .badge-card.is-locked .badge-medal { background: rgba(168,85,247,.22); color: var(--text-muted); }
 .badge-card strong { display: block; font-size: 13px; overflow-wrap: anywhere; }
 .badge-card small { display: block; color: var(--text-muted); font-size: 11px; line-height: 1.45; margin-top: 3px; overflow-wrap: anywhere; }
+
+/* Step 10 — Life + focus (original INVICTUS purple/black glass) */
+.life-hero { background: linear-gradient(155deg, rgba(217,70,239,.34), rgba(76,29,149,.55) 55%, var(--bg-surface)); }
+.life-note { margin: 10px 0 0; line-height: 1.5; }
+.life-timer-card { background: linear-gradient(170deg, rgba(124,58,237,.30), var(--bg-surface) 62%); }
+.life-timer-ring { --ring: 0; width: 190px; height: 190px; margin: 16px auto; border-radius: 50%; display: grid; place-content: center; text-align: center; position: relative; background: conic-gradient(#e879f9 calc(var(--ring) * 1%), rgba(168,85,247,.18) 0); box-shadow: 0 18px 42px rgba(168,85,247,.30); }
+.life-timer-ring::before { content: ""; position: absolute; inset: 12px; border-radius: 50%; background: linear-gradient(155deg, #5b21b6, #1e103f 72%); }
+.life-timer-ring span { position: relative; color: #fff; font-size: 40px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.life-timer-ring small { position: relative; color: rgba(255,255,255,.82); font-size: 11px; font-weight: 700; margin-top: 2px; }
+.life-timer-actions { justify-content: center; margin-top: 4px; }
+.life-timer-actions .btn-primary { padding: 12px 26px; border-radius: 999px; background: linear-gradient(135deg,#ffffff,#e9d5ff); color: #4c1d95; }
+.life-timer-actions .btn-secondary { padding: 12px 18px; border-radius: 999px; }
+.interval-tab:disabled { opacity: .45; cursor: default; }
+.life-habit-list, .life-expense-list { margin-top: 14px; display: grid; gap: 10px; }
+.life-habit { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 18px; padding: 13px; }
+.life-habit.is-archived { opacity: .65; }
+.life-habit-head { display: flex; align-items: flex-start; gap: 10px; }
+.life-habit-main { flex: 1; min-width: 0; }
+.life-habit-main strong { font-size: 13px; overflow-wrap: anywhere; }
+.life-habit-main .muted { margin: 4px 0 0; line-height: 1.45; }
+.todo-check.is-done { background: linear-gradient(140deg,#a855f7,#6d28d9); border-color: transparent; }
+.life-week { display: flex; gap: 6px; margin: 11px 0 0 34px; }
+.life-day { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 800; color: var(--text-muted); background: rgba(124,58,237,.14); border: 1px solid var(--border-subtle); }
+.life-day.is-done { background: linear-gradient(140deg,#e879f9,#7c3aed); color: #fff; border-color: transparent; box-shadow: 0 6px 16px rgba(217,70,239,.35); }
+.life-day.is-today { outline: 2px solid rgba(232,121,249,.75); outline-offset: 1px; }
+.life-actions { margin-top: 11px; }
+.life-amount { flex: 0 0 auto; font-size: 13px; font-weight: 800; color: #fda4af; }
+.life-amount.is-income { color: #6ee7b7; }
+body.invictus-light .life-amount { color: #be123c; }
+body.invictus-light .life-amount.is-income { color: #047857; }
+.life-journal-entry { width: 100%; text-align: left; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 11px 12px; margin-bottom: 8px; cursor: pointer; font-family: inherit; }
+.life-journal-entry.is-selected { border-color: rgba(232,121,249,.70); box-shadow: 0 0 0 1px rgba(168,85,247,.35); }
+.life-journal-entry strong { display: block; font-size: 12px; margin-bottom: 3px; }
+.life-journal-entry span { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.life-music { background: linear-gradient(165deg, rgba(124,58,237,.26), var(--bg-surface) 62%); }
+.life-music-link { display: inline-block; text-decoration: none; margin-top: 4px; padding: 11px 18px; border-radius: 999px; }

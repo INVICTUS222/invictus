@@ -25,8 +25,22 @@ let assistantReply = '';
 let progressPeriod = 'week';
 let editingGoalId = '';
 let goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
-let focusSeconds = 25 * 60;
-let focusInterval = null;
+let lifeTimer = {
+  mode: 'focus', minutes: 25, remainingSeconds: 25 * 60,
+  running: false, endsAt: null, startedAt: null, sessionId: null,
+  label: '', subjectId: '',
+};
+let lifeTimerInterval = null;
+let lifeTimerFinishing = false;
+let editingHabitId = '';
+let habitDraft = { title: '', note: '', targetDaysPerWeek: '7' };
+let expenseMonth = '';
+let editingExpenseId = '';
+let expenseDraft = { kind: 'expense', title: '', amount: '', category: '', date: '', note: '' };
+let budgetDraft = null;
+let journalDate = '';
+let journalDraft = '';
+let journalDraftTouched = false;
 let databaseRevision = 0;
 let appStatusMessage = '';
 let appStatusIsError = false;
@@ -210,6 +224,7 @@ function renderHome() {
       <button type="button" class="quick-action" data-home-tab="planner"><strong>Planner</strong><span>Calendar & tasks</span></button>
       <button type="button" class="quick-action" data-home-tab="notes"><strong>Notes</strong><span>Notes & daily notes</span></button>
       <button type="button" class="quick-action" data-home-tab="goals"><strong>Goals</strong><span>Targets</span></button>
+      <button type="button" class="quick-action" data-home-tab="life"><strong>Life + Focus</strong><span>Timer, habits, budget</span></button>
       <button type="button" class="quick-action" data-home-tab="profile"><strong>Profile</strong><span>Settings & backup</span></button>
     </section>
 
@@ -637,8 +652,7 @@ function renderPlanner() {
   const undatedEvents = plannerUndatedEvents(state);
   const unified = plannerUnifiedItems(state, plannerFilter, todayKey);
   const pendingToday = todoToday.length;
-  const mins = String(Math.floor(focusSeconds / 60)).padStart(2, '0');
-  const secs = String(focusSeconds % 60).padStart(2, '0');
+  const focusToday = lifeFocusSummary(state, todayKey);
 
   return `
     <section class="planner-hero" aria-label="Planner summary">
@@ -742,12 +756,15 @@ function renderPlanner() {
     </section>
 
     <div class="card">
-      <h2 class="section-title">Focus Timer · ${mins}:${secs}</h2>
-      <div class="chip-row">
-        <button type="button" class="btn-primary" id="startTimerBtn">Start</button>
-        <button type="button" class="btn-secondary" id="pauseTimerBtn">Pause</button>
-        <button type="button" class="btn-secondary" id="resetTimerBtn">Reset</button>
+      <div class="section-head">
+        <h2 class="section-title">Focus Timer</h2>
+        <button type="button" class="text-link" data-home-tab="life">Open Life + Focus</button>
       </div>
+      <p class="muted">${lifeTimer.running
+        ? `${escapeHtml(LIFE_FOCUS_MODES[lifeTimer.mode].label)} timer running · ${escapeHtml(lifeFormatClock(lifeTimer.remainingSeconds))} left.`
+        : focusToday.todayCount
+          ? `${escapeHtml(lifeFormatDuration(focusToday.todaySeconds))} of dated focus saved today.`
+          : 'No dated focus session saved today yet. Start a Pomodoro in Life + Focus.'}</p>
     </div>
   `;
 }
@@ -1209,7 +1226,7 @@ function renderProgress() {
         <div class="stat-box"><p class="stat-label">Due done</p><p class="stat-value">${summary.dueTotal ? `${escapeHtml(summary.dueDone)}/${escapeHtml(summary.dueTotal)}` : '—'}</p><p class="stat-sub">${summary.dueTotal ? 'due in this period' : 'nothing due'}</p></div>
         <div class="stat-box"><p class="stat-label">Active days</p><p class="stat-value">${escapeHtml(summary.activeDays)}/${escapeHtml(summary.elapsedDays)}</p><p class="stat-sub">${escapeHtml(summary.completedDays)} with a completion</p></div>
       </div>
-      <p class="muted analytics-note">Active day = a dated completion, a note, or a dated assessment. Pending: ${escapeHtml(summary.pending)} · Overdue: ${escapeHtml(summary.overdue)} · All-time done: ${escapeHtml(summary.totalDone)}/${escapeHtml(summary.totalTasks)}.</p>
+      <p class="muted analytics-note">Active day = a dated completion, a note, a dated assessment, a focus session, or a habit check-in. Pending: ${escapeHtml(summary.pending)} · Overdue: ${escapeHtml(summary.overdue)} · All-time done: ${escapeHtml(summary.totalDone)}/${escapeHtml(summary.totalTasks)}.</p>
     </section>
 
     <section class="counter-row" aria-label="Saved counters">
@@ -1217,7 +1234,17 @@ function renderProgress() {
       <div class="counter-pill"><strong>${escapeHtml(state.completedPomodoros)}</strong><span>Pomodoros total</span></div>
       <div class="counter-pill"><strong>${escapeHtml(state.points)}</strong><span>XP</span></div>
     </section>
-    <p class="muted home-note">Streak is computed from dated completions, notes and present attendance. Pomodoro sessions are not saved with dates yet — only this total counter — so INVICTUS does not invent focus time or a focus chart.</p>
+    <p class="muted home-note">Streak is computed from dated completions, notes, present attendance, focus sessions and habit check-ins. Pomodoros total includes sessions from before dated recording existed; study time below uses dated sessions only.</p>
+
+    <section class="card" aria-label="Study time and focus score">
+      <div class="section-head">
+        <h2 class="section-title">Study Time &amp; Focus Score</h2>
+        <button type="button" class="text-link" data-home-tab="life">Open Life + Focus</button>
+      </div>
+      ${(() => { const focus = lifeFocusSummary(state, todayKey); return focus.hasSessions
+        ? `<p class="muted">Today ${escapeHtml(lifeFormatDuration(focus.todaySeconds))} · last 7 days ${escapeHtml(lifeFormatDuration(focus.last7Seconds))} · focus score ${escapeHtml(focus.score)}/100 (${escapeHtml(focus.scoreReason)})</p>`
+        : '<p class="muted">No dated focus sessions yet. Finish a Pomodoro in Life + Focus and your real study time and focus score will appear here.</p>'; })()}
+    </section>
 
     <section class="card" aria-label="${escapeHtml(chartTitle)}">
       <div class="section-head">
@@ -1234,7 +1261,7 @@ function renderProgress() {
         <h2 class="section-title">Where Completed Work Went</h2>
         <span class="muted">By subject</span>
       </div>
-      <p class="muted">This is a completion distribution from your real tasks/homework/deadlines — not focus time, which is not recorded per session yet.</p>
+      <p class="muted">This is a completion distribution from your real tasks/homework/deadlines — not focus time. Dated focus time is shown above and in Life + Focus.</p>
       ${renderAnalyticsDonut(summary)}
       <div class="chip-row analytics-kind-row" aria-label="Completions by type">${kindChips}</div>
     </section>
@@ -1319,7 +1346,7 @@ function renderGoals() {
   const badges = goalBadges(state, todayKey);
   const unlocked = badges.filter((badge) => badge.unlocked).length;
   const goals = goalSorted(state.goals, todayKey);
-  const sourceLabels = { completion: 'a completion', note: 'a note', attendance: 'present attendance' };
+  const sourceLabels = { completion: 'a completion', note: 'a note', attendance: 'present attendance', focus: 'a focus session', habit: 'a habit check-in' };
   const todaySources = report.streaks.todaySources
     .map((source) => sourceLabels[source] || source).join(', ');
   const attendanceText = report.attendance.present || report.attendance.absent || report.attendance.cancelled
@@ -1340,7 +1367,7 @@ function renderGoals() {
       </div>
       <p class="muted goals-note">${escapeHtml(report.streaks.definition)} ${report.streaks.todayActive
         ? `Today already counts (${escapeHtml(todaySources)}).`
-        : 'Today does not count yet — complete something, write a note, or mark attendance present.'}</p>
+        : 'Today does not count yet — complete something, write a note, mark attendance present, finish a focus session, or check in a habit.'}</p>
     </section>
 
     <section class="card" aria-label="Daily report">
@@ -1454,6 +1481,495 @@ function renderGoals() {
     </section>
   `;
 }
+
+// Step 10 — Life + focus screen. Timer, study time/focus score,
+// habits, budget, journal (daily notes) and an honest music card.
+function lifeTimerPlannedSeconds() {
+  return lifeClampMinutes(lifeTimer.mode, lifeTimer.minutes) * 60;
+}
+
+function lifeTimerElapsedSeconds() {
+  return Math.max(0, lifeTimerPlannedSeconds() - lifeTimer.remainingSeconds);
+}
+
+function renderLife() {
+  const todayKey = plannerTodayKey();
+  if (!plannerValidDateKey(journalDate)) journalDate = todayKey;
+  if (!/^\d{4}-\d{2}$/.test(expenseMonth)) expenseMonth = plannerMonthKey(todayKey);
+  if (!expenseDraft.date) expenseDraft = { ...expenseDraft, date: todayKey };
+  const focus = lifeFocusSummary(state, todayKey);
+  const habits = state.habits || [];
+  const activeHabits = habits.filter((habit) => !habit.archived);
+  const archivedHabits = habits.filter((habit) => habit.archived);
+  const habitsDoneToday = activeHabits
+    .filter((habit) => habitStats(habit, todayKey).doneToday).length;
+  const budget = expenseMonthSummary(state, expenseMonth);
+  const journal = journalStats(state, todayKey);
+  const journalNote = dailyNoteForDate(state.notes || [], journalDate);
+  const entries = journalEntries(state, 10);
+  const goals = goalSorted(state.goals, todayKey)
+    .filter((goal) => !goalIsComplete(goal)).slice(0, 3);
+  const planned = lifeTimerPlannedSeconds();
+  const ringPct = planned > 0
+    ? Math.round((lifeTimerElapsedSeconds() / planned) * 100) : 0;
+  const timerActive = Boolean(lifeTimer.sessionId);
+  const subjectOptions = ['<option value="">No subject</option>',
+    ...state.subjects.map((subject) =>
+      `<option value="${escapeHtml(subject.id)}" ${lifeTimer.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`)].join('');
+  const categories = expenseCategories(state);
+  const undatedPomodoros = Math.max(0,
+    (Number(state.completedPomodoros) || 0) - focus.completedCount);
+
+  const habitCard = (habit) => {
+    const stats = habitStats(habit, todayKey);
+    return `
+      <article class="life-habit ${habit.archived ? 'is-archived' : ''}">
+        <div class="life-habit-head">
+          <button type="button" class="todo-check ${stats.doneToday ? 'is-done' : ''}"
+            data-habit-check="${escapeHtml(habit.id)}"
+            aria-pressed="${stats.doneToday}"
+            aria-label="${stats.doneToday ? 'Undo today check-in for' : 'Check in today for'} ${escapeHtml(habit.title)}">${stats.doneToday ? '✓' : ''}</button>
+          <div class="life-habit-main">
+            <strong>${escapeHtml(habit.title)}</strong>
+            <p class="muted">${stats.streak}d streak · longest ${stats.longest}d · ${stats.total} check-in${stats.total === 1 ? '' : 's'} · this week ${stats.weekDone}/${stats.targetDaysPerWeek}${stats.weekMet ? ' · weekly target met ✓' : ''}${habit.archived ? ' · archived' : ''}</p>
+            ${habit.note ? `<p class="muted">${escapeHtml(habit.note)}</p>` : ''}
+          </div>
+        </div>
+        <div class="life-week" aria-label="Last 7 days for ${escapeHtml(habit.title)}">
+          ${stats.last7.map((day) => `
+            <span class="life-day ${day.done ? 'is-done' : ''} ${day.isToday ? 'is-today' : ''}"
+              title="${escapeHtml(plannerFormatDate(day.dateKey))}${day.done ? ' · done' : ''}">${escapeHtml(PLANNER_WEEKDAYS_SHORT[plannerWeekday(day.dateKey)][0])}</span>`).join('')}
+        </div>
+        <div class="chip-row life-actions">
+          <button type="button" class="chip-btn" data-habit-check="${escapeHtml(habit.id)}">${stats.doneToday ? 'Done today ✓ · Undo' : 'Check in today'}</button>
+          <button type="button" class="chip-btn" data-edit-habit="${escapeHtml(habit.id)}">Edit</button>
+          <button type="button" class="chip-btn" data-archive-habit="${escapeHtml(habit.id)}">${habit.archived ? 'Unarchive' : 'Archive'}</button>
+          <button type="button" class="chip-btn planner-delete" data-delete-habit="${escapeHtml(habit.id)}">Delete</button>
+        </div>
+      </article>`;
+  };
+
+  return `
+    <section class="planner-hero life-hero" aria-label="Life summary">
+      <div>
+        <p class="stat-label">Life + Focus</p>
+        <h2 class="planner-hero-title">${escapeHtml(plannerFormatDate(todayKey))}</h2>
+        <p class="muted">Focus, habits, budget and journal — from your real saved records only.</p>
+      </div>
+    </section>
+
+    <section class="counter-row" aria-label="Life counters">
+      <div class="counter-pill"><strong>${escapeHtml(lifeFormatDuration(focus.todaySeconds))}</strong><span>study today</span></div>
+      <div class="counter-pill"><strong>${activeHabits.length ? `${habitsDoneToday}/${activeHabits.length}` : '—'}</strong><span>habits today</span></div>
+      <div class="counter-pill"><strong>${escapeHtml(lifeFormatMoney(budget.expenseTotal))}</strong><span>spent ${escapeHtml(plannerMonthLabel(expenseMonth))}</span></div>
+    </section>
+
+    <section class="card life-timer-card" aria-label="Focus timer">
+      <div class="section-head">
+        <h2 class="section-title">Pomodoro Timer</h2>
+        <span class="type-chip">${escapeHtml(LIFE_FOCUS_MODES[lifeTimer.mode].label)}</span>
+      </div>
+      <div class="interval-tabs" role="tablist" aria-label="Timer mode">
+        ${Object.entries(LIFE_FOCUS_MODES).map(([mode, rule]) => `
+          <button type="button" role="tab" aria-selected="${lifeTimer.mode === mode}"
+            class="interval-tab ${lifeTimer.mode === mode ? 'active' : ''}"
+            data-life-mode="${mode}" ${timerActive ? 'disabled' : ''}>${escapeHtml(rule.label)}</button>`).join('')}
+      </div>
+      <div class="life-timer-ring" id="lifeTimerRing" style="--ring:${ringPct}"
+        role="timer" aria-label="${escapeHtml(LIFE_FOCUS_MODES[lifeTimer.mode].label)} timer, ${escapeHtml(lifeFormatClock(lifeTimer.remainingSeconds))} remaining">
+        <span id="lifeTimerClock">${escapeHtml(lifeFormatClock(lifeTimer.remainingSeconds))}</span>
+        <small id="lifeTimerStatus">${lifeTimer.running ? 'Running…' : timerActive ? 'Paused' : 'Ready'}</small>
+      </div>
+      <div class="form-row">
+        <label class="planner-field"><span>What are you focusing on? (optional)</span>
+          <input class="input" id="lifeTimerLabelInput" maxlength="120"
+            placeholder="For example: Maths revision" value="${escapeHtml(lifeTimer.label)}" /></label>
+      </div>
+      <div class="form-row">
+        <label class="planner-field"><span>Subject (optional)</span>
+          <select class="select" id="lifeTimerSubjectSelect">${subjectOptions}</select></label>
+        <label class="planner-field"><span>Minutes</span>
+          <input class="input" id="lifeTimerMinutesInput" type="number" min="1"
+            max="${LIFE_FOCUS_MODES[lifeTimer.mode].maxMinutes}" step="1"
+            value="${escapeHtml(lifeClampMinutes(lifeTimer.mode, lifeTimer.minutes))}"
+            ${timerActive ? 'disabled' : ''} /></label>
+      </div>
+      <div class="chip-row life-timer-actions">
+        ${lifeTimer.running
+          ? '<button type="button" class="btn-primary" id="lifeTimerPauseBtn">Pause</button>'
+          : `<button type="button" class="btn-primary" id="lifeTimerStartBtn">${timerActive ? 'Resume' : 'Start'}</button>`}
+        <button type="button" class="btn-secondary" id="lifeTimerResetBtn">Reset</button>
+        ${timerActive && lifeTimer.mode === 'focus' && lifeTimerElapsedSeconds() >= 60
+          ? '<button type="button" class="btn-secondary" id="lifeTimerPartialBtn">Save partial &amp; stop</button>' : ''}
+      </div>
+      <p class="muted life-note">A finished focus session is saved with today's date and earns +${LIFE_FOCUS_XP} XP and +1 Pomodoro, once per session. Breaks and partial sessions earn no XP. Keep INVICTUS open while the timer runs — if the phone sleeps, the timer catches up when you return.</p>
+    </section>
+
+    <section class="card" aria-label="Study time and focus score">
+      <div class="section-head">
+        <h2 class="section-title">Study Time &amp; Focus Score</h2>
+        <span class="muted">Dated sessions only</span>
+      </div>
+      <div class="analytics-hero-row">
+        <div class="average-ring analytics-ring" style="--ring:${focus.score ?? 0}"
+          role="img" aria-label="Focus score ${focus.score === null ? 'not enough data yet' : `${focus.score} out of 100`}">
+          <span>${focus.score === null ? '—' : escapeHtml(focus.score)}</span>
+        </div>
+        <div class="analytics-hero-main">
+          <p class="stat-label">Focus score · last 7 days</p>
+          <strong class="analytics-level">${focus.score === null ? 'Not enough data' : `${escapeHtml(focus.score)} / 100`}</strong>
+          <p class="muted">${escapeHtml(focus.scoreReason)}</p>
+        </div>
+      </div>
+      <div class="stats-grid goals-stats">
+        <div class="stat-box"><p class="stat-label">Today</p><p class="stat-value">${escapeHtml(lifeFormatDuration(focus.todaySeconds))}</p><p class="stat-sub">${escapeHtml(focus.todayCount)} session${focus.todayCount === 1 ? '' : 's'}</p></div>
+        <div class="stat-box"><p class="stat-label">Last 7 days</p><p class="stat-value">${escapeHtml(lifeFormatDuration(focus.last7Seconds))}</p><p class="stat-sub">${escapeHtml(focus.focusDaysLast7)} focus day${focus.focusDaysLast7 === 1 ? '' : 's'}</p></div>
+        <div class="stat-box"><p class="stat-label">All dated</p><p class="stat-value">${escapeHtml(lifeFormatDuration(focus.totalSeconds))}</p><p class="stat-sub">${escapeHtml(focus.sessionCount)} session${focus.sessionCount === 1 ? '' : 's'} · ${escapeHtml(focus.streak)}d focus streak</p></div>
+      </div>
+      ${focus.hasSessions ? `
+        <p class="muted">Average session ${escapeHtml(lifeFormatDuration(focus.averageSeconds))} · longest ${escapeHtml(lifeFormatDuration(focus.longestSeconds))} · ${escapeHtml(focus.completedCount)} completed, ${escapeHtml(focus.partialCount)} partial.</p>
+        ${focus.byLabel.map((row) => `
+          <div class="analytics-subject">
+            <div class="row-item analytics-subject-head">
+              <span>${escapeHtml(row.label)}</span>
+              <strong>${escapeHtml(lifeFormatDuration(row.seconds))}</strong>
+            </div>
+            <div class="progress-track" role="img" aria-label="${escapeHtml(row.label)} study time ${escapeHtml(lifeFormatDuration(row.seconds))}">
+              <div class="progress-fill" style="width:${focus.totalSeconds ? Math.round((row.seconds / focus.totalSeconds) * 100) : 0}%"></div>
+            </div>
+          </div>`).join('')}
+        <p class="muted goals-subhead">Recent sessions</p>
+        ${focus.recent.map((session) => `
+          <div class="row-item">
+            <div class="planner-unified-main">
+              <strong>${escapeHtml(session.label || LIFE_FOCUS_MODES[lifeValidMode(session.mode)].label)}</strong>
+              <div class="muted">${escapeHtml(LIFE_FOCUS_MODES[lifeValidMode(session.mode)].label)} · ${escapeHtml(session.status)} · ${escapeHtml(lifeFormatDuration(session.durationSeconds))} · ${escapeHtml(plannerFormatDate(session.date))}</div>
+            </div>
+            <button type="button" class="chip-btn planner-delete" data-delete-session="${escapeHtml(session.id)}">Delete</button>
+          </div>`).join('')}
+        <p class="muted life-note">Deleting a session removes its minutes from study time. XP and Pomodoros already earned are never taken back.</p>`
+        : '<p class="muted">No dated focus sessions yet. Finish a focus timer above and your real study time will start here — nothing is invented.</p>'}
+      <p class="muted life-note">Pomodoros total: ${escapeHtml(state.completedPomodoros)}${undatedPomodoros ? ` (${escapeHtml(undatedPomodoros)} of them have no saved dated session — from before dated recording existed, or deleted — so they add no study minutes)` : ''}. Focus score = 50 × (focus days in last 7 ÷ 7) + 50 × (focus minutes in last 7 ÷ 350, capped). A personal guide, not a grade.</p>
+    </section>
+
+    <section class="card" aria-label="Habits">
+      <div class="section-head">
+        <h2 class="section-title">${editingHabitId ? 'Edit Habit' : 'Habits'}</h2>
+        <span class="muted">${activeHabits.length ? `${habitsDoneToday}/${activeHabits.length} done today` : 'Daily check-in'}</span>
+      </div>
+      <div class="form-row">
+        <label class="planner-field"><span>Habit name</span>
+          <input class="input" id="habitTitleInput" maxlength="200"
+            placeholder="For example: Revise 20 minutes" value="${escapeHtml(habitDraft.title)}" /></label>
+      </div>
+      <div class="form-row">
+        <label class="planner-field"><span>Note (optional)</span>
+          <input class="input" id="habitNoteInput" maxlength="500"
+            placeholder="Why it matters" value="${escapeHtml(habitDraft.note)}" /></label>
+        <label class="planner-field"><span>Target days / week</span>
+          <select class="select" id="habitTargetSelect">
+            ${[1, 2, 3, 4, 5, 6, 7].map((days) =>
+              `<option value="${days}" ${Number(habitDraft.targetDaysPerWeek) === days ? 'selected' : ''}>${days}</option>`).join('')}
+          </select></label>
+      </div>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="saveHabitBtn">${editingHabitId ? 'Save habit' : 'Add habit'}</button>
+        ${editingHabitId ? '<button type="button" class="btn-secondary" id="cancelEditHabitBtn">Cancel</button>' : ''}
+      </div>
+      <div class="life-habit-list">
+        ${activeHabits.length ? activeHabits.map(habitCard).join('')
+          : '<p class="muted">No habits yet. Add your first real habit above — nothing is pre-filled for you.</p>'}
+        ${archivedHabits.length ? `<p class="muted goals-subhead">Archived</p>${archivedHabits.map(habitCard).join('')}` : ''}
+      </div>
+    </section>
+
+    <section class="card" aria-label="Budget and expenses">
+      <div class="section-head">
+        <h2 class="section-title">Budget · ${escapeHtml(plannerMonthLabel(expenseMonth))}</h2>
+        <span class="calendar-nav">
+          <button type="button" class="chip-btn" data-expense-month="prev" aria-label="Previous month">‹</button>
+          <button type="button" class="chip-btn" data-expense-month="today">This month</button>
+          <button type="button" class="chip-btn" data-expense-month="next" aria-label="Next month">›</button>
+        </span>
+      </div>
+      <div class="stats-grid goals-stats">
+        <div class="stat-box"><p class="stat-label">Spent</p><p class="stat-value">${escapeHtml(lifeFormatMoney(budget.expenseTotal))}</p><p class="stat-sub">${escapeHtml(budget.expenseCount)} expense${budget.expenseCount === 1 ? '' : 's'}</p></div>
+        <div class="stat-box"><p class="stat-label">Income</p><p class="stat-value">${escapeHtml(lifeFormatMoney(budget.incomeTotal))}</p><p class="stat-sub">${escapeHtml(budget.incomeCount)} entr${budget.incomeCount === 1 ? 'y' : 'ies'}</p></div>
+        <div class="stat-box"><p class="stat-label">Balance</p><p class="stat-value">${escapeHtml(lifeFormatMoney(budget.balance))}</p><p class="stat-sub">income − spent</p></div>
+      </div>
+      ${budget.budgetLimit !== null ? `
+        <div class="progress-track" role="img" aria-label="Budget used ${escapeHtml(budget.budgetPct)} percent">
+          <div class="progress-fill" style="width:${budget.budgetPct}%"></div>
+        </div>
+        <p class="muted">${budget.budgetRemaining >= 0
+          ? `${escapeHtml(lifeFormatMoney(budget.budgetRemaining))} left of your ${escapeHtml(lifeFormatMoney(budget.budgetLimit))} monthly budget (${escapeHtml(budget.budgetPct)}% used).`
+          : `${escapeHtml(lifeFormatMoney(-budget.budgetRemaining))} over your ${escapeHtml(lifeFormatMoney(budget.budgetLimit))} monthly budget.`}</p>`
+        : '<p class="muted">No monthly budget limit set yet. Set your own below if you want one.</p>'}
+      <div class="form-row">
+        <label class="planner-field"><span>Monthly budget limit ₹ (optional)</span>
+          <input class="input" id="budgetLimitInput" type="number" min="0" step="any"
+            placeholder="For example: 3000"
+            value="${escapeHtml(budgetDraft !== null ? budgetDraft : (budget.budgetLimit ?? ''))}" /></label>
+        <button type="button" class="btn-secondary goals-save" id="saveBudgetLimitBtn">Save limit</button>
+      </div>
+      ${budget.byCategory.length ? `
+        <p class="muted goals-subhead">Spending by your categories</p>
+        ${budget.byCategory.map((row) => `
+          <div class="analytics-subject">
+            <div class="row-item analytics-subject-head">
+              <span>${escapeHtml(row.category)}</span>
+              <strong>${escapeHtml(lifeFormatMoney(row.total))} · ${escapeHtml(row.pct)}%</strong>
+            </div>
+            <div class="progress-track" role="img" aria-label="${escapeHtml(row.category)} ${escapeHtml(row.pct)} percent of spending">
+              <div class="progress-fill" style="width:${row.pct}%"></div>
+            </div>
+          </div>`).join('')}` : ''}
+      <p class="muted goals-subhead">${editingExpenseId ? 'Edit entry' : 'Add expense or income'}</p>
+      <div class="form-row">
+        <label class="planner-field"><span>Title</span>
+          <input class="input" id="expenseTitleInput" maxlength="200"
+            placeholder="For example: Bus pass" value="${escapeHtml(expenseDraft.title)}" /></label>
+        <label class="planner-field"><span>Amount ₹</span>
+          <input class="input" id="expenseAmountInput" type="number" min="0" step="any"
+            placeholder="0" value="${escapeHtml(expenseDraft.amount)}" /></label>
+      </div>
+      <div class="form-row">
+        <label class="planner-field"><span>Type</span>
+          <select class="select" id="expenseKindSelect">
+            <option value="expense" ${expenseDraft.kind !== 'income' ? 'selected' : ''}>Expense</option>
+            <option value="income" ${expenseDraft.kind === 'income' ? 'selected' : ''}>Income</option>
+          </select></label>
+        <label class="planner-field"><span>Your category</span>
+          <input class="input" id="expenseCategoryInput" maxlength="60" list="expenseCategoryList"
+            placeholder="Type your own" value="${escapeHtml(expenseDraft.category)}" />
+          <datalist id="expenseCategoryList">
+            ${categories.map((category) => `<option value="${escapeHtml(category)}"></option>`).join('')}
+          </datalist></label>
+        <label class="planner-field"><span>Date</span>
+          <input class="input" id="expenseDateInput" type="date"
+            value="${escapeHtml(expenseDraft.date)}" /></label>
+      </div>
+      <div class="form-row">
+        <label class="planner-field"><span>Note (optional)</span>
+          <input class="input" id="expenseNoteInput" maxlength="500"
+            value="${escapeHtml(expenseDraft.note)}" /></label>
+      </div>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="saveExpenseBtn">${editingExpenseId ? 'Save entry' : 'Add entry'}</button>
+        ${editingExpenseId ? '<button type="button" class="btn-secondary" id="cancelEditExpenseBtn">Cancel</button>' : ''}
+      </div>
+      <div class="life-expense-list">
+        ${budget.entries.length ? budget.entries.map((entry) => `
+          <div class="row-item">
+            <div class="planner-unified-main">
+              <strong>${escapeHtml(entry.title)}</strong>
+              <div class="muted">${escapeHtml(entry.category)} · ${escapeHtml(plannerFormatDate(entry.date))}${entry.note ? ` · ${escapeHtml(entry.note)}` : ''}</div>
+            </div>
+            <span class="life-amount ${entry.kind === 'income' ? 'is-income' : ''}">${entry.kind === 'income' ? '+' : '−'}${escapeHtml(lifeFormatMoney(entry.amount))}</span>
+            <span class="planner-item-actions">
+              <button type="button" class="chip-btn" data-edit-expense="${escapeHtml(entry.id)}">Edit</button>
+              <button type="button" class="chip-btn planner-delete" data-delete-expense="${escapeHtml(entry.id)}">Delete</button>
+            </span>
+          </div>`).join('')
+          : `<p class="muted">No expenses or income saved for ${escapeHtml(plannerMonthLabel(expenseMonth))} yet. Add your first real entry above with your own category.</p>`}
+      </div>
+    </section>
+
+    <section class="card" aria-label="Journal">
+      <div class="section-head">
+        <h2 class="section-title">Journal</h2>
+        <span class="muted">${escapeHtml(journal.total)} entr${journal.total === 1 ? 'y' : 'ies'} · ${escapeHtml(journal.streak)}d streak</span>
+      </div>
+      <p class="muted">Your journal is your daily note — the same entry appears in Notes, so there is only one copy to keep.</p>
+      <div class="form-row">
+        <label class="planner-field"><span>Journal date</span>
+          <input class="input" id="journalDateInput" type="date"
+            value="${escapeHtml(journalDate)}" /></label>
+      </div>
+      <textarea class="textarea" id="journalInput" rows="4" maxlength="9000"
+        placeholder="Write about today…">${escapeHtml(journalDraftTouched ? journalDraft : (journalNote?.body || ''))}</textarea>
+      <div class="chip-row note-actions">
+        <button type="button" class="btn-primary" id="saveJournalBtn">${journalNote ? 'Update journal entry' : 'Save journal entry'}</button>
+        ${journalNote ? `<button type="button" class="chip-btn planner-delete" data-delete-journal="${escapeHtml(journalNote.id)}">Delete entry</button>` : ''}
+        <button type="button" class="chip-btn" data-home-tab="notes">Open Notes</button>
+      </div>
+      ${entries.length ? `
+        <p class="muted goals-subhead">Recent journal entries</p>
+        ${entries.map((note) => `
+          <button type="button" class="life-journal-entry ${note.date === journalDate ? 'is-selected' : ''}"
+            data-journal-date="${escapeHtml(note.date)}">
+            <strong>${escapeHtml(plannerFormatDate(note.date))}</strong>
+            <span>${escapeHtml(note.body.slice(0, 140))}${note.body.length > 140 ? '…' : ''}</span>
+          </button>`).join('')}`
+        : '<p class="muted">No journal entries yet. Write your first one above — it will be saved with its real date.</p>'}
+    </section>
+
+    <section class="card" aria-label="Personal goals">
+      <div class="section-head">
+        <h2 class="section-title">Personal Goals</h2>
+        <button type="button" class="text-link" data-home-tab="goals">Open Goals</button>
+      </div>
+      ${goals.length ? goals.map((goal) => {
+        const progress = goalProgress(goal, todayKey);
+        return `
+          <div class="analytics-subject">
+            <div class="row-item analytics-subject-head">
+              <span>${escapeHtml(goal.title)}</span>
+              <strong>${escapeHtml(progress.pct)}%</strong>
+            </div>
+            <div class="progress-track" role="img" aria-label="${escapeHtml(goal.title)} progress ${escapeHtml(progress.pct)} percent">
+              <div class="progress-fill" style="width:${progress.pct}%"></div>
+            </div>
+            <p class="muted analytics-subject-meta">${escapeHtml(progress.current)} / ${escapeHtml(progress.target)}${goal.unit ? ` ${escapeHtml(goal.unit)}` : ''} · ${escapeHtml(progress.dateLabel)}</p>
+          </div>`;
+      }).join('')
+        : '<p class="muted">No active personal goals yet. Add one in Goals and it will appear here.</p>'}
+    </section>
+
+    <section class="card life-music" aria-label="Music">
+      <div class="section-head">
+        <h2 class="section-title">Music</h2>
+        <span class="type-chip">External</span>
+      </div>
+      <p class="muted">INVICTUS does not play music inside the app and has no built-in tracks or player. If you use Spotify, this button opens Spotify outside INVICTUS — INVICTUS cannot control or see your playback.</p>
+      <a class="btn-secondary life-music-link" href="https://open.spotify.com/"
+        target="_blank" rel="noopener noreferrer">Open Spotify (external)</a>
+    </section>
+  `;
+}
+
+function captureLifeDrafts() {
+  const habitTitle = document.getElementById('habitTitleInput');
+  if (habitTitle) {
+    habitDraft = {
+      title: habitTitle.value,
+      note: document.getElementById('habitNoteInput')?.value || '',
+      targetDaysPerWeek: document.getElementById('habitTargetSelect')?.value || '7',
+    };
+  }
+  const expenseTitle = document.getElementById('expenseTitleInput');
+  if (expenseTitle) {
+    expenseDraft = {
+      kind: document.getElementById('expenseKindSelect')?.value || 'expense',
+      title: expenseTitle.value,
+      amount: document.getElementById('expenseAmountInput')?.value || '',
+      category: document.getElementById('expenseCategoryInput')?.value || '',
+      date: document.getElementById('expenseDateInput')?.value || '',
+      note: document.getElementById('expenseNoteInput')?.value || '',
+    };
+  }
+  const journalInput = document.getElementById('journalInput');
+  if (journalInput && journalDraftTouched) journalDraft = journalInput.value;
+  const budgetInput = document.getElementById('budgetLimitInput');
+  if (budgetInput && budgetDraft !== null) budgetDraft = budgetInput.value;
+  const timerLabel = document.getElementById('lifeTimerLabelInput');
+  if (timerLabel) {
+    lifeTimer = {
+      ...lifeTimer,
+      label: timerLabel.value,
+      subjectId: document.getElementById('lifeTimerSubjectSelect')?.value || '',
+    };
+  }
+}
+
+function lifeTimerUpdateDom() {
+  const clock = document.getElementById('lifeTimerClock');
+  if (clock) clock.textContent = lifeFormatClock(lifeTimer.remainingSeconds);
+  const ring = document.getElementById('lifeTimerRing');
+  if (ring) {
+    const planned = lifeTimerPlannedSeconds();
+    ring.style.setProperty('--ring', planned > 0
+      ? String(Math.round((lifeTimerElapsedSeconds() / planned) * 100)) : '0');
+    ring.setAttribute('aria-label',
+      `${LIFE_FOCUS_MODES[lifeTimer.mode].label} timer, ` +
+      `${lifeFormatClock(lifeTimer.remainingSeconds)} remaining`);
+  }
+  const status = document.getElementById('lifeTimerStatus');
+  if (status) {
+    status.textContent = lifeTimer.running ? 'Running…'
+      : lifeTimer.sessionId ? 'Paused' : 'Ready';
+  }
+}
+
+function lifeTimerStopInterval() {
+  if (lifeTimerInterval) clearInterval(lifeTimerInterval);
+  lifeTimerInterval = null;
+}
+
+function lifeTimerReset(mode = lifeTimer.mode, minutes = null) {
+  lifeTimerStopInterval();
+  const nextMode = lifeValidMode(mode);
+  const nextMinutes = minutes === null
+    ? (nextMode === lifeTimer.mode
+        ? lifeClampMinutes(nextMode, lifeTimer.minutes)
+        : LIFE_FOCUS_MODES[nextMode].defaultMinutes)
+    : lifeClampMinutes(nextMode, minutes);
+  lifeTimer = {
+    ...lifeTimer,
+    mode: nextMode,
+    minutes: nextMinutes,
+    remainingSeconds: nextMinutes * 60,
+    running: false,
+    endsAt: null,
+    startedAt: null,
+    sessionId: null,
+  };
+}
+
+function lifeTimerFinish(status) {
+  if (!lifeTimer.sessionId || lifeTimerFinishing) return;
+  lifeTimerFinishing = true;
+  captureLifeDrafts();
+  const plannedSeconds = lifeTimerPlannedSeconds();
+  const elapsed = status === 'completed'
+    ? plannedSeconds : lifeTimerElapsedSeconds();
+  const subject = state.subjects.find((item) => item.id === lifeTimer.subjectId);
+  const endedAt = new Date();
+  const session = {
+    id: lifeTimer.sessionId,
+    mode: lifeTimer.mode,
+    status,
+    label: lifeTimer.label.trim() || subject?.name || '',
+    subjectId: subject?.id || null,
+    plannedSeconds,
+    durationSeconds: elapsed,
+    startedAt: lifeTimer.startedAt,
+    endedAt: endedAt.toISOString(),
+    date: plannerTodayKey(endedAt),
+  };
+  const finishedMode = lifeTimer.mode;
+  // Ready the next timer, but never auto-start it.
+  if (finishedMode === 'focus' && status === 'completed') {
+    const doneToday = lifeFocusSummary(state, plannerTodayKey(endedAt))
+      .todayCount + 1;
+    lifeTimerReset(doneToday % 4 === 0 ? 'longBreak' : 'shortBreak');
+  } else {
+    lifeTimerReset(finishedMode === 'focus' ? 'focus' : 'focus');
+  }
+  const message = finishedMode === 'focus' && status === 'completed'
+    ? `Focus session saved. +${LIFE_FOCUS_XP} XP. Take a break when you are ready.`
+    : finishedMode === 'focus'
+      ? 'Partial focus session saved. No XP for a partial session.'
+      : 'Break finished. Ready for your next focus session.';
+  commit(recordFocusSession(state, session), message);
+  lifeTimerFinishing = false;
+}
+
+function lifeTimerTick() {
+  if (!lifeTimer.running || !lifeTimer.endsAt) return;
+  lifeTimer.remainingSeconds = Math.max(0,
+    Math.ceil((lifeTimer.endsAt - Date.now()) / 1000));
+  if (lifeTimer.mode === 'focus' && lifeTimerElapsedSeconds() >= 60 &&
+      document.getElementById('lifeTimerClock') &&
+      !document.getElementById('lifeTimerPartialBtn')) {
+    captureLifeDrafts();
+    renderApp();
+    return;
+  }
+  lifeTimerUpdateDom();
+  if (lifeTimer.remainingSeconds <= 0) lifeTimerFinish('completed');
+}
+
 
 function renderProfile() {
   return `
@@ -1779,42 +2295,6 @@ function bindEvents() {
   const noteArea = document.getElementById('subjectNoteArea');
   if (noteArea) {
     noteArea.onchange = (e) => commit(updateSubjectNote(state, selectedSubjectId, e.target.value));
-  }
-
-  const startTimerBtn = document.getElementById('startTimerBtn');
-  if (startTimerBtn) {
-    startTimerBtn.onclick = () => {
-      if (focusInterval) return;
-      focusInterval = setInterval(() => {
-        if (focusSeconds > 1) {
-          focusSeconds -= 1;
-          renderApp();
-        } else {
-          clearInterval(focusInterval);
-          focusInterval = null;
-          focusSeconds = 25 * 60;
-          commit({ ...state, completedPomodoros: state.completedPomodoros + 1, points: state.points + INVICTUS_XP_RULES.pomodoro });
-        }
-      }, 1000);
-    };
-  }
-
-  const pauseTimerBtn = document.getElementById('pauseTimerBtn');
-  if (pauseTimerBtn) {
-    pauseTimerBtn.onclick = () => {
-      clearInterval(focusInterval);
-      focusInterval = null;
-    };
-  }
-
-  const resetTimerBtn = document.getElementById('resetTimerBtn');
-  if (resetTimerBtn) {
-    resetTimerBtn.onclick = () => {
-      clearInterval(focusInterval);
-      focusInterval = null;
-      focusSeconds = 25 * 60;
-      renderApp();
-    };
   }
 
   const capturePlannerDraft = () => {
@@ -2286,6 +2766,333 @@ function bindEvents() {
     };
   });
 
+  // Step 10 — Life + focus bindings.
+  document.querySelectorAll('[data-life-mode]').forEach((btn) => {
+    btn.onclick = () => {
+      if (lifeTimer.sessionId) return;
+      captureLifeDrafts();
+      lifeTimerReset(btn.dataset.lifeMode);
+      renderApp();
+    };
+  });
+  const lifeTimerMinutesInput = document.getElementById('lifeTimerMinutesInput');
+  if (lifeTimerMinutesInput) {
+    lifeTimerMinutesInput.onchange = () => {
+      if (lifeTimer.sessionId) return;
+      captureLifeDrafts();
+      lifeTimerReset(lifeTimer.mode, lifeTimerMinutesInput.value);
+      renderApp();
+    };
+  }
+  const lifeTimerStartBtn = document.getElementById('lifeTimerStartBtn');
+  if (lifeTimerStartBtn) {
+    lifeTimerStartBtn.onclick = () => {
+      captureLifeDrafts();
+      if (!lifeTimer.sessionId) {
+        const minutesInput = document.getElementById('lifeTimerMinutesInput');
+        if (minutesInput) {
+          lifeTimer = {
+            ...lifeTimer,
+            minutes: lifeClampMinutes(lifeTimer.mode, minutesInput.value),
+          };
+          lifeTimer.remainingSeconds = lifeTimerPlannedSeconds();
+        }
+        lifeTimer = {
+          ...lifeTimer,
+          sessionId: plannerMakeId('focus'),
+          startedAt: new Date().toISOString(),
+        };
+      }
+      lifeTimer = {
+        ...lifeTimer,
+        running: true,
+        endsAt: Date.now() + lifeTimer.remainingSeconds * 1000,
+      };
+      lifeTimerStopInterval();
+      lifeTimerInterval = setInterval(lifeTimerTick, 250);
+      renderApp();
+    };
+  }
+  const lifeTimerPauseBtn = document.getElementById('lifeTimerPauseBtn');
+  if (lifeTimerPauseBtn) {
+    lifeTimerPauseBtn.onclick = () => {
+      captureLifeDrafts();
+      if (lifeTimer.endsAt) {
+        lifeTimer.remainingSeconds = Math.max(0,
+          Math.ceil((lifeTimer.endsAt - Date.now()) / 1000));
+      }
+      lifeTimer = { ...lifeTimer, running: false, endsAt: null };
+      lifeTimerStopInterval();
+      renderApp();
+    };
+  }
+  const lifeTimerResetBtn = document.getElementById('lifeTimerResetBtn');
+  if (lifeTimerResetBtn) {
+    lifeTimerResetBtn.onclick = () => {
+      captureLifeDrafts();
+      lifeTimerReset(lifeTimer.mode);
+      renderApp();
+    };
+  }
+  const lifeTimerPartialBtn = document.getElementById('lifeTimerPartialBtn');
+  if (lifeTimerPartialBtn) {
+    lifeTimerPartialBtn.onclick = () => {
+      if (lifeTimer.endsAt) {
+        lifeTimer.remainingSeconds = Math.max(0,
+          Math.ceil((lifeTimer.endsAt - Date.now()) / 1000));
+      }
+      lifeTimerStopInterval();
+      lifeTimer = { ...lifeTimer, running: false, endsAt: null };
+      if (lifeTimerElapsedSeconds() < 60) {
+        setAppStatus('Focus for at least 1 minute before saving a partial session.', true);
+        renderApp();
+        return;
+      }
+      lifeTimerFinish('partial');
+    };
+  }
+  document.querySelectorAll('[data-delete-session]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      if (!window.confirm('Delete this session? Its minutes will leave your study time. XP and Pomodoros already earned stay.')) return;
+      commit(deleteFocusSession(state, btn.dataset.deleteSession), 'Session deleted.');
+    };
+  });
+
+  const habitInputIds = ['habitTitleInput', 'habitNoteInput', 'habitTargetSelect'];
+  habitInputIds.forEach((id) => {
+    const input = document.getElementById(id);
+    if (input) input.oninput = captureLifeDrafts;
+  });
+  const saveHabitBtn = document.getElementById('saveHabitBtn');
+  if (saveHabitBtn) {
+    saveHabitBtn.onclick = () => {
+      captureLifeDrafts();
+      const error = habitValidateInput(habitDraft);
+      if (error) {
+        setAppStatus(error, true);
+        renderApp();
+        return;
+      }
+      const wasEditing = Boolean(editingHabitId);
+      const nextState = wasEditing
+        ? updateHabit(state, editingHabitId, habitDraft)
+        : addHabit(state, habitDraft);
+      editingHabitId = '';
+      habitDraft = { title: '', note: '', targetDaysPerWeek: '7' };
+      commit(nextState, wasEditing ? 'Habit saved.' : 'Habit added.');
+    };
+  }
+  const cancelEditHabitBtn = document.getElementById('cancelEditHabitBtn');
+  if (cancelEditHabitBtn) {
+    cancelEditHabitBtn.onclick = () => {
+      editingHabitId = '';
+      habitDraft = { title: '', note: '', targetDaysPerWeek: '7' };
+      renderApp();
+    };
+  }
+  document.querySelectorAll('[data-habit-check]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      commit(toggleHabitCheckIn(state, btn.dataset.habitCheck,
+        plannerTodayKey(), plannerTodayKey()));
+    };
+  });
+  document.querySelectorAll('[data-edit-habit]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      const habit = (state.habits || []).find((item) => item.id === btn.dataset.editHabit);
+      if (!habit) return;
+      editingHabitId = habit.id;
+      habitDraft = {
+        title: habit.title || '',
+        note: habit.note || '',
+        targetDaysPerWeek: String(habit.targetDaysPerWeek || 7),
+      };
+      renderApp();
+      document.getElementById('habitTitleInput')?.focus();
+    };
+  });
+  document.querySelectorAll('[data-archive-habit]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      commit(toggleHabitArchived(state, btn.dataset.archiveHabit));
+    };
+  });
+  document.querySelectorAll('[data-delete-habit]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      const habit = (state.habits || []).find((item) => item.id === btn.dataset.deleteHabit);
+      if (!habit) return;
+      if (!window.confirm(`Delete habit "${habit.title}" and its check-ins?`)) return;
+      if (editingHabitId === habit.id) {
+        editingHabitId = '';
+        habitDraft = { title: '', note: '', targetDaysPerWeek: '7' };
+      }
+      commit(deleteHabit(state, habit.id), 'Habit deleted.');
+    };
+  });
+
+  document.querySelectorAll('[data-expense-month]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      expenseMonth = btn.dataset.expenseMonth === 'today'
+        ? plannerMonthKey(plannerTodayKey())
+        : plannerShiftMonth(expenseMonth, btn.dataset.expenseMonth === 'next' ? 1 : -1);
+      renderApp();
+    };
+  });
+  const budgetLimitInput = document.getElementById('budgetLimitInput');
+  if (budgetLimitInput) {
+    budgetLimitInput.oninput = () => { budgetDraft = budgetLimitInput.value; };
+  }
+  const saveBudgetLimitBtn = document.getElementById('saveBudgetLimitBtn');
+  if (saveBudgetLimitBtn) {
+    saveBudgetLimitBtn.onclick = () => {
+      captureLifeDrafts();
+      const raw = document.getElementById('budgetLimitInput')?.value.trim() || '';
+      const value = raw === '' ? null : Number(raw);
+      if (value !== null && (!Number.isFinite(value) || value <= 0)) {
+        setAppStatus('Enter a monthly budget above zero, or leave it empty for no limit.', true);
+        renderApp();
+        return;
+      }
+      budgetDraft = null;
+      commit({
+        ...state,
+        preferences: { ...state.preferences, budgetMonthlyLimit: value },
+      }, value === null ? 'Monthly budget limit removed.' : 'Monthly budget limit saved.');
+    };
+  }
+  ['expenseTitleInput', 'expenseAmountInput', 'expenseCategoryInput',
+   'expenseDateInput', 'expenseNoteInput', 'expenseKindSelect'].forEach((id) => {
+    const input = document.getElementById(id);
+    if (input) input.oninput = captureLifeDrafts;
+  });
+  const saveExpenseBtn = document.getElementById('saveExpenseBtn');
+  if (saveExpenseBtn) {
+    saveExpenseBtn.onclick = () => {
+      captureLifeDrafts();
+      const error = expenseValidateInput(expenseDraft);
+      if (error) {
+        setAppStatus(error, true);
+        renderApp();
+        return;
+      }
+      const wasEditing = Boolean(editingExpenseId);
+      const nextState = wasEditing
+        ? updateExpense(state, editingExpenseId, expenseDraft)
+        : addExpense(state, expenseDraft);
+      editingExpenseId = '';
+      expenseMonth = plannerMonthKey(expenseDraft.date);
+      expenseDraft = {
+        kind: 'expense', title: '', amount: '', category: '',
+        date: plannerTodayKey(), note: '',
+      };
+      commit(nextState, wasEditing ? 'Entry saved.' : 'Entry added.');
+    };
+  }
+  const cancelEditExpenseBtn = document.getElementById('cancelEditExpenseBtn');
+  if (cancelEditExpenseBtn) {
+    cancelEditExpenseBtn.onclick = () => {
+      editingExpenseId = '';
+      expenseDraft = {
+        kind: 'expense', title: '', amount: '', category: '',
+        date: plannerTodayKey(), note: '',
+      };
+      renderApp();
+    };
+  }
+  document.querySelectorAll('[data-edit-expense]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      const entry = (state.expenses || [])
+        .find((item) => item.id === btn.dataset.editExpense);
+      if (!entry) return;
+      editingExpenseId = entry.id;
+      expenseDraft = {
+        kind: entry.kind || 'expense',
+        title: entry.title || '',
+        amount: String(entry.amount ?? ''),
+        category: entry.category || '',
+        date: entry.date || plannerTodayKey(),
+        note: entry.note || '',
+      };
+      renderApp();
+      document.getElementById('expenseTitleInput')?.focus();
+    };
+  });
+  document.querySelectorAll('[data-delete-expense]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      const entry = (state.expenses || [])
+        .find((item) => item.id === btn.dataset.deleteExpense);
+      if (!entry) return;
+      if (!window.confirm(`Delete "${entry.title}" (${lifeFormatMoney(entry.amount)})?`)) return;
+      if (editingExpenseId === entry.id) {
+        editingExpenseId = '';
+        expenseDraft = {
+          kind: 'expense', title: '', amount: '', category: '',
+          date: plannerTodayKey(), note: '',
+        };
+      }
+      commit(deleteExpense(state, entry.id), 'Entry deleted.');
+    };
+  });
+
+  const journalInput = document.getElementById('journalInput');
+  if (journalInput) {
+    journalInput.oninput = () => {
+      journalDraft = journalInput.value;
+      journalDraftTouched = true;
+    };
+  }
+  const journalDateInput = document.getElementById('journalDateInput');
+  if (journalDateInput) {
+    journalDateInput.onchange = () => {
+      captureLifeDrafts();
+      if (plannerValidDateKey(journalDateInput.value)) {
+        journalDate = journalDateInput.value;
+        journalDraft = '';
+        journalDraftTouched = false;
+      }
+      renderApp();
+    };
+  }
+  document.querySelectorAll('[data-journal-date]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      journalDate = btn.dataset.journalDate;
+      journalDraft = '';
+      journalDraftTouched = false;
+      renderApp();
+    };
+  });
+  const saveJournalBtn = document.getElementById('saveJournalBtn');
+  if (saveJournalBtn) {
+    saveJournalBtn.onclick = () => {
+      const body = document.getElementById('journalInput')?.value.trim() || '';
+      if (!body) {
+        setAppStatus('Write your journal entry first.', true);
+        renderApp();
+        return;
+      }
+      captureLifeDrafts();
+      journalDraft = '';
+      journalDraftTouched = false;
+      commit(upsertDailyNote(state, journalDate, body), 'Journal entry saved.');
+    };
+  }
+  document.querySelectorAll('[data-delete-journal]').forEach((btn) => {
+    btn.onclick = () => {
+      captureLifeDrafts();
+      if (!window.confirm('Delete this journal entry? It is the daily note for that date, so it will also leave Notes.')) return;
+      journalDraft = '';
+      journalDraftTouched = false;
+      commit(deleteNote(state, btn.dataset.deleteJournal), 'Journal entry deleted.');
+    };
+  });
+
   const saveProfileBtn = document.getElementById('saveProfileBtn');
   if (saveProfileBtn) {
     saveProfileBtn.onclick = () => {
@@ -2508,6 +3315,7 @@ function renderApp() {
   else if (activeTab === 'notes') screen = renderNotes();
   else if (activeTab === 'progress') screen = renderProgress();
   else if (activeTab === 'goals') screen = renderGoals();
+  else if (activeTab === 'life') screen = renderLife();
   else if (activeTab === 'profile') screen = renderProfile();
   container.innerHTML = renderStatus() + screen;
   bindEvents();
