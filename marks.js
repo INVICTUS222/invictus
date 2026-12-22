@@ -1,12 +1,14 @@
-function addExamScore(db, subjectId, examName, score, maxScore = 100) {
-  const cleanScore = Math.max(0, Math.min(maxScore, Number(score)));
+function addExamScore(db, subjectId, examName, score, maxScore = 100, date = null) {
+  const cleanMax = Number(maxScore) > 0 ? Number(maxScore) : 100;
+  const cleanScore = Math.max(0, Math.min(cleanMax, Number(score)));
   const nextSubjects = db.subjects.map((sub) => {
     if (sub.id !== subjectId) return sub;
     const entry = {
       id: `m-${Date.now()}`,
       exam: examName.trim() || 'Assessment',
       score: cleanScore,
-      max: maxScore,
+      max: cleanMax,
+      date: typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
     };
     return { ...sub, marks: [...sub.marks, entry] };
   });

@@ -26,3 +26,9 @@
   .home-card-grid, .quick-actions { grid-template-columns: 1fr; }
   .counter-row { grid-template-columns: 1fr; }
 }
+
+@media (max-width: 380px) {
+  .subject-score-row { align-items: flex-start; }
+  .subject-score-meta { display: none; }
+  .score-circle { width: 48px; height: 48px; flex-basis: 48px; }
+}

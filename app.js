@@ -3,6 +3,8 @@ let confirmedState = null;
 let activeTab = 'home';
 let selectedSubjectId = '';
 let subjectSearchQuery = '';
+let academicIntervalKey = 'all';
+let targetCalc = { targetPct: '', currentScore: '', currentMax: '', remainingMax: '', result: null, error: '', touched: false };
 let focusSeconds = 25 * 60;
 let focusInterval = null;
 let databaseRevision = 0;
@@ -254,6 +256,36 @@ function renderHome() {
   `;
 }
 
+function renderPerformanceGraph(points) {
+  if (!points.length) {
+    return '<p class="muted">No marks in this interval yet. Add a dated assessment below and your real performance line will appear here.</p>';
+  }
+  const width = 320; const height = 150; const padX = 24; const padTop = 18; const padBottom = 28;
+  const plotW = width - padX * 2; const plotH = height - padTop - padBottom;
+  const coords = points.map((point, index) => {
+    const x = points.length === 1 ? width / 2 : padX + (plotW * index) / (points.length - 1);
+    const y = padTop + plotH - (Math.max(0, Math.min(100, point.value)) / 100) * plotH;
+    return { ...point, x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) };
+  });
+  const line = coords.map((c) => `${c.x},${c.y}`).join(' ');
+  const area = `${padX},${padTop + plotH} ${line} ${width - padX},${padTop + plotH}`;
+  const summary = coords.map((c) => `${c.label}: ${c.value}%`).join(', ');
+  return `
+    <svg class="performance-graph" viewBox="0 0 ${width} ${height}" role="img" aria-label="Performance graph. ${escapeHtml(summary)}">
+      <title>Performance graph</title><desc>${escapeHtml(summary)}</desc>
+      ${[0, 50, 100].map((grid) => {
+        const y = padTop + plotH - (grid / 100) * plotH;
+        return `<line x1="${padX}" y1="${y}" x2="${width - padX}" y2="${y}" class="graph-grid" /><text x="2" y="${y + 3}" class="graph-axis">${grid}</text>`;
+      }).join('')}
+      <polygon points="${area}" class="graph-area" />
+      ${coords.length > 1 ? `<polyline points="${line}" class="graph-line" />` : ''}
+      ${coords.map((c) => `
+        <circle cx="${c.x}" cy="${c.y}" r="4" class="graph-dot" />
+        <text x="${c.x}" y="${Math.max(10, c.y - 9)}" text-anchor="middle" class="graph-value">${escapeHtml(c.value)}%</text>
+        <text x="${c.x}" y="${height - 8}" text-anchor="middle" class="graph-axis">${escapeHtml(c.label)}</text>`).join('')}
+    </svg>`;
+}
+
 function renderAcademics() {
   const query = subjectSearchQuery.trim().toLocaleLowerCase();
   const visibleSubjects = query
@@ -261,11 +293,69 @@ function renderAcademics() {
         subject.name.toLocaleLowerCase().includes(query))
     : state.subjects;
   const sub = state.subjects.find((s) => s.id === selectedSubjectId) || state.subjects[0];
+  if (sub && selectedSubjectId !== sub.id) selectedSubjectId = sub.id;
   const subAvg = sub ? calcSubjectAverage(sub) : 0;
   const syllPct = sub ? calcSyllabusCompletion(sub) : 0;
   const attPct = sub ? calcSubjectAttendancePct(sub) : 0;
 
+  const intervals = buildAcademicIntervals(state.subjects);
+  if (academicIntervalKey !== 'all' && !intervals.some((i) => i.key === academicIntervalKey)) {
+    academicIntervalKey = 'all';
+  }
+  const selectedInterval = intervals.find((i) => i.key === academicIntervalKey) || null;
+  const graphPoints = academicIntervalKey === 'all'
+    ? intervals.map((i) => ({ label: i.shortLabel, value: i.average }))
+    : selectedInterval.entries.map((entry, index) => ({
+        label: entry.dateKey ? entry.dateKey.slice(8, 10) : `#${index + 1}`,
+        value: entry.pct,
+      }));
+  const intervalEntriesBySubject = new Map();
+  if (selectedInterval) {
+    selectedInterval.entries.forEach((entry) => {
+      if (!intervalEntriesBySubject.has(entry.subject.id)) intervalEntriesBySubject.set(entry.subject.id, []);
+      intervalEntriesBySubject.get(entry.subject.id).push(entry);
+    });
+  }
+  const subjectRows = visibleSubjects.map((subject) => {
+    const entries = selectedInterval
+      ? (intervalEntriesBySubject.get(subject.id) || [])
+      : subject.marks.map((mark) => ({ mark, pct: calcAssessmentPercentage(mark), dateKey: getAssessmentDateKey(mark) }))
+          .filter((entry) => entry.pct !== null);
+    const avg = entries.length
+      ? Number((entries.reduce((sum, e) => sum + e.pct, 0) / entries.length).toFixed(1)) : null;
+    const last = entries.length ? entries[entries.length - 1] : null;
+    return { subject, avg, last, count: entries.length };
+  });
+
+  if (!targetCalc.touched && sub && sub.marks.length) {
+    targetCalc.currentScore = String(sub.marks.reduce((sum, m) => sum + Number(m.score || 0), 0));
+    targetCalc.currentMax = String(sub.marks.reduce((sum, m) => sum + Number(m.max || 100), 0));
+    if (!targetCalc.targetPct && state.profile.targetPercentage > 0) {
+      targetCalc.targetPct = String(state.profile.targetPercentage);
+    }
+  }
+  const targetResult = targetCalc.result;
+  const savedThreshold = Number(state.preferences.attendanceThresholdPct);
+  const overallAtt = calcOverallAttendance(state.subjects);
+  const thresholdResult = Number.isFinite(savedThreshold) && savedThreshold > 0
+    ? calcAttendanceThreshold(overallAtt.attended, overallAtt.total, savedThreshold) : null;
+
   return `
+    <section class="card academics-hero" aria-label="Academic performance">
+      <div class="section-head">
+        <h2 class="section-title">Performance</h2>
+        <span class="muted">${selectedInterval ? escapeHtml(selectedInterval.label) : 'All saved marks'}</span>
+      </div>
+      <div class="interval-tabs" role="tablist" aria-label="Assessment interval">
+        <button type="button" role="tab" aria-selected="${academicIntervalKey === 'all'}" class="interval-tab ${academicIntervalKey === 'all' ? 'active' : ''}" data-interval="all">All</button>
+        ${intervals.map((interval) => `
+          <button type="button" role="tab" aria-selected="${academicIntervalKey === interval.key}" class="interval-tab ${academicIntervalKey === interval.key ? 'active' : ''}" data-interval="${escapeHtml(interval.key)}">${escapeHtml(interval.label)}</button>`).join('')}
+      </div>
+      ${intervals.length ? renderPerformanceGraph(graphPoints)
+        : '<p class="muted">No marks yet. Add your first subject and a dated assessment below — your real graph will appear here. INVICTUS does not invent grades.</p>'}
+      ${selectedInterval ? `<p class="muted">${escapeHtml(selectedInterval.count)} assessment${selectedInterval.count === 1 ? '' : 's'} · average ${escapeHtml(selectedInterval.average)}%</p>` : ''}
+    </section>
+
     <div class="card">
       <h2 class="section-title">Subjects</h2>
       <div class="form-row">
@@ -275,22 +365,61 @@ function renderAcademics() {
         <input class="input" id="newSubjectInput" placeholder="New subject name..." />
         <button class="btn-primary" id="addSubjectBtn">Add</button>
       </div>
-      <div class="chip-row">
-        ${visibleSubjects
-          .map(
-            (s) =>
-              `<button type="button" class="chip-btn" data-select-sub="${escapeHtml(s.id)}">${escapeHtml(s.name)}</button>`
-          )
-          .join('') || (state.subjects.length ? '<p class="muted">No subjects match your search.</p>' : '<p class="muted">No subjects yet — add your first real subject above.</p>')}
+      <div class="subject-score-list">
+        ${subjectRows.map(({ subject, avg, last, count }) => `
+          <button type="button" class="subject-score-row ${sub && subject.id === sub.id ? 'selected' : ''}" data-select-sub="${escapeHtml(subject.id)}" aria-pressed="${sub && subject.id === sub.id}">
+            <span class="score-circle" style="--score:${avg === null ? 0 : Math.max(0, Math.min(100, avg))}"><span>${avg === null ? '—' : `${escapeHtml(avg)}%`}</span></span>
+            <span class="subject-score-main">
+              <strong>${escapeHtml(subject.name)}</strong>
+              <small>${last ? `Last: ${escapeHtml(last.mark.exam)} · ${escapeHtml(last.mark.score)}/${escapeHtml(last.mark.max)}${last.dateKey ? ` · ${escapeHtml(last.dateKey)}` : ''}`
+                : (selectedInterval ? 'No marks in this interval' : 'No marks yet')}</small>
+            </span>
+            <span class="subject-score-meta">${count} mark${count === 1 ? '' : 's'}<small>${subject.total ? `${calcSubjectAttendancePct(subject)}% attendance` : 'No attendance yet'}</small></span>
+          </button>`).join('') || (state.subjects.length ? '<p class="muted">No subjects match your search.</p>' : '<p class="muted">No subjects yet — add your first real subject above.</p>')}
       </div>
     </div>
+
+    <section class="card" aria-label="Target marks calculator">
+      <h2 class="section-title">Target Calculator</h2>
+      <p class="muted">Enter your own numbers. This uses plain percentage maths only — it does not assume your college grading or GPA rule.</p>
+      <div class="form-row">
+        <input class="input" id="targetPctInput" type="number" min="1" max="100" step="any" placeholder="Target %" value="${escapeHtml(targetCalc.targetPct)}" aria-label="Target percentage" />
+        <input class="input" id="targetCurrentScoreInput" type="number" min="0" step="any" placeholder="Scored so far" value="${escapeHtml(targetCalc.currentScore)}" aria-label="Marks scored so far" />
+      </div>
+      <div class="form-row">
+        <input class="input" id="targetCurrentMaxInput" type="number" min="1" step="any" placeholder="Out of so far" value="${escapeHtml(targetCalc.currentMax)}" aria-label="Maximum marks so far" />
+        <input class="input" id="targetRemainingMaxInput" type="number" min="0" step="any" placeholder="Marks remaining" value="${escapeHtml(targetCalc.remainingMax)}" aria-label="Maximum marks remaining" />
+        <button type="button" class="btn-primary" id="calcTargetBtn">Calculate</button>
+      </div>
+      ${targetCalc.error ? `<p class="muted" role="alert">${escapeHtml(targetCalc.error)}</p>` : ''}
+      ${targetResult ? `<p class="target-result" role="status">${targetResult.alreadyReached
+        ? `You have already reached ${escapeHtml(targetResult.targetPct)}% of the total ${escapeHtml(targetResult.totalMax)} marks.`
+        : targetResult.possible
+          ? `You need <strong>${escapeHtml(targetResult.needed)}</strong> of the remaining ${escapeHtml(targetResult.remainingMax)} marks${targetResult.neededPctOfRemaining !== null ? ` (${escapeHtml(targetResult.neededPctOfRemaining)}% of what is left)` : ''} to reach ${escapeHtml(targetResult.targetPct)}%.`
+          : `Even full marks in the remaining ${escapeHtml(targetResult.remainingMax)} cannot reach ${escapeHtml(targetResult.targetPct)}% — you would need ${escapeHtml(targetResult.needed)} more marks.`}</p>` : ''}
+    </section>
+
+    <section class="card" aria-label="Attendance threshold">
+      <h2 class="section-title">Attendance Threshold</h2>
+      ${thresholdResult ? `
+        <p class="muted">Your saved threshold is <strong>${escapeHtml(thresholdResult.thresholdPct)}%</strong>. Overall attendance: <strong>${thresholdResult.pct === null ? 'no classes recorded yet' : `${escapeHtml(thresholdResult.pct)}% (${escapeHtml(thresholdResult.attended)}/${escapeHtml(thresholdResult.total)})`}</strong>.</p>
+        ${thresholdResult.pct === null ? '<p class="muted">Record Present/Absent from Home, then safe-to-miss guidance will appear here.</p>'
+          : thresholdResult.mustAttend === null ? '<p class="muted">A 100% threshold cannot be recovered after an absence. Lower the threshold if your college allows it.</p>'
+          : thresholdResult.mustAttend > 0 ? `<p class="target-result">Attend the next <strong>${escapeHtml(thresholdResult.mustAttend)}</strong> class${thresholdResult.mustAttend === 1 ? '' : 'es'} in a row to reach ${escapeHtml(thresholdResult.thresholdPct)}%.</p>`
+          : `<p class="target-result">You can miss <strong>${escapeHtml(thresholdResult.safeToMiss)}</strong> more class${thresholdResult.safeToMiss === 1 ? '' : 'es'} and stay at or above ${escapeHtml(thresholdResult.thresholdPct)}%.</p>`}`
+        : '<p class="muted">No threshold saved yet. INVICTUS does not assume 75% or any college rule — enter the threshold your college actually requires.</p>'}
+      <div class="form-row">
+        <input class="input" id="attendanceThresholdInput" type="number" min="1" max="100" step="any" placeholder="Required attendance %" value="${Number.isFinite(savedThreshold) && savedThreshold > 0 ? escapeHtml(savedThreshold) : ''}" aria-label="Required attendance percentage" />
+        <button type="button" class="btn-primary" id="saveAttendanceThresholdBtn">Save threshold</button>
+      </div>
+    </section>
 
     ${
       sub
         ? `
       <div class="card">
         <h2 class="section-title">${escapeHtml(sub.name)}</h2>
-        <p class="muted">Avg: <strong>${subAvg}%</strong> · Syllabus: <strong>${syllPct}%</strong> · Attendance: <strong>${attPct}%</strong></p>
+        <p class="muted">Avg: <strong>${sub.marks.length ? `${subAvg}%` : 'No marks yet'}</strong> · Syllabus: <strong>${syllPct}%</strong> · Attendance: <strong>${sub.total ? `${attPct}%` : 'No classes yet'}</strong></p>
         <div class="form-row">
           <input class="input" id="renameSubjectInput" value="${escapeHtml(sub.name)}" aria-label="Subject name" />
           <button class="btn-secondary" id="renameSubjectBtn">Rename</button>
@@ -299,18 +428,22 @@ function renderAcademics() {
 
         <div class="form-row">
           <input class="input" id="examNameInput" placeholder="Exam (e.g. Unit Test 2)" />
-          <input class="input" id="examScoreInput" type="number" placeholder="Marks /100" />
-          <button class="btn-primary" id="saveMarkBtn">Save</button>
+          <input class="input" id="examScoreInput" type="number" min="0" step="any" placeholder="Score" aria-label="Score" />
+          <input class="input" id="examMaxInput" type="number" min="1" step="any" value="100" aria-label="Maximum marks" />
         </div>
-        ${sub.marks
-          .map((m) => `<div class="row-item"><span>${escapeHtml(m.exam)}</span><strong>${escapeHtml(m.score)}/${escapeHtml(m.max)}</strong></div>`)
-          .join('')}
+        <div class="form-row">
+          <input class="input" id="examDateInput" type="date" value="${escapeHtml(todayDateString())}" aria-label="Assessment date" />
+          <button class="btn-primary" id="saveMarkBtn">Save mark</button>
+        </div>
+        ${sub.marks.length ? [...sub.marks].reverse()
+          .map((m) => `<div class="row-item"><span>${escapeHtml(m.exam)}${getAssessmentDateKey(m) ? `<small class="mark-date">${escapeHtml(getAssessmentDateKey(m))}</small>` : ''}</span><strong>${escapeHtml(m.score)}/${escapeHtml(m.max)} · ${escapeHtml(calcAssessmentPercentage(m))}%</strong></div>`)
+          .join('') : '<p class="muted">No marks for this subject yet.</p>'}
 
         <div class="form-row">
           <input class="input" id="chapterTitleInput" placeholder="Add chapter..." />
           <button class="btn-primary" id="addChapterBtn">Add</button>
         </div>
-        ${sub.chapters
+        ${sub.chapters.length ? sub.chapters
           .map(
             (c) => `
             <div class="row-item">
@@ -318,7 +451,7 @@ function renderAcademics() {
               <button type="button" class="chip-btn" data-toggle-ch="${escapeHtml(c.id)}">${c.done ? 'Done' : 'Complete'}</button>
             </div>`
           )
-          .join('')}
+          .join('') : '<p class="muted">No chapters yet.</p>'}
 
         <textarea class="textarea" id="subjectNoteArea" rows="2" placeholder="Subject notes...">${escapeHtml(sub.note || '')}</textarea>
       </div>`
@@ -652,12 +785,61 @@ function bindEvents() {
     };
   }
 
+  document.querySelectorAll('[data-interval]').forEach((btn) => {
+    btn.onclick = () => {
+      academicIntervalKey = btn.dataset.interval;
+      renderApp();
+    };
+  });
+
+  const calcTargetBtn = document.getElementById('calcTargetBtn');
+  if (calcTargetBtn) {
+    calcTargetBtn.onclick = () => {
+      targetCalc = {
+        targetPct: document.getElementById('targetPctInput').value,
+        currentScore: document.getElementById('targetCurrentScoreInput').value,
+        currentMax: document.getElementById('targetCurrentMaxInput').value,
+        remainingMax: document.getElementById('targetRemainingMaxInput').value,
+        result: null, error: '', touched: true,
+      };
+      targetCalc.result = calcTargetMarks(targetCalc);
+      if (!targetCalc.result) {
+        targetCalc.error = 'Check the numbers: target must be 1–100%, scored cannot be more than the maximum so far, and remaining marks cannot be negative.';
+      }
+      renderApp();
+    };
+  }
+
+  const saveAttendanceThresholdBtn = document.getElementById('saveAttendanceThresholdBtn');
+  if (saveAttendanceThresholdBtn) {
+    saveAttendanceThresholdBtn.onclick = () => {
+      const value = Number(document.getElementById('attendanceThresholdInput').value);
+      if (!Number.isFinite(value) || value <= 0 || value > 100) {
+        setAppStatus('Enter an attendance threshold between 1 and 100%.', true);
+        renderApp();
+        return;
+      }
+      commit({
+        ...state,
+        preferences: { ...state.preferences, attendanceThresholdPct: value },
+      }, 'Attendance threshold saved.');
+    };
+  }
+
   const saveMarkBtn = document.getElementById('saveMarkBtn');
   if (saveMarkBtn) {
     saveMarkBtn.onclick = () => {
       const exam = document.getElementById('examNameInput').value;
       const score = document.getElementById('examScoreInput').value;
-      if (score !== '') commit(addExamScore(state, selectedSubjectId, exam, score));
+      const max = document.getElementById('examMaxInput').value || '100';
+      const date = document.getElementById('examDateInput').value;
+      if (score === '' || !(Number(max) > 0) || Number(score) < 0 || Number(score) > Number(max)) {
+        setAppStatus('Enter a score between 0 and the maximum marks.', true);
+        renderApp();
+        return;
+      }
+      targetCalc.touched = false;
+      commit(addExamScore(state, selectedSubjectId, exam, score, max, date || null), 'Mark saved.');
     };
   }
 
