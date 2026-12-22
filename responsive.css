@@ -80,3 +80,20 @@
   .profile-setting-row { align-items: flex-start; flex-direction: column; }
   .profile-data-grid { grid-template-columns: 1fr 1fr; }
 }
+
+/* Step 12 — final QA: iPhone safe areas, focus, motion, input zoom */
+html, body { overflow-x: clip; }
+.app-shell {
+  min-height: 100dvh;
+  padding-top: calc(16px + env(safe-area-inset-top));
+  padding-bottom: calc(104px + env(safe-area-inset-bottom));
+}
+.bottom-nav { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+.nav-btn { min-height: 40px; }
+/* 16px inputs stop iOS Safari auto-zooming the page on focus */
+.input, .select, .textarea,
+.onboarding-card .input, .onboarding-card .select, .onboarding-card .textarea { font-size: 16px; }
+:focus-visible { outline: 2px solid #c084fc; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

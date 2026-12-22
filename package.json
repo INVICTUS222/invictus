@@ -1,22 +1,9 @@
 {
-  "name": "invictus-student-app",
+  "name": "invictus-personal-app",
   "private": true,
-  "version": "2.0.0",
-  "type": "module",
+  "version": "1.0.0",
+  "description": "INVICTUS — HARI's personal life-management app. Vanilla HTML/CSS/JavaScript PWA, local-first IndexedDB, no build step.",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "lucide-react": "^0.460.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  },
-  "devDependencies": {
-    "@tailwindcss/vite": "^4.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
-    "tailwindcss": "^4.0.0",
-    "vite": "^6.0.1"
+    "serve": "python3 -m http.server 8000"
   }
 }
