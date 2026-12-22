@@ -117,3 +117,10 @@ html, body { overflow-x: clip; }
   .menu-bar-btn span { display: none; }
   .brand-title { font-size: 16px; }
 }
+
+/* Step 16 — More rows stay full-width tap targets on small iPhones. */
+@media (max-width: 380px) {
+  .more-row { gap: 12px; min-height: 60px; }
+  .more-row-main strong { font-size: 16px; }
+  .more-title { font-size: 21px; }
+}

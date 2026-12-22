@@ -26,6 +26,11 @@ const MENU_MORE_SECTIONS = [
   { id: 'planner', label: 'Planner', tab: 'planner', focusId: '', plannerFilter: 'all' },
   { id: 'notes', label: 'Notes + AI', tab: 'notes', focusId: '' },
   { id: 'life', label: 'Life + Focus', tab: 'life', focusId: '' },
+  // Step 16: HARI's More list (Notifications, Tasks & Deadlines,
+  // Target Calculator, Achievements, Backup & Sync, Settings,
+  // Help & Support) lives on its own screen, opened from here and
+  // from Profile.
+  { id: 'more', label: 'More', tab: 'more', focusId: '' },
 ];
 
 const MENU_BOTTOM_NAV = [

@@ -482,7 +482,7 @@ function renderAcademics() {
       </div>
     </div>
 
-    <section class="card" aria-label="Target marks calculator">
+    <section class="card" id="section-target-calculator" tabindex="-1" aria-label="Target marks calculator">
       <h2 class="section-title">Target Calculator</h2>
       <p class="muted">Enter your own numbers. This uses plain percentage maths only — it does not assume your college grading or GPA rule.</p>
       <div class="form-row">
@@ -1755,7 +1755,7 @@ function renderGoals() {
         : '<p class="muted">No goals yet. Add your first real goal above — for example, finish 10 chapters by a date you choose. Nothing is pre-filled for you.</p>'}
     </section>
 
-    <section class="card" aria-label="Badges and achievements">
+    <section class="card" id="section-achievements" tabindex="-1" aria-label="Badges and achievements">
       <div class="section-head">
         <h2 class="section-title">Badges</h2>
         <span class="muted">${escapeHtml(unlocked)} of ${escapeHtml(badges.length)} unlocked</span>
@@ -2725,6 +2725,7 @@ function renderProfile() {
       <div class="chip-row">
         <button type="button" class="btn-secondary" id="replayWelcomeBtn">Replay welcome</button>
         <button type="button" class="btn-secondary" data-home-tab="goals">Daily report & goals</button>
+        <button type="button" class="btn-secondary" data-open-more="true">More</button>
       </div>
       <p class="muted profile-note">${state.preferences.onboardingCompleted
         ? `Welcome setup completed${completedAt ? ` on ${escapeHtml(completedAt)}` : ''}. Replaying it never deletes your data.`
@@ -2792,7 +2793,7 @@ function renderProfile() {
       <button type="button" class="btn-primary profile-save" id="saveProfileBtn">Save profile</button>
     </section>
 
-    <section class="card" aria-label="Settings">
+    <section class="card" id="section-settings" tabindex="-1" aria-label="Settings">
       <h2 class="section-title">Settings</h2>
       <div class="profile-setting-row">
         <div><strong>Theme</strong><span>${state.preferences.darkMode ? 'Dark purple (on)' : 'Light (on)'}</span></div>
@@ -2808,7 +2809,7 @@ function renderProfile() {
       </div>
     </section>
 
-    <section class="card" aria-label="Your data and backup">
+    <section class="card" id="section-backup" tabindex="-1" aria-label="Your data and backup">
       <h2 class="section-title">Your data on this device</h2>
       <div class="profile-data-grid">${dataRows}</div>
       <p class="muted profile-note">Export a JSON backup before changing phones or resetting. Import shows a preview and asks for confirmation before replacing data, and a rollback copy is saved first.</p>
@@ -2906,6 +2907,14 @@ function menuIcon(id) {
     ai: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>',
     progress: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>',
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+    notifications: '<path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16z"/><path d="M10 21a2 2 0 0 0 4 0"/>',
+    'tasks-deadlines': '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 5l1 1 2-2M4 11l1 1 2-2M4 17l1 1 2-2"/>',
+    'target-calculator': '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>',
+    achievements: '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 5H5a3 3 0 0 0 3 4M16 5h3a3 3 0 0 1-3 4M12 13v4M8 21h8M10 17h4l1 4H9z"/>',
+    'backup-sync': '<path d="M7 18a4 4 0 1 1 .6-7.96A5.5 5.5 0 0 1 18.3 12 3.5 3.5 0 0 1 17.5 18z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',
+    'help-support': '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5A2.5 2.5 0 1 1 12 12.5V14M12 17.5h.01"/>',
   };
   return `<svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[id] || paths.home}</svg>`;
 }
@@ -3008,6 +3017,181 @@ function renderReports() {
     </section>`;
 }
 
+// Step 16 — More screen and its real sub-screens. The list follows
+// HARI's photo (dark rows, line icons); every subtitle is a real
+// count/state and every row opens a working screen.
+function moreSubtitle(id) {
+  const todayKey = plannerTodayKey();
+  if (id === 'notifications') {
+    const unread = moreUnreadCount(state);
+    const due = moreDueReminders(state, todayKey).length;
+    return `${unread} unread · ${due} due reminder${due === 1 ? '' : 's'} in app`;
+  }
+  if (id === 'tasks-deadlines') {
+    const sum = moreTaskDeadlineSummary(state, todayKey);
+    return sum.total
+      ? `${sum.pending} pending · ${sum.overdue} overdue · ${sum.dueToday} due today`
+      : 'No tasks saved yet';
+  }
+  if (id === 'target-calculator') {
+    return state.profile.targetPercentage > 0
+      ? `Your saved target: ${state.profile.targetPercentage}%`
+      : 'Work out marks needed for your target';
+  }
+  if (id === 'achievements') {
+    const badges = goalBadges(state, todayKey);
+    const unlocked = badges.filter((badge) => badge.unlocked).length;
+    return `${unlocked}/${badges.length} badges · ${state.points || 0} XP · ${goalStreaks(state, todayKey).current}d streak`;
+  }
+  if (id === 'backup-sync') {
+    return moreSyncStatus(accountConfigured, accountUser).label;
+  }
+  if (id === 'settings') {
+    return `${state.preferences.darkMode ? 'Dark purple' : 'Light'} theme · reminders ${state.preferences.remindersEnabled ? 'on' : 'off'}`;
+  }
+  return 'Install, backup, offline and troubleshooting';
+}
+
+function renderMore() {
+  return `
+    <section class="card more-card" aria-label="More">
+      <h2 class="section-title more-title">More</h2>
+      <nav class="more-list" aria-label="More options">
+        ${MORE_ITEMS.map((item) => `
+        <button type="button" class="more-row" data-more-item="${escapeHtml(item.id)}">
+          <span class="more-row-icon">${menuIcon(item.id)}</span>
+          <span class="more-row-main"><strong>${escapeHtml(item.label)}</strong>
+            <small>${escapeHtml(moreSubtitle(item.id))}</small></span>
+          <span class="more-chevron" aria-hidden="true">›</span>
+        </button>`).join('')}
+      </nav>
+      <p class="muted menu-sheet-note">Everything here uses your real saved data on this phone. No sample content.</p>
+    </section>`;
+}
+
+function openMoreItem(item) {
+  if (!item || !state) return;
+  menuOpen = false;
+  onboardingOpen = false;
+  stopVoiceInput();
+  activeTab = item.tab;
+  pendingFocusId = item.focusId || '';
+  renderApp();
+}
+
+function renderMoreBack(title) {
+  return `<div class="section-head more-back-head">
+    <h2 class="section-title">${escapeHtml(title)}</h2>
+    <button type="button" class="btn-secondary" data-open-more="true">‹ More</button>
+  </div>`;
+}
+
+function renderNotifications() {
+  const todayKey = plannerTodayKey();
+  const saved = moreSavedNotifications(state);
+  const unread = moreUnreadCount(state);
+  const reminders = moreDueReminders(state, todayKey);
+  const supported = typeof window !== 'undefined' && 'Notification' in window;
+  const permission = supported ? window.Notification.permission : '';
+  return `
+    <section class="card" aria-label="Notifications">
+      ${renderMoreBack('Notifications')}
+      <p class="muted">${escapeHtml(morePermissionLabel(supported, permission))}</p>
+      <p class="muted">Reminders preference: <strong>${state.preferences.remindersEnabled ? 'On' : 'Off'}</strong> (change it in Settings). Background notifications are not switched on yet, so INVICTUS will not claim to push reminders to your phone.</p>
+      <h3 class="menu-more-title">Due reminders from your real records</h3>
+      ${reminders.length ? reminders.map((reminder) => `
+        <div class="row-item">
+          <div><strong>${escapeHtml(reminder.title)}</strong>
+            <div class="muted">${escapeHtml(plannerTypeLabel(reminder.kind))}</div></div>
+          <span class="type-chip ${reminder.overdue ? 'chip-deadline' : 'chip-event'}">${escapeHtml(reminder.label)}</span>
+        </div>`).join('')
+        : '<p class="muted">Nothing overdue or due today, and no event today or tomorrow. New reminders appear here from your real tasks and events.</p>'}
+      <div class="section-head">
+        <h3 class="menu-more-title">Saved notifications</h3>
+        ${unread ? '<button type="button" class="btn-secondary" id="markAllReadBtn">Mark all read</button>' : ''}
+      </div>
+      ${saved.length ? saved.map((note) => `
+        <div class="row-item ${note.read ? '' : 'more-unread'}">
+          <span>${escapeHtml(note.text)}</span>
+          <span class="type-chip">${note.read ? 'Read' : 'Unread'}</span>
+        </div>`).join('')
+        : '<p class="muted">No saved notifications yet.</p>'}
+    </section>`;
+}
+
+function renderTasksDeadlines() {
+  const todayKey = plannerTodayKey();
+  const items = moreTaskDeadlineItems(state, todayKey);
+  const sum = moreTaskDeadlineSummary(state, todayKey);
+  return `
+    <section class="card" aria-label="Tasks and deadlines">
+      ${renderMoreBack('Tasks & Deadlines')}
+      <p class="muted">${sum.total
+        ? `${sum.pending} pending · ${sum.overdue} overdue · ${sum.dueToday} due today · ${sum.done} done · ${sum.deadlines} deadline${sum.deadlines === 1 ? '' : 's'} in total.`
+        : 'No tasks, homework or deadlines saved yet.'}</p>
+      ${items.length ? items.map((item) => `
+        <div class="row-item planner-unified-row ${item.done ? 'is-done' : ''}">
+          <div class="planner-unified-main">
+            <strong>${escapeHtml(item.title)}</strong>
+            <div class="muted">${escapeHtml(plannerTypeLabel(item.type))} · ${escapeHtml(item.meta)} · ${escapeHtml(item.dueLabel)}${item.subtaskTotal ? ` · ${item.subtaskDone}/${item.subtaskTotal} subtasks` : ''}</div>
+          </div>
+          ${renderPlannerItemButtons(item)}
+        </div>`).join('')
+        : '<p class="muted">Add your first real task in Planner with + Add, and it will appear here with its real due date.</p>'}
+      <div class="chip-row">
+        <button type="button" class="btn-primary" data-home-tab="planner">Open Planner to add</button>
+      </div>
+    </section>`;
+}
+
+function renderBackupSync() {
+  const summary = profileDataSummary(state);
+  const sync = moreSyncStatus(accountConfigured, accountUser);
+  const dataRows = [
+    ['Subjects', summary.subjects], ['Marks saved', summary.marks],
+    ['Tasks / homework', summary.tasks], ['Timetable slots', summary.timetable],
+    ['Events', summary.events], ['Goals', summary.goals],
+    ['Notes', summary.notes], ['Focus sessions', summary.focusSessions],
+    ['Habits', summary.habits], ['Budget entries', summary.expenses],
+  ].map(([label, value]) =>
+    `<div class="profile-data-item"><strong>${value}</strong><span>${label}</span></div>`
+  ).join('');
+  return `
+    <section class="card" aria-label="Backup and sync">
+      ${renderMoreBack('Backup & Sync')}
+      <div class="profile-setting-row">
+        <div><strong>${escapeHtml(sync.label)}</strong><span>${escapeHtml(sync.detail)}</span></div>
+        <span class="type-chip ${sync.connected ? 'chip-class' : 'chip-event'}">${sync.connected ? 'Signed in' : 'Local only'}</span>
+      </div>
+      <h3 class="menu-more-title">Your data on this device</h3>
+      <div class="profile-data-grid">${dataRows}</div>
+      <p class="muted profile-note">Export a JSON backup before changing phones or resetting. Import shows a preview and asks for confirmation before replacing data, and a rollback copy is saved first. Your password is never included in a backup.</p>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="exportJsonBtn">Export backup</button>
+        <label class="btn-secondary" for="importJsonInput">Import backup</label>
+        <input class="input" id="importJsonInput" type="file" accept="application/json,.json" hidden />
+        <button type="button" class="btn-secondary" id="restoreRollbackBtn">Restore rollback</button>
+      </div>
+      <p class="muted profile-note">Account sign-up, login, logout and forgot password live in Profile. Cloud sync switches on only after Firebase is connected — until then this screen honestly stays local-only.</p>
+      <div class="chip-row">
+        <button type="button" class="btn-secondary" data-home-tab="profile">Open Profile & account</button>
+      </div>
+    </section>`;
+}
+
+function renderHelpSupport() {
+  return `
+    <section class="card" aria-label="Help and support">
+      ${renderMoreBack('Help & Support')}
+      ${MORE_HELP_TOPICS.map((topic) => `
+      <details class="more-help-topic">
+        <summary>${escapeHtml(topic.title)}</summary>
+        <p class="muted">${escapeHtml(topic.body)}</p>
+      </details>`).join('')}
+    </section>`;
+}
+
+
 function bindEvents() {
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === activeTab);
@@ -3050,6 +3234,26 @@ function bindEvents() {
   document.querySelectorAll('[data-menu-section]').forEach((btn) => {
     btn.onclick = () => openMenuSection(menuSectionById(btn.dataset.menuSection));
   });
+  // Step 16 More list + back/open buttons + mark-all-read.
+  document.querySelectorAll('[data-more-item]').forEach((btn) => {
+    btn.onclick = () => openMoreItem(moreItemById(btn.dataset.moreItem));
+  });
+  document.querySelectorAll('[data-open-more]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!state) return;
+      menuOpen = false;
+      onboardingOpen = false;
+      pendingFocusId = '';
+      stopVoiceInput();
+      activeTab = 'more';
+      renderApp();
+    };
+  });
+  const markAllReadBtn = document.getElementById('markAllReadBtn');
+  if (markAllReadBtn) markAllReadBtn.onclick = () => commit({
+    ...state,
+    notifications: state.notifications.map((note) => ({ ...note, read: true })),
+  }, 'All notifications marked read.');
   document.onkeydown = (event) => {
     if (event.key === 'Escape' && menuOpen) {
       menuOpen = false;
@@ -3110,13 +3314,13 @@ function bindEvents() {
   if (!state) return;
 
   document.getElementById('alertsBtn').onclick = () => {
-    const panel = document.getElementById('alertsPanel');
-    panel.innerHTML = state.notifications.length
-      ? state.notifications
-          .map((n) => `<div class="row-item"><span>${escapeHtml(n.text)}</span></div>`)
-          .join('')
-      : '<div class="row-item"><span>No notifications yet.</span></div>';
-    panel.classList.toggle('hidden');
+    // Step 16: Alerts opens the real Notifications screen (saved
+    // notifications + due reminders), not a placeholder panel.
+    menuOpen = false;
+    onboardingOpen = false;
+    pendingFocusId = '';
+    activeTab = 'notifications';
+    renderApp();
   };
 
   document.querySelectorAll('[data-home-tab]').forEach((btn) => {
@@ -4530,6 +4734,11 @@ function renderApp() {
   else if (activeTab === 'profile') screen = renderProfile();
   else if (activeTab === 'exams') screen = renderExams();
   else if (activeTab === 'reports') screen = renderReports();
+  else if (activeTab === 'more') screen = renderMore();
+  else if (activeTab === 'notifications') screen = renderNotifications();
+  else if (activeTab === 'tasks-deadlines') screen = renderTasksDeadlines();
+  else if (activeTab === 'backup-sync') screen = renderBackupSync();
+  else if (activeTab === 'help-support') screen = renderHelpSupport();
   container.innerHTML = renderStatus() + screen + renderMenuSheet();
   bindEvents();
   if (pendingFocusId) {

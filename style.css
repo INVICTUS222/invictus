@@ -844,3 +844,34 @@ body.invictus-light .menu-sheet { background: #17102e; }
   .bottom-nav, .top-header, .menu-backdrop, .report-actions { display: none !important; }
   .app-shell { padding-bottom: 16px; }
 }
+
+/* Step 16 — More list like HARI's photo: black card, white labels,
+   line icons, purple accents. Original INVICTUS styling. */
+.more-card { background: linear-gradient(180deg, #120a26, #05030d); }
+.more-title { font-size: 24px; margin-bottom: 8px; }
+.more-list { display: flex; flex-direction: column; }
+.more-row {
+  display: flex; align-items: center; gap: 16px; width: 100%;
+  min-height: 64px; padding: 12px 6px; text-align: left;
+  background: transparent; color: #fff; cursor: pointer;
+  border: none; border-bottom: 1px solid rgba(168, 85, 247, 0.16);
+  font: inherit;
+}
+.more-row:last-child { border-bottom: none; }
+.more-row:active { background: rgba(124, 58, 237, 0.22); border-radius: 14px; }
+.more-row-icon { color: #c084fc; display: inline-flex; flex: none; }
+.more-row-icon .menu-icon { width: 26px; height: 26px; }
+.more-row-main { flex: 1; min-width: 0; }
+.more-row-main strong { display: block; font-size: 17px; font-weight: 600; }
+.more-row-main small { display: block; margin-top: 2px; color: var(--text-muted); font-size: 12px; }
+.more-chevron { color: #c084fc; font-size: 24px; line-height: 1; flex: none; }
+.more-back-head { align-items: center; }
+.more-unread { border-color: rgba(192, 132, 252, 0.55); }
+.more-help-topic {
+  border-bottom: 1px solid rgba(168, 85, 247, 0.16); padding: 4px 0;
+}
+.more-help-topic summary {
+  cursor: pointer; font-weight: 600; font-size: 16px;
+  padding: 12px 2px; min-height: 44px;
+}
+.more-help-topic p { margin: 0 2px 14px; line-height: 1.6; }
