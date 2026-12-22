@@ -11,6 +11,17 @@ let plannerQuickOpen = false;
 let plannerQuickType = 'task';
 let plannerFilter = 'all';
 let plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '' };
+let noteSearchQuery = '';
+let noteTagFilter = '';
+let editingNoteId = '';
+let noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+let dailyNoteDate = '';
+let dailyDraft = '';
+let dailyDraftTouched = false;
+let quickCreateDraft = '';
+let assistantPanel = 'plan';
+let assistantDraft = '';
+let assistantReply = '';
 let focusSeconds = 25 * 60;
 let focusInterval = null;
 let databaseRevision = 0;
@@ -194,8 +205,29 @@ function renderHome() {
     <section class="quick-actions" aria-label="Quick actions">
       <button type="button" class="quick-action" data-home-tab="academics"><strong>Academics</strong><span>Marks & subjects</span></button>
       <button type="button" class="quick-action" data-home-tab="planner"><strong>Planner</strong><span>Calendar & tasks</span></button>
+      <button type="button" class="quick-action" data-home-tab="notes"><strong>Notes</strong><span>Notes & daily notes</span></button>
       <button type="button" class="quick-action" data-home-tab="goals"><strong>Goals</strong><span>Targets</span></button>
       <button type="button" class="quick-action" data-home-tab="profile"><strong>Profile</strong><span>Settings & backup</span></button>
+    </section>
+
+    <section class="card assistant-card" aria-label="Local assistant entry">
+      <div class="section-head">
+        <h2 class="section-title">Assistant</h2>
+        <span class="type-chip chip-event">Local only · AI not connected</span>
+      </div>
+      <div class="chip-row assistant-tabs">
+        <button type="button" class="filter-chip" data-assistant-entry="plan">Plan my day</button>
+        <button type="button" class="filter-chip" data-assistant-entry="organise">Organise tasks</button>
+        <button type="button" class="filter-chip" data-assistant-entry="prioritise">Prioritise</button>
+        <button type="button" class="filter-chip" data-assistant-entry="quick-note">Quick note</button>
+      </div>
+      <div class="assistant-bar">
+        <input class="input" id="homeAssistantInput" maxlength="500"
+          placeholder="Message assistant… try: show today"
+          aria-label="Message local assistant" />
+        <button type="button" class="btn-primary" id="homeAssistantSendBtn">Send</button>
+      </div>
+      <p class="muted assistant-help">Runs local commands on this phone only. No AI service is connected.</p>
     </section>
 
     <div class="card">
@@ -715,6 +747,326 @@ function renderPlanner() {
       </div>
     </div>
   `;
+}
+
+// Step 7 — Notes + local assistant entry. Honest labelling everywhere:
+// this is not connected AI and there are no fake chats or people.
+function renderAssistantPanel() {
+  const todayKey = plannerTodayKey();
+  const now = new Date();
+  const tabs = [['plan', 'Plan my day'], ['organise', 'Organise tasks'],
+    ['prioritise', 'Prioritise']];
+  let body = '';
+  if (assistantPanel === 'organise') {
+    const organised = assistantOrganise(state, todayKey);
+    const groupRow = (label, items) => `
+      <div class="assistant-group">
+        <strong>${escapeHtml(label)} · ${items.length}</strong>
+        ${items.length ? `<ul class="assistant-list">${items.slice(0, 6).map((item) => `
+          <li><span>${escapeHtml(item.title)}</span><small>${escapeHtml(item.meta)} · ${escapeHtml(item.dueLabel)}</small></li>`).join('')}</ul>`
+          : '<p class="muted">Nothing here.</p>'}
+      </div>`;
+    body = organised.pendingCount ? `
+      <p class="muted">${organised.pendingCount} pending · ${organised.doneCount} done · ${organised.starredCount} starred. Grouped from your real saved due dates only.</p>
+      ${groupRow('Overdue', organised.groups.overdue)}
+      ${groupRow('Due today', organised.groups.today)}
+      ${groupRow('Due tomorrow', organised.groups.tomorrow)}
+      ${groupRow('Coming later', organised.groups.upcoming)}
+      ${groupRow('No due date saved', organised.groups.undated)}
+      ${organised.bySubject.length ? `<p class="muted">By subject: ${organised.bySubject.map((entry) =>
+        `${escapeHtml(entry.subject)} (${entry.count})`).join(' · ')}</p>` : ''}
+      ${organised.groups.undated.length
+        ? '<p class="muted">Tip: give the undated items a real date in Planner so INVICTUS can place them honestly.</p>' : ''}`
+      : '<p class="muted">No pending tasks to organise yet. Add a task in Planner or with the command bar below, for example “add task Revise maths tomorrow”.</p>';
+  } else if (assistantPanel === 'prioritise') {
+    const ranked = assistantPrioritise(state, todayKey);
+    body = ranked.length ? `
+      <p class="muted">Suggested order from due dates, priority, stars and subtasks in your saved data — a local calculation, not AI judgement.</p>
+      <ol class="assistant-ranked">${ranked.slice(0, 8).map(({ item, reasons }) => `
+        <li>
+          <strong>${escapeHtml(item.title)}</strong>
+          <small>${escapeHtml(plannerTypeLabel(item.type))} · ${escapeHtml(item.meta)} · ${escapeHtml(item.dueLabel)}</small>
+          <span class="assistant-reasons">${reasons.map((reason) =>
+            `<span class="note-tag">${escapeHtml(reason)}</span>`).join('')}</span>
+        </li>`).join('')}</ol>`
+      : '<p class="muted">Nothing pending to prioritise. Add a real task first and it will be ranked here.</p>';
+  } else {
+    const plan = assistantPlanDay(state, todayKey, now.getHours() * 60 + now.getMinutes());
+    body = `
+      <p class="muted">${escapeHtml(plannerFormatDate(todayKey))} · ${plan.classes.length} class${plan.classes.length === 1 ? '' : 'es'} · ${plan.events.length} event${plan.events.length === 1 ? '' : 's'} · ${plan.dueWork.length} due today · ${plan.overdue.length} overdue · ${plan.pendingCount} pending in total.</p>
+      ${plan.nextTimed ? `<p class="target-result">Next timed item: <strong>${escapeHtml(plan.nextTimed.title)}</strong> at ${escapeHtml(plan.nextTimed.timeLabel)}.</p>` : ''}
+      ${plan.focus.length ? `
+        <strong class="assistant-subtitle">Start with these</strong>
+        <ol class="assistant-ranked">${plan.focus.map(({ item, reasons }) => `
+          <li><strong>${escapeHtml(item.title)}</strong>
+            <small>${escapeHtml(item.dueLabel)}${reasons.length ? ` · ${escapeHtml(reasons.join(', '))}` : ''}</small></li>`).join('')}</ol>`
+        : '<p class="muted">No pending work saved, so there is nothing to plan yet. Add a task or class and your real day plan will appear here.</p>'}
+      ${plan.timeline.length ? `
+        <strong class="assistant-subtitle">Today on your schedule</strong>
+        <ul class="assistant-list">${plan.timeline.map((item) => `
+          <li><span>${escapeHtml(item.timeLabel || 'Any time')} · ${escapeHtml(item.title)}</span>
+          <small>${escapeHtml(plannerTypeLabel(item.type))} · ${escapeHtml(item.meta)}${item.done ? ' · Done' : ''}</small></li>`).join('')}</ul>`
+        : '<p class="muted">Nothing is scheduled with a real date/time today. Legacy items without a date stay in Planner, not guessed into today.</p>'}`;
+  }
+  return `
+    <section class="card assistant-card" aria-label="Local assistant">
+      <div class="section-head">
+        <h2 class="section-title">Assistant</h2>
+        <span class="type-chip chip-event">Local only · AI not connected</span>
+      </div>
+      <p class="muted">These panels are calculated on this phone from your saved tasks, timetable, events and homework. No AI service is connected, nothing is sent anywhere, and INVICTUS will not invent answers.</p>
+      <div class="chip-row assistant-tabs" role="group" aria-label="Assistant panels">
+        ${tabs.map(([key, label]) => `
+          <button type="button" class="filter-chip ${assistantPanel === key ? 'active' : ''}"
+            data-assistant-panel="${key}" aria-pressed="${assistantPanel === key}">${label}</button>`).join('')}
+        <button type="button" class="filter-chip" data-assistant-quick-note="1">Quick note</button>
+      </div>
+      ${body}
+      <div class="assistant-bar">
+        <input class="input" id="assistantInput" maxlength="500"
+          placeholder="Message assistant… try: add task Revise maths tomorrow"
+          aria-label="Message local assistant" value="${escapeHtml(assistantDraft)}" />
+        <button type="button" class="btn-primary" id="assistantSendBtn">Send</button>
+      </div>
+      <p class="muted assistant-help">${escapeHtml(ASSISTANT_HELP_TEXT)}</p>
+      ${assistantReply ? `<p class="target-result" role="status">${escapeHtml(assistantReply)}</p>` : ''}
+    </section>`;
+}
+
+function noteMetaLabel(note) {
+  const subject = state.subjects.find((item) => item.id === note.subjectId);
+  const updatedKey = typeof note.updatedAt === 'string'
+    ? note.updatedAt.slice(0, 10) : '';
+  return [
+    note.kind === 'daily' ? 'Daily note' : note.kind === 'quick' ? 'Quick note' : 'Note',
+    note.date && plannerValidDateKey(note.date) ? plannerFormatDate(note.date) : '',
+    subject ? subject.name : '',
+    updatedKey && plannerValidDateKey(updatedKey)
+      ? `Updated ${plannerFormatShortDate(updatedKey)}` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+function renderNoteCard(note) {
+  const searchText = [note.title, note.body, (note.tags || []).join(' ')]
+    .join(' ').toLocaleLowerCase();
+  return `
+    <article class="note-card ${note.pinned ? 'is-pinned' : ''}"
+      data-note-card="${escapeHtml(note.id)}" data-note-search="${escapeHtml(searchText)}">
+      <div class="note-head">
+        <strong>${escapeHtml(note.title || 'Untitled note')}</strong>
+        ${note.pinned ? '<span class="type-chip chip-event">Pinned</span>' : ''}
+      </div>
+      <p class="muted note-meta">${escapeHtml(noteMetaLabel(note))}</p>
+      ${note.body ? `<p class="note-body">${escapeHtml(note.body)}</p>` : ''}
+      ${(note.tags || []).length ? `<div class="note-tags">${note.tags.map((tag) => `
+        <button type="button" class="note-tag" data-note-tag="${escapeHtml(tag)}">#${escapeHtml(tag)}</button>`).join('')}</div>` : ''}
+      <div class="chip-row note-actions">
+        <button type="button" class="chip-btn" data-pin-note="${escapeHtml(note.id)}"
+          aria-pressed="${Boolean(note.pinned)}">${note.pinned ? 'Unpin' : 'Pin'}</button>
+        <button type="button" class="chip-btn" data-edit-note="${escapeHtml(note.id)}">Edit</button>
+        <button type="button" class="chip-btn" data-note-to-task="${escapeHtml(note.id)}">Make task</button>
+        <button type="button" class="chip-btn planner-delete" data-delete-note="${escapeHtml(note.id)}">Delete</button>
+      </div>
+    </article>`;
+}
+
+function renderNotes() {
+  const todayKey = plannerTodayKey();
+  if (!plannerValidDateKey(dailyNoteDate)) dailyNoteDate = todayKey;
+  const notes = state.notes || [];
+  const tags = allNoteTags(notes);
+  const visible = searchNotes(notes, '', noteTagFilter);
+  const editing = editingNoteId
+    ? notes.find((note) => note.id === editingNoteId) : null;
+  const daily = dailyNoteForDate(notes, dailyNoteDate);
+  const recentDaily = recentDailyNotes(notes, 7);
+  const subjectOptions = ['<option value="">No subject</option>',
+    ...state.subjects.map((subject) =>
+      `<option value="${escapeHtml(subject.id)}" ${noteDraft.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`)].join('');
+
+  return `
+    <section class="planner-hero notes-hero" aria-label="Notes summary">
+      <div>
+        <p class="stat-label">Notes</p>
+        <h2 class="planner-hero-title">${notes.length} saved note${notes.length === 1 ? '' : 's'}</h2>
+        <p class="muted">${notes.filter((note) => note.pinned).length} pinned · stored offline on this phone · included in your backup export.</p>
+      </div>
+      <button type="button" class="planner-add-btn" id="newNoteBtn">+ Note</button>
+    </section>
+
+    ${renderAssistantPanel()}
+
+    <section class="card planner-quick" aria-label="Quick create">
+      <h2 class="section-title">Quick create</h2>
+      <div class="form-row">
+        <input class="input" id="quickCreateInput" maxlength="300"
+          placeholder="Type a note or task…" aria-label="Quick create text"
+          value="${escapeHtml(quickCreateDraft)}" />
+      </div>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="quickCreateNoteBtn">Save as note</button>
+        <button type="button" class="btn-secondary" id="quickCreateTaskBtn">Save as task today</button>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Daily note">
+      <div class="section-head">
+        <h2 class="section-title">Daily note</h2>
+        <input class="input daily-date-input" id="dailyNoteDateInput" type="date"
+          value="${escapeHtml(dailyNoteDate)}" aria-label="Daily note date" />
+      </div>
+      <textarea class="textarea" id="dailyNoteInput" rows="3" maxlength="9000"
+        placeholder="Write today's note…">${escapeHtml(dailyDraftTouched ? dailyDraft : (daily?.body || ''))}</textarea>
+      <div class="chip-row note-actions">
+        <button type="button" class="btn-primary" id="saveDailyNoteBtn">${daily ? 'Update daily note' : 'Save daily note'}</button>
+        ${daily ? `<button type="button" class="chip-btn" data-edit-note="${escapeHtml(daily.id)}">Open in editor</button>` : ''}
+      </div>
+      ${recentDaily.length ? `
+        <p class="muted">Recent daily notes</p>
+        <div class="chip-row">${recentDaily.map((note) => `
+          <button type="button" class="filter-chip ${note.date === dailyNoteDate ? 'active' : ''}"
+            data-daily-date="${escapeHtml(note.date)}">${escapeHtml(plannerFormatShortDate(note.date))}</button>`).join('')}</div>`
+        : '<p class="muted">No daily notes yet. Your first one will appear here with its real date.</p>'}
+    </section>
+
+    <section class="card" id="noteEditorCard" aria-label="Note editor">
+      <h2 class="section-title">${editing ? 'Edit note' : 'New note'}</h2>
+      <input class="input" id="noteTitleInput" maxlength="300" placeholder="Title"
+        aria-label="Note title" value="${escapeHtml(noteDraft.title)}" />
+      <textarea class="textarea note-editor-body" id="noteBodyInput" rows="5" maxlength="9000"
+        placeholder="Write your note…" aria-label="Note body">${escapeHtml(noteDraft.body)}</textarea>
+      <div class="form-row">
+        <label class="planner-field">Tags (comma separated)
+          <input class="input" id="noteTagsInput" maxlength="300" placeholder="physics, revision"
+            value="${escapeHtml(noteDraft.tags)}" /></label>
+        <label class="planner-field">Subject
+          <select class="select" id="noteSubjectSelect">${subjectOptions}</select></label>
+      </div>
+      <label class="note-pin-row">
+        <input type="checkbox" id="notePinnedInput" ${noteDraft.pinned ? 'checked' : ''} />
+        Pin this note to the top
+      </label>
+      <div class="chip-row note-actions">
+        <button type="button" class="btn-primary" id="saveNoteBtn">${editing ? 'Save changes' : 'Save note'}</button>
+        ${editing ? '<button type="button" class="btn-secondary" id="cancelEditNoteBtn">Cancel edit</button>' : ''}
+      </div>
+    </section>
+
+    <section class="card" aria-label="All notes">
+      <h2 class="section-title">Your notes</h2>
+      <input class="input" id="noteSearchInput" placeholder="Search title, text or tags…"
+        aria-label="Search notes" value="${escapeHtml(noteSearchQuery)}" />
+      ${tags.length ? `<div class="chip-row note-tag-filter">
+        <button type="button" class="filter-chip ${!noteTagFilter ? 'active' : ''}"
+          data-note-tag-filter="" aria-pressed="${!noteTagFilter}">All tags</button>
+        ${tags.map(({ tag, count }) => `
+          <button type="button" class="filter-chip ${noteTagFilter === tag ? 'active' : ''}"
+            data-note-tag-filter="${escapeHtml(tag)}" aria-pressed="${noteTagFilter === tag}">#${escapeHtml(tag)} · ${count}</button>`).join('')}
+      </div>` : ''}
+      <div id="noteList">
+        ${visible.length ? visible.map(renderNoteCard).join('')
+          : `<p class="muted">${notes.length
+            ? 'No notes match this tag filter.'
+            : 'No notes yet. Use Quick create above or write your first note in the editor — nothing is pre-filled with sample notes.'}</p>`}
+      </div>
+      <p class="muted hidden" id="noteSearchEmpty">No notes match your search.</p>
+    </section>
+  `;
+}
+
+function captureNoteDrafts() {
+  const titleInput = document.getElementById('noteTitleInput');
+  if (titleInput) {
+    noteDraft = {
+      title: titleInput.value,
+      body: document.getElementById('noteBodyInput')?.value || '',
+      tags: document.getElementById('noteTagsInput')?.value || '',
+      subjectId: document.getElementById('noteSubjectSelect')?.value || '',
+      pinned: Boolean(document.getElementById('notePinnedInput')?.checked),
+    };
+  }
+  const dailyInput = document.getElementById('dailyNoteInput');
+  if (dailyInput) {
+    dailyDraft = dailyInput.value;
+    dailyDraftTouched = true;
+  }
+  const quickInput = document.getElementById('quickCreateInput');
+  if (quickInput) quickCreateDraft = quickInput.value;
+  const assistantInput = document.getElementById('assistantInput');
+  if (assistantInput) assistantDraft = assistantInput.value;
+  const searchInput = document.getElementById('noteSearchInput');
+  if (searchInput) noteSearchQuery = searchInput.value;
+}
+
+function runAssistantCommand(rawText) {
+  const todayKey = plannerTodayKey();
+  const command = assistantParseCommand(rawText, todayKey);
+  assistantDraft = '';
+  if (command.action === 'empty') return;
+  if (command.action === 'help') {
+    assistantReply = ASSISTANT_HELP_TEXT;
+    renderApp();
+    return;
+  }
+  if (command.action === 'show-today' || command.action === 'plan') {
+    assistantPanel = 'plan';
+    const plan = assistantPlanDay(state, todayKey);
+    assistantReply = `Today: ${plan.classes.length} class(es), ${plan.events.length} event(s), ` +
+      `${plan.dueWork.length} due, ${plan.overdue.length} overdue. ` +
+      (plan.focus.length
+        ? `Start with “${plan.focus[0].item.title}”.`
+        : 'No pending work is saved.');
+    activeTab = 'notes';
+    renderApp();
+    return;
+  }
+  if (command.action === 'organise') {
+    assistantPanel = 'organise';
+    assistantReply = 'Your tasks are grouped below by their real saved due dates.';
+    activeTab = 'notes';
+    renderApp();
+    return;
+  }
+  if (command.action === 'prioritise') {
+    assistantPanel = 'prioritise';
+    const ranked = assistantPrioritise(state, todayKey);
+    assistantReply = ranked.length
+      ? `Suggested first: “${ranked[0].item.title}” (${ranked[0].reasons.join(', ') || 'saved order'}).`
+      : 'Nothing pending to prioritise yet.';
+    activeTab = 'notes';
+    renderApp();
+    return;
+  }
+  if (command.action === 'search-notes') {
+    noteSearchQuery = command.query;
+    noteTagFilter = '';
+    const found = searchNotes(state.notes || [], command.query, '');
+    assistantReply = found.length
+      ? `Found ${found.length} note(s) matching “${command.query}”. They are filtered below.`
+      : `No notes match “${command.query}”.`;
+    activeTab = 'notes';
+    renderApp();
+    return;
+  }
+  if (command.action === 'add-note') {
+    assistantReply = `Saved as a quick note: “${command.text.slice(0, 80)}”.`;
+    activeTab = 'notes';
+    commit(addNote(state, { title: command.text, body: '', kind: 'quick' }),
+      'Quick note saved.');
+    return;
+  }
+  if (command.action === 'add-task') {
+    assistantReply = `Saved ${command.kind} “${command.title}” due ${plannerFormatDate(command.dueDate)}.`;
+    activeTab = 'notes';
+    commit(addPlannerTask(state, {
+      kind: command.kind, title: command.title, dueDate: command.dueDate,
+      subject: 'General', priority: 'Medium',
+    }), `${plannerTypeLabel(command.kind)} saved.`);
+    return;
+  }
+  assistantReply = `I can't do that — no AI is connected, so I only run local commands. ${ASSISTANT_HELP_TEXT}`;
+  activeTab = 'notes';
+  renderApp();
 }
 
 function renderProgress() {
@@ -1283,6 +1635,241 @@ function bindEvents() {
     };
   });
 
+  document.querySelectorAll('[data-assistant-entry]').forEach((btn) => {
+    btn.onclick = () => {
+      if (btn.dataset.assistantEntry === 'quick-note') {
+        activeTab = 'notes';
+        renderApp();
+        document.getElementById('quickCreateInput')?.focus();
+        return;
+      }
+      assistantPanel = btn.dataset.assistantEntry;
+      assistantReply = '';
+      activeTab = 'notes';
+      renderApp();
+    };
+  });
+  const homeAssistantSendBtn = document.getElementById('homeAssistantSendBtn');
+  if (homeAssistantSendBtn) {
+    const sendHome = () => runAssistantCommand(
+      document.getElementById('homeAssistantInput')?.value || '');
+    homeAssistantSendBtn.onclick = sendHome;
+    document.getElementById('homeAssistantInput').onkeydown = (event) => {
+      if (event.key === 'Enter') sendHome();
+    };
+  }
+  document.querySelectorAll('[data-assistant-panel]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      assistantPanel = btn.dataset.assistantPanel;
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-assistant-quick-note]').forEach((btn) => {
+    btn.onclick = () => document.getElementById('quickCreateInput')?.focus();
+  });
+  const assistantSendBtn = document.getElementById('assistantSendBtn');
+  if (assistantSendBtn) {
+    const sendAssistant = () => {
+      captureNoteDrafts();
+      runAssistantCommand(document.getElementById('assistantInput')?.value || '');
+    };
+    assistantSendBtn.onclick = sendAssistant;
+    document.getElementById('assistantInput').onkeydown = (event) => {
+      if (event.key === 'Enter') sendAssistant();
+    };
+  }
+
+  const newNoteBtn = document.getElementById('newNoteBtn');
+  if (newNoteBtn) {
+    newNoteBtn.onclick = () => {
+      editingNoteId = '';
+      noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+      renderApp();
+      document.getElementById('noteTitleInput')?.focus();
+    };
+  }
+  const quickCreateNoteBtn = document.getElementById('quickCreateNoteBtn');
+  if (quickCreateNoteBtn) {
+    quickCreateNoteBtn.onclick = () => {
+      const text = document.getElementById('quickCreateInput')?.value.trim() || '';
+      if (!text) {
+        setAppStatus('Type something first, then save it as a note or task.', true);
+        renderApp();
+        return;
+      }
+      captureNoteDrafts();
+      quickCreateDraft = '';
+      commit(addNote(state, { title: text, body: '', kind: 'quick' }),
+        'Quick note saved.');
+    };
+  }
+  const quickCreateTaskBtn = document.getElementById('quickCreateTaskBtn');
+  if (quickCreateTaskBtn) {
+    quickCreateTaskBtn.onclick = () => {
+      const text = document.getElementById('quickCreateInput')?.value.trim() || '';
+      if (!text) {
+        setAppStatus('Type something first, then save it as a note or task.', true);
+        renderApp();
+        return;
+      }
+      captureNoteDrafts();
+      quickCreateDraft = '';
+      commit(addPlannerTask(state, {
+        kind: 'task', title: text, dueDate: plannerTodayKey(),
+        subject: 'General', priority: 'Medium',
+      }), 'Task saved for today.');
+    };
+  }
+  const dailyNoteDateInput = document.getElementById('dailyNoteDateInput');
+  if (dailyNoteDateInput) {
+    dailyNoteDateInput.onchange = () => {
+      captureNoteDrafts();
+      if (plannerValidDateKey(dailyNoteDateInput.value)) {
+        dailyNoteDate = dailyNoteDateInput.value;
+        dailyDraft = '';
+        dailyDraftTouched = false;
+      }
+      renderApp();
+    };
+  }
+  document.querySelectorAll('[data-daily-date]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      dailyNoteDate = btn.dataset.dailyDate;
+      dailyDraft = '';
+      dailyDraftTouched = false;
+      renderApp();
+    };
+  });
+  const saveDailyNoteBtn = document.getElementById('saveDailyNoteBtn');
+  if (saveDailyNoteBtn) {
+    saveDailyNoteBtn.onclick = () => {
+      const body = document.getElementById('dailyNoteInput')?.value.trim() || '';
+      if (!body) {
+        setAppStatus('Write your daily note first.', true);
+        renderApp();
+        return;
+      }
+      captureNoteDrafts();
+      dailyDraft = '';
+      dailyDraftTouched = false;
+      commit(upsertDailyNote(state, dailyNoteDate, body), 'Daily note saved.');
+    };
+  }
+  const saveNoteBtn = document.getElementById('saveNoteBtn');
+  if (saveNoteBtn) {
+    saveNoteBtn.onclick = () => {
+      captureNoteDrafts();
+      if (!noteDraft.title.trim() && !noteDraft.body.trim()) {
+        setAppStatus('Give the note a title or some text first.', true);
+        renderApp();
+        return;
+      }
+      const input = { ...noteDraft, tags: noteNormalizeTags(noteDraft.tags) };
+      const wasEditing = Boolean(editingNoteId);
+      const nextState = wasEditing
+        ? updateNote(state, editingNoteId, input)
+        : addNote(state, input);
+      editingNoteId = '';
+      noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+      commit(nextState, wasEditing ? 'Note updated.' : 'Note saved.');
+    };
+  }
+  const cancelEditNoteBtn = document.getElementById('cancelEditNoteBtn');
+  if (cancelEditNoteBtn) {
+    cancelEditNoteBtn.onclick = () => {
+      captureNoteDrafts();
+      editingNoteId = '';
+      noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+      renderApp();
+    };
+  }
+  const noteSearchInput = document.getElementById('noteSearchInput');
+  if (noteSearchInput) {
+    const applyNoteSearch = () => {
+      noteSearchQuery = noteSearchInput.value;
+      const words = noteSearchQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+      let visibleCount = 0;
+      document.querySelectorAll('[data-note-card]').forEach((card) => {
+        const haystack = card.dataset.noteSearch || '';
+        const show = words.every((word) => haystack.includes(word));
+        card.style.display = show ? '' : 'none';
+        if (show) visibleCount += 1;
+      });
+      const empty = document.getElementById('noteSearchEmpty');
+      if (empty) empty.classList.toggle('hidden', visibleCount > 0 || !words.length);
+    };
+    noteSearchInput.oninput = applyNoteSearch;
+    if (noteSearchQuery) applyNoteSearch();
+  }
+  document.querySelectorAll('[data-note-tag-filter]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      noteTagFilter = btn.dataset.noteTagFilter;
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-note-tag]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      noteTagFilter = btn.dataset.noteTag;
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-pin-note]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      commit(togglePinNote(state, btn.dataset.pinNote));
+    };
+  });
+  document.querySelectorAll('[data-edit-note]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      const note = (state.notes || []).find((item) => item.id === btn.dataset.editNote);
+      if (!note) return;
+      editingNoteId = note.id;
+      noteDraft = {
+        title: note.title || '',
+        body: note.body || '',
+        tags: (note.tags || []).join(', '),
+        subjectId: note.subjectId || '',
+        pinned: Boolean(note.pinned),
+      };
+      renderApp();
+      document.getElementById('noteTitleInput')?.focus();
+    };
+  });
+  document.querySelectorAll('[data-note-to-task]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      const note = (state.notes || []).find((item) => item.id === btn.dataset.noteToTask);
+      if (!note) return;
+      const subject = state.subjects.find((item) => item.id === note.subjectId);
+      commit(addPlannerTask(state, {
+        kind: 'task',
+        title: note.title || note.body.split('\n')[0].slice(0, 120),
+        dueDate: plannerTodayKey(),
+        subjectId: subject?.id || null,
+        subject: subject?.name || 'General',
+        priority: 'Medium',
+      }), 'Task created from note for today.');
+    };
+  });
+  document.querySelectorAll('[data-delete-note]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      const note = (state.notes || []).find((item) => item.id === btn.dataset.deleteNote);
+      if (!note) return;
+      if (!window.confirm(`Delete note "${note.title || 'Untitled note'}"?`)) return;
+      if (editingNoteId === note.id) {
+        editingNoteId = '';
+        noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+      }
+      commit(deleteNote(state, note.id), 'Note deleted.');
+    };
+  });
+
   const addGoalBtn = document.getElementById('addGoalBtn');
   if (addGoalBtn) {
     addGoalBtn.onclick = () => {
@@ -1515,6 +2102,7 @@ function renderApp() {
   if (activeTab === 'home') screen = renderHome();
   else if (activeTab === 'academics') screen = renderAcademics();
   else if (activeTab === 'planner') screen = renderPlanner();
+  else if (activeTab === 'notes') screen = renderNotes();
   else if (activeTab === 'progress') screen = renderProgress();
   else if (activeTab === 'goals') screen = renderGoals();
   else if (activeTab === 'profile') screen = renderProfile();

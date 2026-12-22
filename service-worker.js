@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'invictus-cache-';
-const CACHE_NAME = `${CACHE_PREFIX}v7`;
+const CACHE_NAME = `${CACHE_PREFIX}v8`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const APP_SHELL = [
   './attendance.js',
   './marks.js',
   './planner.js',
+  './notes.js',
   './settings.js',
   './app.js',
   './manifest.json',

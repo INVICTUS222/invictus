@@ -25,6 +25,7 @@ const DEFAULT_INVICTUS_DB = {
   homework: [],
   events: [],
   goals: [],
+  notes: [],
   notifications: [],
 };
 
@@ -39,8 +40,10 @@ const DEFAULT_INVICTUS_DB = {
  * additional recovery source.
  */
 const INVICTUS_DB_NAME = 'invictus-db';
-const INVICTUS_DB_VERSION = 2;
-const INVICTUS_SCHEMA_VERSION = 2;
+// Step 7: version 3 only adds the notes store. The upgrade never clears
+// or rewrites existing stores, so all Step 1-6 data is preserved as-is.
+const INVICTUS_DB_VERSION = 3;
+const INVICTUS_SCHEMA_VERSION = 3;
 const INVICTUS_DATA_STORES = [
   'settings',
   'subjects',
@@ -51,6 +54,7 @@ const INVICTUS_DATA_STORES = [
   'timetableEntries',
   'events',
   'goals',
+  'notes',
   'notifications',
 ];
 const INVICTUS_ALL_STORES = ['meta', ...INVICTUS_DATA_STORES];
@@ -481,6 +485,34 @@ function invictusValidateSnapshot(snapshot) {
     }
   }
 
+  for (const note of snapshot.notes) {
+    optionalSubject('notes', note);
+    if (typeof note.title !== 'string' || typeof note.body !== 'string') {
+      errors.push(`Note "${note.id}" title/body values must be text.`);
+    } else if (!invictusCleanString(note.title) && !invictusCleanString(note.body)) {
+      errors.push(`Note "${note.id}" needs a title or body text.`);
+    }
+    if (!Array.isArray(note.tags) ||
+        note.tags.some((tag) => typeof tag !== 'string' || !invictusCleanString(tag))) {
+      errors.push(`Note "${note.id}" tags must be a list of text tags.`);
+    } else if (note.tags.length > 10) {
+      errors.push(`Note "${note.id}" has more than 10 tags.`);
+    }
+    if (typeof note.pinned !== 'boolean') {
+      errors.push(`Note "${note.id}" pinned must be true or false.`);
+    }
+    if (!['note', 'daily', 'quick'].includes(note.kind)) {
+      errors.push(`Note "${note.id}" has an invalid kind.`);
+    }
+    if (note.date !== null && note.date !== undefined &&
+        !invictusValidDateString(note.date)) {
+      errors.push(`Note "${note.id}" has an invalid date.`);
+    }
+    if (note.kind === 'daily' && !invictusValidDateString(note.date)) {
+      errors.push(`Daily note "${note.id}" must have a valid date.`);
+    }
+  }
+
   for (const notification of snapshot.notifications) {
     if (typeof notification.text !== 'string') {
       errors.push(`Notification "${notification.id}" text must be text.`);
@@ -620,7 +652,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
 
   const knownTopLevel = new Set([
     'profile', 'preferences', 'streakDays', 'completedPomodoros', 'points',
-    'subjects', 'timetable', 'homework', 'events', 'goals', 'notifications',
+    'subjects', 'timetable', 'homework', 'events', 'goals', 'notes', 'notifications',
     'attendanceRecords', 'legacyArchive',
   ]);
   const unknownTopLevel = {};
@@ -639,6 +671,8 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
   const eventsInput = invictusRequireArray(input, 'events', errors);
   const goalsInput = invictusRequireArray(input, 'goals', errors);
   const notificationsInput = invictusRequireArray(input, 'notifications', errors);
+  // Notes arrived in Step 7; older state/exports simply have none.
+  const notesInput = invictusRequireArray(input, 'notes', errors, { optional: true });
   const attendanceInput = invictusRequireArray(
     input, 'attendanceRecords', errors, { optional: true }
   );
@@ -961,6 +995,49 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     };
   }).filter(Boolean);
 
+  const noteIds = new Set();
+  snapshot.notes = notesInput.map((note, index) => {
+    const path = `notes[${index}]`;
+    if (!invictusIsObject(note)) return null;
+    if (invictusHasOwn(note, 'tags') && note.tags !== null && !Array.isArray(note.tags)) {
+      errors.push(`${path}.tags must be a list.`);
+    }
+    if (invictusHasOwn(note, 'pinned') && note.pinned !== null &&
+        typeof note.pinned !== 'boolean') {
+      errors.push(`${path}.pinned must be true or false.`);
+    }
+    const kind = invictusHasOwn(note, 'kind') && note.kind !== null ? note.kind : 'note';
+    if (!['note', 'daily', 'quick'].includes(kind)) {
+      errors.push(`${path}.kind is invalid.`);
+    }
+    const seenTags = new Set();
+    const tags = (Array.isArray(note.tags) ? note.tags : [])
+      .map((tag) => (typeof tag === 'string' ? tag.trim().replace(/^#+/, '') : ''))
+      .filter((tag) => {
+        if (!tag) return false;
+        const key = tag.toLocaleLowerCase();
+        if (seenTags.has(key)) return false;
+        seenTags.add(key);
+        return true;
+      })
+      .slice(0, 10);
+    const title = invictusStrictString(note, 'title', path, errors, { fallback: '' });
+    const body = invictusStrictString(note, 'body', path, errors, { fallback: '' });
+    return {
+      ...invictusClone(note),
+      id: invictusRecordId(note, 'note', path, errors, warnings, noteIds, { remapDuplicates: true }),
+      subjectId: resolveSubjectId(note, 'subject', path),
+      title: title || body.split('\n')[0].slice(0, 80),
+      body,
+      tags,
+      pinned: note.pinned === true,
+      kind: ['note', 'daily', 'quick'].includes(kind) ? kind : 'note',
+      date: note.date ?? null,
+      createdAt: note.createdAt || now,
+      updatedAt: note.updatedAt || note.createdAt || now,
+    };
+  }).filter(Boolean);
+
   if (errors.length) throw invictusConversionError([...new Set(errors)]);
   const ordered = invictusWithSortOrder(snapshot);
   const validationErrors = invictusValidateSnapshot(ordered);
@@ -1011,6 +1088,8 @@ function invictusSnapshotToLegacyState(snapshot) {
       .map(({ sortOrder, ...event }) => invictusClone(event)),
     goals: invictusSortRecords(snapshot.goals)
       .map(({ sortOrder, ...goal }) => invictusClone(goal)),
+    notes: invictusSortRecords(snapshot.notes)
+      .map(({ sortOrder, ...note }) => invictusClone(note)),
     notifications: invictusSortRecords(snapshot.notifications)
       .map(({ sortOrder, ...notification }) => invictusClone(notification)),
   };
@@ -1033,11 +1112,27 @@ function invictusNormalizeImportedSnapshot(input) {
   const snapshot = invictusEmptySnapshot();
   for (const store of INVICTUS_DATA_STORES) {
     if (!Array.isArray(input[store])) {
-      errors.push(`Imported data is missing the ${store} list.`);
+      // Backups/rollbacks from before Step 7 have no notes list; that
+      // honestly means zero notes, not corrupt data.
+      if (store === 'notes' && !invictusHasOwn(input, store)) {
+        snapshot.notes = [];
+      } else {
+        errors.push(`Imported data is missing the ${store} list.`);
+      }
     } else {
       snapshot[store] = invictusClone(input[store]);
     }
   }
+  snapshot.notes = snapshot.notes.map((note) => invictusIsObject(note) ? {
+    ...note,
+    title: typeof note.title === 'string' ? note.title : '',
+    body: typeof note.body === 'string' ? note.body : '',
+    tags: Array.isArray(note.tags) ? note.tags : [],
+    pinned: note.pinned === true,
+    kind: ['note', 'daily', 'quick'].includes(note.kind) ? note.kind : 'note',
+    date: note.date ?? null,
+    subjectId: note.subjectId ?? null,
+  } : note);
   if (errors.length) throw invictusConversionError(errors);
   snapshot.subjects = snapshot.subjects.map((subject) => invictusIsObject(subject) ? {
     ...subject,
@@ -1111,6 +1206,7 @@ function invictusOpenDb() {
       createStore('timetableEntries', [['subjectId', 'subjectId'], ['dayOfWeek', 'dayOfWeek']]);
       createStore('events', [['date', 'date']]);
       createStore('goals');
+      createStore('notes', [['date', 'date'], ['updatedAt', 'updatedAt']]);
       createStore('notifications', [], ['read']);
     };
     request.onsuccess = () => {
@@ -1561,6 +1657,7 @@ const invictusSubjectsApi = {
         chapters: draft.chapters.filter((item) => item.subjectId === id).length,
         tasksUnlinked: draft.tasks.filter((item) => item.subjectId === id).length,
         timetableEntriesUnlinked: draft.timetableEntries.filter((item) => item.subjectId === id).length,
+        notesUnlinked: draft.notes.filter((item) => item.subjectId === id).length,
       };
       draft.subjects = draft.subjects.filter((item) => item.id !== id);
       draft.assessments = draft.assessments.filter((item) => item.subjectId !== id);
@@ -1572,6 +1669,9 @@ const invictusSubjectsApi = {
       draft.timetableEntries = draft.timetableEntries.map((entry) => entry.subjectId === id
         ? { ...entry, subjectId: null, updatedAt: invictusNow() }
         : entry);
+      draft.notes = draft.notes.map((note) => note.subjectId === id
+        ? { ...note, subjectId: null, updatedAt: invictusNow() }
+        : note);
       return { subject: invictusClone(subject), counts };
     });
     return result;
@@ -1622,12 +1722,12 @@ function invictusPreviewImportData(data) {
     let snapshot;
     let warnings = [];
     if (data.app === 'INVICTUS' && invictusIsObject(data.data)) {
-      if (data.schemaVersion !== INVICTUS_SCHEMA_VERSION) {
+      if (![2, INVICTUS_SCHEMA_VERSION].includes(data.schemaVersion)) {
         throw invictusConversionError([
           `Unsupported INVICTUS schema version "${data.schemaVersion}".`,
         ]);
       }
-      format = 'invictus-export-v2';
+      format = `invictus-export-v${data.schemaVersion}`;
       snapshot = invictusNormalizeImportedSnapshot(data.data);
     } else if (INVICTUS_DATA_STORES.some((store) => invictusHasOwn(data, store)) &&
                !invictusHasOwn(data, 'subjects')) {
@@ -1695,6 +1795,10 @@ const InvictusDB = {
     const converted = invictusConvertLegacyState(state, { source: 'app-state' });
     // Preserve a rollback/archive record that is not represented in UI state.
     const current = await invictusReadMetaAndSnapshot({ validate: true });
+    if (!invictusHasOwn(state, 'notes')) {
+      // A state object from before Step 7 must not wipe saved notes.
+      converted.snapshot.notes = invictusClone(current.snapshot.notes);
+    }
     const archive = current.snapshot.settings.find((setting) => setting.id === 'legacyArchive');
     if (archive && !converted.snapshot.settings.some((setting) => setting.id === 'legacyArchive')) {
       converted.snapshot.settings.push(invictusClone(archive));
@@ -1746,6 +1850,26 @@ const InvictusDB = {
     ...record,
     unit: record.unit ?? null,
   })),
+  notes: {
+    ...invictusCrud('notes', 'Note', 'note', (record) => ({
+      ...record,
+      title: typeof record.title === 'string' ? record.title : '',
+      body: typeof record.body === 'string' ? record.body : '',
+      tags: Array.isArray(record.tags) ? record.tags : [],
+      pinned: record.pinned === true,
+      kind: ['note', 'daily', 'quick'].includes(record.kind) ? record.kind : 'note',
+      date: record.date ?? null,
+      subjectId: record.subjectId ?? null,
+    })),
+    async search(query = '') {
+      const notes = await this.list();
+      const needle = String(query || '').trim().toLocaleLowerCase();
+      if (!needle) return notes;
+      return notes.filter((note) =>
+        [note.title, note.body, (note.tags || []).join(' ')]
+          .join('\n').toLocaleLowerCase().includes(needle));
+    },
+  },
   notifications: invictusCrud('notifications', 'Notification', 'notification'),
   settings: {
     async get() {

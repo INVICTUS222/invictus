@@ -42,3 +42,10 @@
   .subtask-list, .subtask-add { margin-left: 0; }
   .planner-unified-row { align-items: flex-start; flex-direction: column; }
 }
+
+@media (max-width: 380px) {
+  .assistant-bar { flex-direction: column; }
+  .assistant-bar .btn-primary { width: 100%; }
+  .note-head { flex-direction: column; }
+  .daily-date-input { width: 100%; }
+}

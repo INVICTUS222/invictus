@@ -266,7 +266,7 @@ body {
   width: 100%;
   max-width: 440px;
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, 1fr);
   gap: 4px;
   padding: 8px 6px;
   background: var(--bg-surface);
@@ -279,8 +279,10 @@ body {
   color: var(--text-muted);
   border: none;
   border-radius: 12px;
-  padding: 8px 4px;
-  font-size: 10px;
+  padding: 8px 2px;
+  font-size: 9px;
+  letter-spacing: -.02em;
+  white-space: nowrap;
   font-weight: 600;
   cursor: pointer;
 }
@@ -429,3 +431,36 @@ body.invictus-light .planner-delete { color: #be123c; }
 .planner-unified-main { flex: 1; min-width: 0; }
 .planner-unified-main strong { overflow-wrap: anywhere; }
 .planner-unified-main .muted { margin-top: 3px; line-height: 1.45; }
+
+/* Step 7 — Notes + local assistant (original INVICTUS purple/black glass) */
+.notes-hero { background: linear-gradient(155deg, rgba(217,70,239,.34), rgba(76,29,149,.55) 55%, var(--bg-surface)); }
+.assistant-card { background: linear-gradient(165deg, rgba(168,85,247,.30), var(--bg-surface) 62%); }
+.assistant-tabs { margin-bottom: 12px; }
+.assistant-subtitle { display: block; font-size: 12px; margin: 12px 0 8px; }
+.assistant-group { margin-bottom: 12px; }
+.assistant-group > strong { font-size: 12px; }
+.assistant-list, .assistant-ranked { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.assistant-ranked { counter-reset: assistant-rank; }
+.assistant-list li, .assistant-ranked li { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 10px 12px; font-size: 12px; min-width: 0; }
+.assistant-list span, .assistant-ranked strong { display: block; overflow-wrap: anywhere; }
+.assistant-list small, .assistant-ranked small { display: block; color: var(--text-muted); margin-top: 3px; line-height: 1.45; overflow-wrap: anywhere; }
+.assistant-reasons { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.assistant-bar { display: flex; gap: 8px; margin-top: 14px; }
+.assistant-bar .input { flex: 1; min-width: 0; border-radius: 999px; padding: 11px 14px; }
+.assistant-bar .btn-primary { border-radius: 999px; padding: 11px 18px; background: linear-gradient(135deg,#ffffff,#e9d5ff); color: #4c1d95; }
+.assistant-help { margin: 9px 0 0; line-height: 1.5; }
+.daily-date-input { width: auto; flex: 0 0 auto; padding-bottom: 0; margin-bottom: 10px; }
+.note-editor-body { margin: 10px 0; }
+.note-pin-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); margin-bottom: 12px; cursor: pointer; }
+.note-pin-row input { width: 18px; height: 18px; accent-color: #a855f7; }
+.note-actions { margin-top: 10px; }
+.note-tag-filter { margin: 10px 0 12px; }
+.note-card { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 18px; padding: 13px; margin-bottom: 10px; }
+.note-card.is-pinned { border-color: rgba(232,121,249,.65); box-shadow: 0 10px 26px rgba(168,85,247,.20); }
+.note-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.note-head strong { font-size: 13px; overflow-wrap: anywhere; }
+.note-meta { margin: 4px 0 0; }
+.note-body { font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; margin: 9px 0 0; color: var(--text-main); }
+.note-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.note-tag { border: 1px solid var(--border-subtle); background: rgba(124,58,237,.16); color: #d8b4fe; border-radius: 999px; padding: 4px 9px; font-size: 10px; font-weight: 700; cursor: pointer; font-family: inherit; }
+body.invictus-light .note-tag { color: var(--accent); }
