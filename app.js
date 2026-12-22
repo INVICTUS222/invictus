@@ -82,6 +82,10 @@ let accountConfirmLogout = false;
 let menuOpen = false;
 let pendingFocusId = '';
 let examDraft = { title: '', subjectId: '', date: '', time: '' };
+// Step 17 INVICTUS AI UI state (session-only drafts).
+let aiFeatureId = 'study-assistant';
+let aiTopicDraft = '';
+let aiDoubtDraft = '';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -253,6 +257,8 @@ function renderHome() {
           </ul>` : '<p class="muted">Nothing saved for tomorrow yet. Add homework or a timetable slot and it will appear here.</p>'}
       </div>
     </section>
+
+    ${renderInvictusAiCard()}
 
     <section class="counter-row" aria-label="Attendance and homework counters">
       <div class="counter-pill"><strong>${absentCount}</strong><span>absent</span></div>
@@ -1076,6 +1082,8 @@ function renderNotes() {
       </div>
       <button type="button" class="planner-add-btn" id="newNoteBtn">+ Note</button>
     </section>
+
+    ${renderInvictusAiCard()}
 
     ${renderAssistantPanel()}
 
@@ -3192,6 +3200,235 @@ function renderHelpSupport() {
 }
 
 
+// Step 17 — INVICTUS AI card + feature screens. Purple card from
+// HARI's photo; every feature is a labelled LOCAL generator over
+// HARI's saved data. No cloud AI is connected and no answer is faked.
+function renderInvictusAiCard() {
+  return `
+    <section class="invictus-ai-card" aria-label="INVICTUS AI features">
+      <div class="ai-card-head">
+        <span class="ai-card-orb" aria-hidden="true">✦</span>
+        <div class="ai-card-head-main">
+          <h2 class="ai-card-title">INVICTUS AI <span class="ai-new-badge">New</span></h2>
+          <p class="ai-card-sub">Your personal AI study partner.</p>
+        </div>
+      </div>
+      <p class="ai-card-tagline">Understand more. Study smarter. Track your progress.</p>
+      <div class="ai-feature-grid">
+        ${AI_FEATURES.map((feature) => `
+        <button type="button" class="ai-feature-btn" data-ai-feature="${escapeHtml(feature.id)}">
+          <span aria-hidden="true">✦</span> ${escapeHtml(feature.label)}
+        </button>`).join('')}
+      </div>
+      <p class="ai-card-note">${escapeHtml(AI_NOT_CONNECTED_TEXT)}</p>
+    </section>`;
+}
+
+function aiListHtml(items, emptyText) {
+  if (!items.length) return `<p class="muted">${escapeHtml(emptyText)}</p>`;
+  return `<ul class="assistant-list">${items.map((item) =>
+    `<li><span>${escapeHtml(item.title)}</span>${item.meta ? `<small>${escapeHtml(item.meta)}</small>` : ''}</li>`).join('')}</ul>`;
+}
+
+function renderAiFeature() {
+  const feature = aiFeatureById(aiFeatureId) || AI_FEATURES[0];
+  const todayKey = plannerTodayKey();
+  let body = '';
+  const saveBtn = (kind, label) =>
+    `<button type="button" class="btn-primary" data-ai-save="${kind}">${label}</button>`;
+
+  if (feature.id === 'study-assistant') {
+    const summary = aiStudyAssistant(state, todayKey);
+    body = `
+      <p class="muted">Your study overview from real saved data: ${summary.performance.overallPct === null ? 'no marks yet' : `${summary.performance.overallPct}% overall`} · ${summary.performance.tasksPending} pending · ${summary.performance.overdue} overdue · ${summary.performance.upcomingExams} upcoming exam${summary.performance.upcomingExams === 1 ? '' : 's'}.</p>
+      ${summary.weakest ? `<p class="target-result">Focus first: <strong>${escapeHtml(summary.weakest.name)}</strong> — ${escapeHtml(summary.weakest.reasons.join(' · '))}</p>` : '<p class="muted">Add subjects and marks in Study and your focus subject will appear here.</p>'}
+      <strong class="assistant-subtitle">Next actions</strong>
+      ${aiListHtml(summary.nextActions.map((title) => ({ title })), 'Nothing pending. Add a task, chapter or exam and your next actions will appear here.')}
+      <div class="chip-row">${saveBtn('plan', 'Save study plan as note')}</div>`;
+  } else if (feature.id === 'explain-topic') {
+    const template = aiExplainTemplate(state, aiTopicDraft);
+    body = `
+      <p class="muted"><strong>AI not connected.</strong> INVICTUS will not invent an explanation. Type a topic and get a structured study template plus your related saved material; fill it from your textbook/class notes, or save it for a future connected AI.</p>
+      <div class="form-row">
+        <input class="input" id="aiTopicInput" maxlength="200" placeholder="Topic, e.g. Photosynthesis"
+          aria-label="Topic to explain" value="${escapeHtml(aiTopicDraft)}" />
+        <button type="button" class="btn-primary" id="aiTopicBtn">Build template</button>
+      </div>
+      ${aiTopicDraft.trim() ? `
+        ${template.related.notes.length || template.related.subjects.length
+          ? `<p class="muted">Related saved material: ${escapeHtml([
+              ...template.related.notes.map((note) => `Note: ${note.title}`),
+              ...template.related.subjects.map((subject) => `Subject: ${subject.name}${subject.chapters.length ? ` (${subject.chapters.join(', ')})` : ''}`),
+            ].join(' · '))}</p>`
+          : '<p class="muted">No related saved notes/subjects found for this topic yet.</p>'}
+        ${template.sections.map((section) => `
+          <div class="row-item"><div><strong>${escapeHtml(section.title)}</strong>
+            <div class="muted">${escapeHtml(section.prompt)}</div></div></div>`).join('')}
+        <div class="chip-row">${saveBtn('explain', 'Save template to Notes')}</div>`
+        : '<p class="muted">Your template will appear here.</p>'}`;
+  } else if (feature.id === 'notes-generator') {
+    const organised = aiNotesOrganiser(state);
+    body = `
+      <p class="muted">Local notes organiser: ${organised.total} notes · ${organised.pinned} pinned · ${organised.daily} daily · ${organised.unlinked} without a subject. It organises your own notes — it does not write fake notes for you.</p>
+      ${aiListHtml(organised.bySubject.map((row) => ({
+        title: row.subject, meta: `${row.count} note${row.count === 1 ? '' : 's'}`,
+      })), 'No notes linked to subjects yet.')}
+      ${organised.tags.length ? `<p class="muted">Tags: ${organised.tags.map((tag) => `#${escapeHtml(tag.tag)} (${tag.count})`).join(' · ')}</p>` : ''}
+      ${organised.suggestions.length ? `<strong class="assistant-subtitle">Suggested links</strong>
+        ${aiListHtml(organised.suggestions.map((item) => ({
+          title: item.title,
+          meta: `Suggested: ${item.suggestedSubject || 'add a subject'} / #${item.suggestedTag}`,
+        })), '')}` : ''}
+      <div class="chip-row">${saveBtn('notes-index', 'Save notes index as note')}
+        <button type="button" class="btn-secondary" data-home-tab="notes">Open Notes</button></div>`;
+  } else if (feature.id === 'quiz-generator') {
+    const quiz = aiQuiz(state);
+    body = `
+      <p class="muted">Local quiz generator from your own notes/chapters (${quiz.length} question${quiz.length === 1 ? '' : 's'}). Try each question before revealing the answer.</p>
+      ${quiz.length ? quiz.map((question, index) => `
+        <article class="ai-quiz-item">
+          <strong>Q${index + 1}. ${escapeHtml(question.front)}</strong>
+          ${question.kind === 'multiple-choice'
+            ? `<ol class="ai-quiz-options">${question.options.map((option, optionIndex) =>
+                `<li>${'ABCD'[optionIndex]}. ${escapeHtml(option)}</li>`).join('')}</ol>`
+            : '<p class="muted">Short answer — say/write your answer first.</p>'}
+          <details class="more-help-topic"><summary>Reveal answer</summary>
+            <p class="muted">${question.kind === 'multiple-choice'
+              ? `${'ABCD'[question.answerIndex]}. ` : ''}${escapeHtml(question.back)}<br />Source: ${escapeHtml(question.source)}</p>
+          </details>
+        </article>`).join('')
+        : '<p class="muted">No quiz material yet. Add notes like “Term: definition” or add subject chapters, then your quiz will generate from them.</p>'}
+      ${quiz.length ? `<div class="chip-row">${saveBtn('quiz', 'Save quiz as note')}</div>` : ''}`;
+  } else if (feature.id === 'homework-helper') {
+    const helper = aiHomeworkHelper(state, todayKey);
+    body = `
+      <p class="muted">Local homework prioritiser + break-down steps. It helps you start and organise — it does not write your homework answers.</p>
+      ${helper.length ? helper.map(({ item, reasons, steps }) => `
+        <article class="ai-quiz-item">
+          <strong>${escapeHtml(item.title)}</strong>
+          <p class="muted">${escapeHtml(plannerTypeLabel(item.type))} · ${escapeHtml(item.meta)} · ${escapeHtml(item.dueLabel)} · ${escapeHtml(reasons.join(', '))}</p>
+          <ol class="ai-quiz-options">${steps.map((step) => `<li>${escapeHtml(step)}</li>`).join('')}</ol>
+          <button type="button" class="chip-btn" data-toggle-hw="${escapeHtml(item.id)}">Mark Done</button>
+        </article>`).join('')
+        : '<p class="muted">No pending homework/tasks. Add real homework in Planner and it will be prioritised here.</p>'}`;
+  } else if (feature.id === 'study-planner') {
+    const plan = aiStudyPlan(state, todayKey);
+    body = `
+      <p class="muted">Local study plan for ${escapeHtml(plannerFormatDate(todayKey))}: ${plan.sessions.length} focus block${plan.sessions.length === 1 ? '' : 's'} · ${plan.totalMinutes} minutes total. Built from due work, weak subjects and exams.</p>
+      ${aiListHtml(plan.sessions.map((session) => ({
+        title: `${session.minutes} min · ${session.kind}: ${session.title}`,
+        meta: `Why: ${session.reason}`,
+      })), 'Nothing to plan yet — add subjects, chapters, tasks or exams first.')}
+      ${plan.sessions.length ? `<div class="chip-row">${saveBtn('plan', 'Save plan as note')}
+        <button type="button" class="btn-secondary" id="aiPlanTaskBtn">Add first block as task today</button>
+        <button type="button" class="btn-secondary" data-home-tab="life">Open Focus timer</button></div>` : ''}`;
+  } else if (feature.id === 'exam-preparation') {
+    const prep = aiExamPrep(state, todayKey);
+    body = `
+      <p class="muted">Exam checklists from your real saved exams, subject averages, chapters and pending work.</p>
+      ${prep.length ? prep.map((exam) => `
+        <article class="ai-quiz-item">
+          <strong>${escapeHtml(exam.title)}</strong>
+          <p class="muted">${escapeHtml([exam.subject, exam.dateKey ? plannerFormatDate(exam.dateKey) : `Saved date: ${exam.savedDateText || 'none'}`, exam.daysLeft !== null ? `${exam.daysLeft} days left` : ''].filter(Boolean).join(' · '))}</p>
+          <ul class="assistant-list">${exam.checklist.map((item) =>
+            `<li><span>☐ ${escapeHtml(item)}</span></li>`).join('')}</ul>
+        </article>`).join('')
+        : '<p class="muted">No upcoming exams saved yet. Add an exam in Menu → Exams and your preparation checklist will appear here.</p>'}
+      <div class="chip-row"><button type="button" class="btn-secondary" data-ai-feature="flashcards">Make flashcards</button>
+        <button type="button" class="btn-secondary" data-ai-feature="revision-assistant">Revision schedule</button></div>`;
+  } else if (feature.id === 'performance-analysis') {
+    const perf = aiPerformance(state, todayKey);
+    body = `
+      <div class="stats-grid profile-stats">
+        <div class="stat-box"><p class="stat-label">Overall</p><p class="stat-value">${perf.overallPct === null ? '—' : `${perf.overallPct}%`}</p><p class="stat-sub">${perf.targetPct ? `Target ${perf.targetPct}%` : 'No target saved'}</p></div>
+        <div class="stat-box"><p class="stat-label">Attendance</p><p class="stat-value">${perf.attendancePct === null ? '—' : `${perf.attendancePct}%`}</p><p class="stat-sub">${perf.totalClasses ? `${perf.attended}/${perf.totalClasses} classes` : 'No classes yet'}</p></div>
+        <div class="stat-box highlight"><p class="stat-label">Work done</p><p class="stat-value">${perf.tasksDone}/${perf.tasksTotal}</p><p class="stat-sub">${perf.overdue} overdue</p></div>
+      </div>
+      <p class="muted">Syllabus: ${perf.syllabusPct === null ? 'no chapters saved' : `${perf.chaptersDone}/${perf.chaptersTotal} chapters (${perf.syllabusPct}%)`} · Notes: ${perf.notesCount} · Upcoming exams: ${perf.upcomingExams}</p>
+      ${aiListHtml(perf.subjects.map((row) => ({
+        title: row.name,
+        meta: row.averagePct === null ? 'No marks yet'
+          : `${row.averagePct}% average · ${row.chaptersLeft} chapters left · ${row.pendingWork} pending`,
+      })), 'No subjects yet.')}
+      <strong class="assistant-subtitle">Insights (with real numbers)</strong>
+      ${aiListHtml(perf.insights.map((title) => ({ title })), 'Add marks/tasks and insights will appear.')}
+      <div class="chip-row"><button type="button" class="btn-secondary" data-home-tab="progress">Open Progress analytics</button></div>`;
+  } else if (feature.id === 'weak-subject-detector') {
+    const weak = aiWeakSubjects(state);
+    body = `
+      <p class="muted">Ranked by your real subject averages${weak.overallPct === null ? '' : ` against your ${weak.overallPct}% overall`}. Subjects with no marks are listed separately — never treated as 0%.</p>
+      ${weak.weakest.length ? weak.weakest.map((row, index) => `
+        <div class="row-item"><div><strong>${index + 1}. ${escapeHtml(row.name)} — ${row.averagePct}%</strong>
+          <div class="muted">${escapeHtml(row.reasons.join(' · '))}</div></div>
+          ${index === 0 ? '<span class="type-chip chip-deadline">Focus first</span>' : ''}</div>`).join('')
+        : '<p class="muted">No marks saved yet, so no weak subject can be detected honestly.</p>'}
+      ${weak.noData.length ? `<p class="muted">No marks yet: ${escapeHtml(weak.noData.map((row) => row.name).join(', '))}.</p>` : ''}
+      <div class="chip-row"><button type="button" class="btn-secondary" data-ai-feature="study-planner">Build study plan</button>
+        <button type="button" class="btn-secondary" data-home-tab="academics">Open Study</button></div>`;
+  } else if (feature.id === 'flashcards') {
+    const cards = aiFlashcards(state);
+    body = `
+      <p class="muted">Local flashcards from your own notes (“Term: definition”), chapters and subject notes — ${cards.length} card${cards.length === 1 ? '' : 's'}. Guess first, then reveal.</p>
+      ${cards.length ? cards.map((card) => `
+        <details class="more-help-topic ai-flashcard">
+          <summary>${escapeHtml(card.front)}</summary>
+          <p class="muted">${escapeHtml(card.back)}<br />Source: ${escapeHtml(card.source)}</p>
+        </details>`).join('')
+        : '<p class="muted">No flashcard material yet. Add a note with lines like “Mitochondria: powerhouse of the cell”, or add subject chapters.</p>'}
+      ${cards.length ? `<div class="chip-row">${saveBtn('flashcards', 'Save flashcards as note')}</div>` : ''}`;
+  } else if (feature.id === 'doubt-solver') {
+    const template = aiDoubtTemplate(state, aiDoubtDraft);
+    body = `
+      <p class="muted"><strong>AI not connected.</strong> INVICTUS will not invent a solution. Write your doubt, work the steps, check related saved material, and save it to Notes to ask your teacher/friend — or a future connected AI — with your attempt.</p>
+      <div class="form-row">
+        <input class="input" id="aiDoubtInput" maxlength="500" placeholder="Your doubt/question…"
+          aria-label="Your doubt" value="${escapeHtml(aiDoubtDraft)}" />
+        <button type="button" class="btn-primary" id="aiDoubtBtn">Work through it</button>
+      </div>
+      ${aiDoubtDraft.trim() ? `
+        <ol class="ai-quiz-options">${template.steps.map((step) =>
+          `<li>${escapeHtml(step)}</li>`).join('')}</ol>
+        ${template.related.notes.length || template.related.subjects.length
+          ? `<p class="muted">Related saved material: ${escapeHtml([
+              ...template.related.notes.map((note) => `Note: ${note.title}`),
+              ...template.related.subjects.map((subject) => `Subject: ${subject.name}`),
+            ].join(' · '))}</p>`
+          : '<p class="muted">No related saved notes/subjects found yet.</p>'}
+        <div class="chip-row">${saveBtn('doubt', 'Save doubt to Notes')}</div>`
+        : '<p class="muted">Your step-by-step doubt sheet will appear here.</p>'}`;
+  } else if (feature.id === 'revision-assistant') {
+    const schedule = aiRevisionSchedule(state, todayKey);
+    body = `
+      <p class="muted">7-day local revision schedule from incomplete/tough chapters in your weakest subjects first — two 25-minute blocks a day.</p>
+      ${aiListHtml(schedule.map((item) => ({
+        title: `${plannerFormatShortDate(item.dateKey)} · ${item.minutes} min: ${item.title}`,
+        meta: item.reason,
+      })), 'Nothing to revise yet — add subjects/chapters and marks, then your schedule will build itself.')}
+      ${schedule.length ? `<div class="chip-row">${saveBtn('revision', 'Save revision schedule as note')}
+        <button type="button" class="btn-secondary" data-ai-feature="flashcards">Flashcards</button>
+        <button type="button" class="btn-secondary" data-ai-feature="quiz-generator">Quiz me</button></div>` : ''}`;
+  }
+
+  return `
+    <section class="card ai-feature-card" aria-label="${escapeHtml(feature.label)}">
+      <div class="section-head more-back-head">
+        <h2 class="section-title">✦ ${escapeHtml(feature.label)}</h2>
+        <button type="button" class="btn-secondary" data-home-tab="notes">‹ AI</button>
+      </div>
+      <p class="muted ai-local-note">${escapeHtml(AI_NOT_CONNECTED_TEXT)}</p>
+      ${body}
+      <strong class="assistant-subtitle">All INVICTUS AI features</strong>
+      <div class="ai-feature-grid ai-feature-grid-light">
+        ${AI_FEATURES.map((item) => `
+        <button type="button" class="ai-feature-btn ${item.id === feature.id ? 'is-current' : ''}"
+          data-ai-feature="${escapeHtml(item.id)}" aria-pressed="${item.id === feature.id}">
+          <span aria-hidden="true">✦</span> ${escapeHtml(item.label)}
+        </button>`).join('')}
+      </div>
+    </section>`;
+}
+
+
 function bindEvents() {
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === activeTab);
@@ -3247,6 +3484,85 @@ function bindEvents() {
       stopVoiceInput();
       activeTab = 'more';
       renderApp();
+    };
+  });
+  // Step 17 INVICTUS AI feature navigation + local saves.
+  document.querySelectorAll('[data-ai-feature]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!state) return;
+      aiFeatureId = btn.dataset.aiFeature;
+      menuOpen = false;
+      onboardingOpen = false;
+      pendingFocusId = '';
+      stopVoiceInput();
+      activeTab = 'ai-feature';
+      renderApp();
+    };
+  });
+  const aiTopicBtn = document.getElementById('aiTopicBtn');
+  if (aiTopicBtn) aiTopicBtn.onclick = () => {
+    aiTopicDraft = document.getElementById('aiTopicInput')?.value || '';
+    renderApp();
+  };
+  const aiDoubtBtn = document.getElementById('aiDoubtBtn');
+  if (aiDoubtBtn) aiDoubtBtn.onclick = () => {
+    aiDoubtDraft = document.getElementById('aiDoubtInput')?.value || '';
+    renderApp();
+  };
+  const aiPlanTaskBtn = document.getElementById('aiPlanTaskBtn');
+  if (aiPlanTaskBtn) aiPlanTaskBtn.onclick = () => {
+    const plan = aiStudyPlan(state, plannerTodayKey());
+    if (!plan.sessions.length) return;
+    commit(addPlannerTask(state, {
+      title: plan.sessions[0].title, kind: 'task',
+      dueDate: plannerTodayKey(), priority: 'High',
+      subtasks: [`Focus ${plan.sessions[0].minutes} minutes`, 'Check mistakes / mark Done'],
+    }), 'First study block added as a task for today.');
+  };
+  document.querySelectorAll('[data-ai-save]').forEach((btn) => {
+    btn.onclick = () => {
+      const todayKey = plannerTodayKey();
+      const kind = btn.dataset.aiSave;
+      let title = ''; let bodyText = ''; let tags = ['invictus-ai', 'local'];
+      if (kind === 'plan') {
+        title = `Study plan · ${plannerFormatShortDate(todayKey)}`;
+        bodyText = aiStudyPlanText(aiStudyPlan(state, todayKey));
+      } else if (kind === 'notes-index') {
+        title = `Notes index · ${plannerFormatShortDate(todayKey)}`;
+        bodyText = aiNotesIndexText(state, todayKey);
+      } else if (kind === 'flashcards') {
+        title = `Flashcards · ${plannerFormatShortDate(todayKey)}`;
+        bodyText = aiFlashcards(state)
+          .map((card) => `${card.front}: ${card.back}`).join('\n');
+      } else if (kind === 'quiz') {
+        title = `Quiz · ${plannerFormatShortDate(todayKey)}`;
+        bodyText = aiQuiz(state).map((question, index) =>
+          `Q${index + 1}. ${question.front}\nAnswer: ${question.back}`).join('\n\n');
+      } else if (kind === 'revision') {
+        title = `Revision schedule · ${plannerFormatShortDate(todayKey)}`;
+        bodyText = aiRevisionSchedule(state, todayKey)
+          .map((item) => `${item.dateKey} · ${item.minutes} min: ${item.title} (${item.reason})`)
+          .join('\n');
+      } else if (kind === 'explain') {
+        const template = aiExplainTemplate(state, aiTopicDraft);
+        if (!template.topic) { setAppStatus('Type a topic first.', true); renderApp(); return; }
+        title = `Explain: ${template.topic}`;
+        bodyText = aiExplainNoteText(template);
+        tags = ['doubt', 'explain'];
+      } else if (kind === 'doubt') {
+        const template = aiDoubtTemplate(state, aiDoubtDraft);
+        if (!template.question) { setAppStatus('Type your doubt first.', true); renderApp(); return; }
+        title = `Doubt: ${template.question.slice(0, 80)}`;
+        bodyText = aiDoubtNoteText(template);
+        tags = ['doubt'];
+      }
+      if (!bodyText.trim()) {
+        setAppStatus('Nothing to save yet — add real data first.', true);
+        renderApp();
+        return;
+      }
+      commit(addNote(state, { title, body: bodyText, tags }),
+        'Saved to Notes on this phone.');
     };
   });
   const markAllReadBtn = document.getElementById('markAllReadBtn');
@@ -4739,6 +5055,7 @@ function renderApp() {
   else if (activeTab === 'tasks-deadlines') screen = renderTasksDeadlines();
   else if (activeTab === 'backup-sync') screen = renderBackupSync();
   else if (activeTab === 'help-support') screen = renderHelpSupport();
+  else if (activeTab === 'ai-feature') screen = renderAiFeature();
   container.innerHTML = renderStatus() + screen + renderMenuSheet();
   bindEvents();
   if (pendingFocusId) {

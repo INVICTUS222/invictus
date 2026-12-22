@@ -1,0 +1,494 @@
+// Step 17 — INVICTUS AI card + features (pure local logic).
+// IMPORTANT HONESTY RULE: no cloud AI service is connected, no paid
+// API is used and no secret/key exists. Every feature below is a
+// LOCAL generator/calculator over HARI's own saved subjects, marks,
+// chapters, notes, tasks, timetable and exams — labelled as such in
+// the UI. Explain Topic / Doubt Solver never invent an answer: they
+// build a structured study template, surface related saved material,
+// and can save the question to Notes for a future AI service.
+
+const AI_FEATURES = [
+  { id: 'study-assistant', label: 'AI Study Assistant', mode: 'local' },
+  { id: 'explain-topic', label: 'Explain Any Topic', mode: 'template' },
+  { id: 'notes-generator', label: 'AI Notes Generator', mode: 'local' },
+  { id: 'quiz-generator', label: 'AI Quiz Generator', mode: 'local' },
+  { id: 'homework-helper', label: 'AI Homework Helper', mode: 'local' },
+  { id: 'study-planner', label: 'AI Study Planner', mode: 'local' },
+  { id: 'exam-preparation', label: 'AI Exam Preparation', mode: 'local' },
+  { id: 'performance-analysis', label: 'AI Performance Analysis', mode: 'local' },
+  { id: 'weak-subject-detector', label: 'AI Weak Subject Detector', mode: 'local' },
+  { id: 'flashcards', label: 'AI Flashcards', mode: 'local' },
+  { id: 'doubt-solver', label: 'AI Doubt Solver', mode: 'template' },
+  { id: 'revision-assistant', label: 'AI Revision Assistant', mode: 'local' },
+];
+
+const AI_NOT_CONNECTED_TEXT =
+  'AI not connected yet — this runs as a local generator on this phone from your own saved data. No cloud AI, no paid API, nothing leaves your device.';
+
+function aiFeatureById(id) {
+  return AI_FEATURES.find((feature) => feature.id === id) || null;
+}
+
+function aiSubjectStats(state) {
+  const pending = (state?.homework || []).filter((task) => !task.done);
+  return (state?.subjects || []).map((subject) => {
+    const marks = subject.marks || [];
+    const chapters = subject.chapters || [];
+    const subjectPending = pending.filter((task) =>
+      task.subjectId === subject.id || task.subject === subject.name);
+    return {
+      id: subject.id,
+      name: subject.name,
+      marksCount: marks.length,
+      averagePct: marks.length ? calcSubjectAverage(subject) : null,
+      attendancePct: subject.total
+        ? Number(((subject.attended / subject.total) * 100).toFixed(1)) : null,
+      attended: subject.attended || 0,
+      totalClasses: subject.total || 0,
+      chaptersTotal: chapters.length,
+      chaptersDone: chapters.filter((chapter) => chapter.done).length,
+      chaptersLeft: chapters.filter((chapter) => !chapter.done).length,
+      toughChapters: chapters.filter((chapter) => chapter.tough && !chapter.done)
+        .map((chapter) => chapter.title),
+      pendingWork: subjectPending.length,
+      notesCount: (state?.notes || []).filter((note) =>
+        note.subjectId === subject.id).length,
+    };
+  });
+}
+
+// Weak = lowest real average first, with the exact reasons shown.
+// Subjects with no marks are "no data yet", never scored as weak.
+function aiWeakSubjects(state) {
+  const stats = aiSubjectStats(state);
+  const graded = stats.filter((row) => row.averagePct !== null)
+    .sort((a, b) => a.averagePct - b.averagePct || a.name.localeCompare(b.name));
+  const overall = graded.length
+    ? Number((graded.reduce((sum, row) => sum + row.averagePct, 0) /
+        graded.length).toFixed(1)) : null;
+  return {
+    overallPct: overall,
+    weakest: graded.map((row) => ({
+      ...row,
+      gapToOverall: overall === null ? null
+        : Number((overall - row.averagePct).toFixed(1)),
+      reasons: [
+        `${row.averagePct}% average from ${row.marksCount} saved mark${row.marksCount === 1 ? '' : 's'}`,
+        overall !== null && row.averagePct < overall
+          ? `${Number((overall - row.averagePct).toFixed(1))} points below your ${overall}% overall` : '',
+        row.chaptersLeft ? `${row.chaptersLeft} chapter${row.chaptersLeft === 1 ? '' : 's'} not completed` : '',
+        row.toughChapters.length ? `Tough: ${row.toughChapters.join(', ')}` : '',
+        row.pendingWork ? `${row.pendingWork} pending task${row.pendingWork === 1 ? '' : 's'}` : '',
+        row.attendancePct !== null && row.attendancePct < 75
+          ? `Attendance ${row.attendancePct}% (${row.attended}/${row.totalClasses})` : '',
+      ].filter(Boolean),
+    })),
+    noData: stats.filter((row) => row.averagePct === null),
+  };
+}
+
+function aiPerformance(state, todayKey) {
+  const stats = aiSubjectStats(state);
+  const graded = stats.filter((row) => row.averagePct !== null);
+  const tasks = state?.homework || [];
+  const done = tasks.filter((task) => task.done).length;
+  const overdue = tasks.filter((task) => !task.done &&
+    plannerTaskDateKey(task) && plannerTaskDateKey(task) < todayKey).length;
+  const attended = stats.reduce((sum, row) => sum + row.attended, 0);
+  const totalClasses = stats.reduce((sum, row) => sum + row.totalClasses, 0);
+  const chaptersTotal = stats.reduce((sum, row) => sum + row.chaptersTotal, 0);
+  const chaptersDone = stats.reduce((sum, row) => sum + row.chaptersDone, 0);
+  const sorted = [...graded].sort((a, b) => b.averagePct - a.averagePct);
+  return {
+    overallPct: graded.length ? calcOverallPercentage(state.subjects) : null,
+    targetPct: Number(state?.profile?.targetPercentage) > 0
+      ? Number(state.profile.targetPercentage) : null,
+    strongest: sorted[0] || null,
+    weakest: sorted[sorted.length - 1] || null,
+    subjects: stats,
+    attendancePct: totalClasses
+      ? Number(((attended / totalClasses) * 100).toFixed(1)) : null,
+    attended, totalClasses,
+    tasksTotal: tasks.length, tasksDone: done,
+    tasksPending: tasks.length - done, overdue,
+    completionPct: tasks.length ? Math.round((done / tasks.length) * 100) : null,
+    chaptersTotal, chaptersDone,
+    syllabusPct: chaptersTotal ? Math.round((chaptersDone / chaptersTotal) * 100) : null,
+    upcomingExams: typeof menuUpcomingExams === 'function'
+      ? menuUpcomingExams(state, todayKey).length : 0,
+    notesCount: (state?.notes || []).length,
+    insights: aiPerformanceInsights(state, todayKey, {
+      graded, sorted, overdue, done, tasks,
+    }),
+  };
+}
+
+function aiPerformanceInsights(state, todayKey, ctx) {
+  const insights = [];
+  if (!ctx.graded.length) {
+    insights.push('No marks saved yet — add marks in Study and this analysis will use your real scores.');
+  } else {
+    const weakest = ctx.sorted[ctx.sorted.length - 1];
+    const strongest = ctx.sorted[0];
+    if (strongest && weakest && strongest.id !== weakest.id) {
+      insights.push(`${strongest.name} is strongest at ${strongest.averagePct}%; ${weakest.name} needs most attention at ${weakest.averagePct}%.`);
+    }
+    const target = Number(state?.profile?.targetPercentage);
+    const overall = calcOverallPercentage(state.subjects);
+    if (target > 0) {
+      insights.push(overall >= target
+        ? `Overall ${overall}% is at or above your saved ${target}% target.`
+        : `Overall ${overall}% is ${Number((target - overall).toFixed(1))} points below your saved ${target}% target.`);
+    }
+  }
+  if (ctx.overdue) insights.push(`${ctx.overdue} item${ctx.overdue === 1 ? ' is' : 's are'} overdue — clear ${ctx.overdue === 1 ? 'it' : 'them'} before starting new work.`);
+  if (ctx.tasks.length) insights.push(`${ctx.done}/${ctx.tasks.length} saved tasks/homework are done.`);
+  const exams = typeof menuUpcomingExams === 'function'
+    ? menuUpcomingExams(state, todayKey) : [];
+  if (exams.length && exams[0].dateKey) {
+    const days = assistantDaysBetween(todayKey, exams[0].dateKey);
+    insights.push(`Next exam: ${exams[0].title} in ${days} day${days === 1 ? '' : 's'} (${plannerFormatShortDate(exams[0].dateKey)}).`);
+  }
+  return insights;
+}
+
+// A realistic local study plan: due work first, then weakest-subject
+// chapters, then exam subjects. 25-minute focus blocks, each with
+// the real reason it is in the plan.
+function aiStudyPlan(state, todayKey) {
+  const sessions = [];
+  assistantPrioritise(state, todayKey).slice(0, 3).forEach(({ item, reasons }) => {
+    sessions.push({
+      title: item.title, minutes: 25, kind: 'Due work',
+      reason: reasons.join(', ') || item.dueLabel,
+    });
+  });
+  const weak = aiWeakSubjects(state).weakest;
+  weak.slice(0, 3).forEach((row) => {
+    const subject = (state.subjects || []).find((item) => item.id === row.id);
+    const nextChapter = (subject?.chapters || []).find((chapter) => !chapter.done);
+    sessions.push({
+      title: nextChapter
+        ? `${row.name}: ${nextChapter.title}` : `${row.name}: revise saved notes & marks`,
+      minutes: 25, kind: 'Weak subject',
+      reason: row.reasons[0] || `${row.averagePct}% average`,
+    });
+  });
+  const exams = typeof menuUpcomingExams === 'function'
+    ? menuUpcomingExams(state, todayKey).filter((exam) => exam.dateKey) : [];
+  exams.slice(0, 2).forEach((exam) => {
+    if (sessions.some((session) => session.title.includes(exam.title))) return;
+    sessions.push({
+      title: `Exam prep: ${exam.title}`, minutes: 25, kind: 'Exam',
+      reason: `${assistantDaysBetween(todayKey, exam.dateKey)} days left · ${plannerFormatShortDate(exam.dateKey)}`,
+    });
+  });
+  return {
+    dateKey: todayKey,
+    sessions: sessions.slice(0, 6),
+    totalMinutes: sessions.slice(0, 6)
+      .reduce((sum, session) => sum + session.minutes, 0),
+  };
+}
+
+function aiStudyPlanText(plan) {
+  const lines = [`INVICTUS local study plan — ${plan.dateKey}`,
+    'Generated on this phone from your saved data (AI not connected).', ''];
+  if (!plan.sessions.length) lines.push('Nothing to plan yet — add subjects, chapters or tasks first.');
+  plan.sessions.forEach((session, index) => {
+    lines.push(`${index + 1}. [${session.minutes} min · ${session.kind}] ${session.title}`);
+    lines.push(`   Why: ${session.reason}`);
+  });
+  return lines.join('\n');
+}
+
+// Revision spread over the next 7 days from incomplete/tough
+// chapters and weak subjects. Dates are real calendar dates.
+function aiRevisionSchedule(state, todayKey) {
+  const items = [];
+  aiWeakSubjects(state).weakest.forEach((row) => {
+    const subject = (state.subjects || []).find((item) => item.id === row.id);
+    (subject?.chapters || []).filter((chapter) => !chapter.done)
+      .forEach((chapter) => items.push({
+        title: `${row.name}: ${chapter.title}`,
+        reason: chapter.tough ? 'Marked tough by you' : `${row.name} average ${row.averagePct}%`,
+        tough: Boolean(chapter.tough),
+      }));
+    if (!row.chaptersTotal) items.push({
+      title: `${row.name}: revise notes and past marks`,
+      reason: `${row.name} average ${row.averagePct}% · no chapters saved`,
+      tough: false,
+    });
+  });
+  items.sort((a, b) => Number(b.tough) - Number(a.tough) ||
+    a.title.localeCompare(b.title));
+  return items.slice(0, 14).map((item, index) => ({
+    ...item,
+    dateKey: plannerAddDays(todayKey, Math.floor(index / 2)),
+    minutes: 25,
+  }));
+}
+
+function aiExamPrep(state, todayKey) {
+  const exams = typeof menuUpcomingExams === 'function'
+    ? menuUpcomingExams(state, todayKey) : [];
+  const stats = aiSubjectStats(state);
+  return exams.map((exam) => {
+    const row = stats.find((item) => item.name === exam.subject) || null;
+    const daysLeft = exam.dateKey
+      ? assistantDaysBetween(todayKey, exam.dateKey) : null;
+    return {
+      ...exam,
+      daysLeft,
+      subjectStats: row,
+      checklist: [
+        row && row.chaptersLeft
+          ? `Finish/revise ${row.chaptersLeft} remaining ${row.name} chapter${row.chaptersLeft === 1 ? '' : 's'}`
+          : 'Revise your saved notes for this exam',
+        row && row.averagePct !== null
+          ? `Current ${row.name} average is ${row.averagePct}% — practise the weakest topics first`
+          : 'Add past marks so INVICTUS can show your current level',
+        row && row.pendingWork
+          ? `Clear ${row.pendingWork} pending ${row.name} task${row.pendingWork === 1 ? '' : 's'}`
+          : 'No pending subject tasks blocking revision',
+        'Make flashcards from your notes (AI Flashcards)',
+        'Do one timed practice set, then check mistakes the same day',
+        daysLeft !== null && daysLeft <= 1
+          ? 'Last day: light revision, pack what you need, sleep early'
+          : 'Keep the last day for light revision only',
+      ],
+    };
+  });
+}
+
+// Flashcards from HARI's own material only:
+// 1) note lines like "Term: definition" or "Term - definition"
+// 2) chapter titles (front = chapter, back = subject + status prompt)
+// 3) subject notes. Nothing is invented.
+function aiFlashcards(state, limit = 30) {
+  const cards = [];
+  const seen = new Set();
+  const push = (front, back, source) => {
+    const key = front.toLocaleLowerCase();
+    if (!front || !back || seen.has(key) || cards.length >= limit) return;
+    seen.add(key);
+    cards.push({ front, back, source });
+  };
+  (state?.notes || []).forEach((note) => {
+    String(note.body || '').split('\n').forEach((line) => {
+      const match = line.trim().match(/^([^:\-]{2,80})\s*[:\-–]\s*(.{4,300})$/);
+      if (match) push(match[1].trim(), match[2].trim(),
+        `Your note: ${note.title || 'Untitled note'}`);
+    });
+  });
+  (state?.subjects || []).forEach((subject) => {
+    (subject.chapters || []).forEach((chapter) => {
+      push(`Explain: ${chapter.title}`,
+        `${subject.name} chapter${chapter.done ? ' (completed)' : ' (not completed yet)'}${chapter.tough ? ' · marked tough' : ''}. Say the key points out loud, then check your notes.`,
+        `${subject.name} chapters`);
+    });
+    if (subject.note && subject.note.trim()) {
+      push(`${subject.name}: your subject note`, subject.note.trim(),
+        `${subject.name} subject note`);
+    }
+  });
+  return cards;
+}
+
+function aiHash(text) {
+  let hash = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash);
+}
+
+// Quiz from the same local flashcards. Multiple choice only when
+// there are enough real answers to use as options; otherwise honest
+// short-answer questions. Answer order is deterministic per question.
+function aiQuiz(state, limit = 10) {
+  const cards = aiFlashcards(state, 60);
+  return cards.slice(0, limit).map((card, index) => {
+    const others = cards.filter((other) => other.back !== card.back);
+    if (others.length < 3) {
+      return { ...card, kind: 'short-answer', options: [], answerIndex: -1 };
+    }
+    const start = aiHash(card.front) % others.length;
+    const distractors = [0, 1, 2].map((offset) =>
+      others[(start + offset * 7) % others.length].back);
+    const options = [...new Set([card.back, ...distractors])].slice(0, 4);
+    const shift = aiHash(`${card.front}:${index}`) % options.length;
+    const rotated = options.slice(shift).concat(options.slice(0, shift));
+    return {
+      ...card, kind: 'multiple-choice',
+      options: rotated, answerIndex: rotated.indexOf(card.back),
+    };
+  });
+}
+
+function aiNotesOrganiser(state) {
+  const notes = state?.notes || [];
+  const subjects = state?.subjects || [];
+  const bySubject = subjects.map((subject) => ({
+    subject: subject.name,
+    count: notes.filter((note) => note.subjectId === subject.id).length,
+  })).filter((row) => row.count > 0);
+  const untagged = notes.filter((note) =>
+    !(note.tags || []).length && !note.subjectId);
+  const suggestions = untagged.map((note) => {
+    const text = `${note.title} ${note.body}`.toLocaleLowerCase();
+    const match = subjects.find((subject) =>
+      text.includes(subject.name.toLocaleLowerCase()));
+    return {
+      id: note.id, title: note.title || 'Untitled note',
+      suggestedSubject: match ? match.name : '',
+      suggestedTag: match ? match.name.toLocaleLowerCase() : 'review',
+    };
+  });
+  return {
+    total: notes.length,
+    pinned: notes.filter((note) => note.pinned).length,
+    daily: notes.filter((note) => note.kind === 'daily').length,
+    tags: typeof allNoteTags === 'function' ? allNoteTags(notes) : [],
+    bySubject,
+    unlinked: notes.filter((note) => !note.subjectId).length,
+    suggestions,
+  };
+}
+
+function aiNotesIndexText(state, todayKey) {
+  const organised = aiNotesOrganiser(state);
+  const lines = [`INVICTUS notes index — ${todayKey}`,
+    'Organised locally from your saved notes (AI not connected).', '',
+    `${organised.total} notes · ${organised.pinned} pinned · ${organised.daily} daily · ${organised.unlinked} without a subject`, ''];
+  organised.bySubject.forEach((row) =>
+    lines.push(`- ${row.subject}: ${row.count} note${row.count === 1 ? '' : 's'}`));
+  if (organised.tags.length) {
+    lines.push('', `Tags: ${organised.tags.map((tag) => `#${tag.tag} (${tag.count})`).join(' · ')}`);
+  }
+  if (organised.suggestions.length) {
+    lines.push('', 'Suggested links for unlinked notes:');
+    organised.suggestions.forEach((item) =>
+      lines.push(`- ${item.title} → ${item.suggestedSubject || 'add a subject'} / #${item.suggestedTag}`));
+  }
+  return lines.join('\n');
+}
+
+// Homework helper = prioritise + break down. It never writes the
+// homework answers for HARI.
+function aiHomeworkHelper(state, todayKey) {
+  return assistantPrioritise(state, todayKey)
+    .filter(({ item }) => ['homework', 'deadline', 'task'].includes(item.type))
+    .slice(0, 8)
+    .map(({ item, reasons }) => ({
+      item, reasons,
+      steps: [
+        'Read the question/task once fully before starting',
+        item.subtaskTotal
+          ? `Finish subtasks (${item.subtaskDone}/${item.subtaskTotal} done)`
+          : 'Split it into 2–3 small parts in Planner subtasks',
+        'Attempt it yourself first; note the exact step where you get stuck',
+        'Check against your notes/textbook, then mark Done',
+      ],
+    }));
+}
+
+function aiRelatedMaterial(state, query) {
+  const needle = String(query || '').trim().toLocaleLowerCase();
+  if (!needle) return { notes: [], subjects: [] };
+  const words = needle.split(/\s+/).filter((word) => word.length > 2);
+  const matches = (text) => words.some((word) =>
+    String(text || '').toLocaleLowerCase().includes(word));
+  return {
+    notes: (state?.notes || [])
+      .filter((note) => matches(`${note.title} ${note.body} ${(note.tags || []).join(' ')}`))
+      .slice(0, 5)
+      .map((note) => ({ id: note.id, title: note.title || 'Untitled note' })),
+    subjects: (state?.subjects || [])
+      .filter((subject) => matches(subject.name) ||
+        (subject.chapters || []).some((chapter) => matches(chapter.title)))
+      .slice(0, 5)
+      .map((subject) => ({
+        id: subject.id, name: subject.name,
+        chapters: (subject.chapters || [])
+          .filter((chapter) => matches(chapter.title))
+          .map((chapter) => chapter.title),
+      })),
+  };
+}
+
+// Structured study template — deliberately NOT a fake explanation.
+function aiExplainTemplate(state, topic) {
+  const clean = String(topic || '').trim().slice(0, 200);
+  const related = aiRelatedMaterial(state, clean);
+  return {
+    topic: clean,
+    connected: false,
+    related,
+    sections: [
+      { title: '1. What is it?', prompt: `Write the definition of “${clean || 'this topic'}” in your own words from your textbook/class notes.` },
+      { title: '2. Key points', prompt: 'List 3–5 main points, formulas or dates. One line each.' },
+      { title: '3. Example', prompt: 'Write one worked example. If it is numerical, show every step.' },
+      { title: '4. Common mistakes', prompt: 'Note where students usually lose marks in this topic.' },
+      { title: '5. Test yourself', prompt: 'Close the book and explain it out loud for 2 minutes. Note what you forgot.' },
+    ],
+  };
+}
+
+function aiExplainNoteText(template) {
+  const lines = [`Explain: ${template.topic || 'Topic'}`,
+    'Study template created locally (AI not connected — fill from your textbook/class notes).', ''];
+  template.sections.forEach((section) => {
+    lines.push(section.title, section.prompt, '');
+  });
+  if (template.related.notes.length) {
+    lines.push(`Related saved notes: ${template.related.notes.map((note) => note.title).join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
+function aiDoubtTemplate(state, question) {
+  const clean = String(question || '').trim().slice(0, 500);
+  return {
+    question: clean,
+    connected: false,
+    related: aiRelatedMaterial(state, clean),
+    steps: [
+      'Write what the question is really asking, in one line',
+      'List what is given and what you must find/prove',
+      'Try the first step yourself and mark the exact line where you get stuck',
+      'Check your related saved notes below before asking anyone',
+      'Save this doubt, then ask your teacher/friend — or a future connected AI — with your attempt attached',
+    ],
+  };
+}
+
+function aiDoubtNoteText(template) {
+  const lines = [`Doubt: ${template.question || 'My question'}`,
+    'Saved locally (AI not connected — no answer was invented).', '',
+    'My attempt / where I got stuck:', '', 'Steps to work through:'];
+  template.steps.forEach((step, index) => lines.push(`${index + 1}. ${step}`));
+  if (template.related.notes.length) {
+    lines.push('', `Related saved notes: ${template.related.notes.map((note) => note.title).join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
+// Study Assistant overview: the one-screen local summary behind the card.
+function aiStudyAssistant(state, todayKey) {
+  const performance = aiPerformance(state, todayKey);
+  const plan = aiStudyPlan(state, todayKey);
+  const weak = aiWeakSubjects(state);
+  return {
+    performance, plan,
+    weakest: weak.weakest[0] || null,
+    nextActions: [
+      ...plan.sessions.slice(0, 3).map((session) =>
+        `${session.title} (${session.minutes} min)`),
+      performance.overdue
+        ? `Clear ${performance.overdue} overdue item${performance.overdue === 1 ? '' : 's'}` : '',
+      weak.noData.length
+        ? `Add marks for ${weak.noData.map((row) => row.name).join(', ')} so progress can be tracked` : '',
+    ].filter(Boolean).slice(0, 5),
+  };
+}

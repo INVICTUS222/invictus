@@ -875,3 +875,48 @@ body.invictus-light .menu-sheet { background: #17102e; }
   padding: 12px 2px; min-height: 44px;
 }
 .more-help-topic p { margin: 0 2px 14px; line-height: 1.6; }
+
+/* Step 17 — INVICTUS AI purple card + feature screens (HARI photo). */
+.invictus-ai-card {
+  background: linear-gradient(145deg, #7c3aed, #4c1d95 55%, #2e1065);
+  border: 1px solid rgba(216, 180, 254, 0.45); border-radius: 24px;
+  padding: 18px 16px; color: #fff; margin: 14px 0;
+  box-shadow: 0 12px 34px rgba(124, 58, 237, 0.35);
+}
+.ai-card-head { display: flex; align-items: center; gap: 12px; }
+.ai-card-orb {
+  width: 46px; height: 46px; flex: none; display: grid; place-items: center;
+  border-radius: 999px; font-size: 22px; color: #fff;
+  background: radial-gradient(circle at 35% 30%, #e9d5ff, #a855f7 55%, #6d28d9);
+  box-shadow: 0 0 22px rgba(216, 180, 254, 0.8);
+}
+.ai-card-title { margin: 0; font-size: 22px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ai-new-badge {
+  background: #fff; color: #6d28d9; font-size: 11px; font-weight: 800;
+  padding: 3px 9px; border-radius: 999px; text-transform: uppercase; letter-spacing: .04em;
+}
+.ai-card-sub { margin: 2px 0 0; color: #ede9fe; font-size: 14px; }
+.ai-card-tagline { margin: 12px 0 4px; font-weight: 600; color: #f5f3ff; }
+.ai-feature-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 12px; }
+.ai-feature-btn {
+  min-height: 48px; padding: 10px 12px; text-align: left; cursor: pointer;
+  background: rgba(255, 255, 255, 0.13); color: #fff; font: inherit;
+  font-size: 13.5px; font-weight: 600; border-radius: 15px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+.ai-feature-btn:active { background: rgba(255, 255, 255, 0.28); }
+.ai-card-note { margin: 12px 0 0; color: #ddd6fe; font-size: 12px; line-height: 1.5; }
+.ai-feature-grid-light .ai-feature-btn {
+  background: rgba(124, 58, 237, 0.16); color: var(--text-main);
+  border-color: rgba(168, 85, 247, 0.35);
+}
+.ai-feature-grid-light .ai-feature-btn.is-current {
+  background: linear-gradient(145deg, #7c3aed, #5b21b6); color: #fff;
+}
+.ai-local-note { font-size: 12.5px; }
+.ai-quiz-item {
+  border: 1px solid rgba(168, 85, 247, 0.25); border-radius: 16px;
+  padding: 13px 14px; margin: 10px 0; background: rgba(124, 58, 237, 0.07);
+}
+.ai-quiz-options { margin: 8px 0; padding-left: 22px; line-height: 1.7; }
+.ai-flashcard summary { font-size: 15px; }

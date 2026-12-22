@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'invictus-cache-';
-const CACHE_NAME = `${CACHE_PREFIX}v17`;
+const CACHE_NAME = `${CACHE_PREFIX}v18`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const APP_SHELL = [
   './profile.js',
   './menu.js',
   './more.js',
+  './ai.js',
   './settings.js',
   // Step 13: auth.js + the placeholder firebase-config.js (all-null,
   // REPLACE_WITH_HARI_CONFIG). Only public web config identifiers may

@@ -124,3 +124,9 @@ html, body { overflow-x: clip; }
   .more-row-main strong { font-size: 16px; }
   .more-title { font-size: 21px; }
 }
+
+/* Step 17 — AI feature grid on small iPhones. */
+@media (max-width: 380px) {
+  .ai-feature-grid { grid-template-columns: 1fr; }
+  .ai-card-title { font-size: 20px; }
+}
