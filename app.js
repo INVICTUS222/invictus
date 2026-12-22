@@ -115,38 +115,97 @@ function applyTheme() {
 
 function renderHome() {
   const avgPct = calcOverallPercentage(state.subjects);
-  const cgpa = calcCgpaFromPercentage(avgPct);
   const att = calcOverallAttendance(state.subjects);
-  const pendingCount = state.homework.filter((h) => !h.done).length;
-
+  const pendingHomework = state.homework.filter((h) => !h.done);
   const hasMarks = state.subjects.some((s) => s.marks.length);
+  const absentCount = Math.max(0, att.total - att.attended);
+  const ringPct = hasMarks ? Math.max(0, Math.min(100, avgPct)) : 0;
+
+  // Bring Tomorrow is built only from HARI's real saved records:
+  // pending tasks/homework first, then timetable entries, then events.
+  const bringTomorrow = [
+    ...pendingHomework.slice(0, 4).map((h) => ({
+      label: h.title,
+      meta: [h.subject, h.due].filter(Boolean).join(' · '),
+    })),
+    ...state.timetable.slice(0, 4).map((slot) => ({
+      label: slot.title,
+      meta: slot.time,
+    })),
+    ...state.events.slice(0, 3).map((ev) => ({
+      label: ev.title,
+      meta: ev.date,
+    })),
+  ].slice(0, 5);
+
+  const gradeCards = state.subjects
+    .filter((s) => s.marks.length)
+    .map((s) => {
+      const last = s.marks[s.marks.length - 1];
+      return { subject: s, avg: calcSubjectAverage(s), last };
+    })
+    .sort((a, b) => b.avg - a.avg)
+    .slice(0, 6);
+
   return `
     ${state.subjects.length === 0 ? `
-    <div class="card">
+    <div class="card home-welcome">
       <h2 class="section-title">Welcome to your INVICTUS</h2>
       <p class="muted">This is a clean personal setup — no sample marks or fake progress. Start by adding your first real subject in Academics, then add your timetable and tasks.</p>
+      <button type="button" class="btn-primary" data-home-tab="academics">Add first subject</button>
     </div>` : ''}
-    <div class="stats-grid">
-      <div class="stat-box highlight">
+
+    <section class="home-hero" aria-label="Today summary">
+      <div class="average-card">
         <p class="stat-label">Average</p>
-        <p class="stat-value">${hasMarks ? `${avgPct}%` : '—'}</p>
-        <p class="stat-sub">${hasMarks ? `GPA ${cgpa}/10` : 'No marks yet'}</p>
+        <div class="average-ring" style="--ring:${ringPct}" role="img" aria-label="${hasMarks ? `Average ${avgPct} percent` : 'No marks yet'}">
+          <span>${hasMarks ? `${avgPct}%` : '—'}</span>
+        </div>
+        <p class="stat-sub">${hasMarks ? 'From your saved marks' : 'No marks yet'}</p>
       </div>
-      <div class="stat-box">
-        <p class="stat-label">Attendance</p>
-        <p class="stat-value">${att.total ? `${att.pct}%` : '—'}</p>
-        <p class="stat-sub">${att.total ? `${att.attended}/${att.total}` : 'No classes yet'}</p>
+      <div class="bring-card">
+        <h2 class="section-title">Bring Tomorrow</h2>
+        ${bringTomorrow.length ? `
+          <ul class="bring-list">
+            ${bringTomorrow.map((item) => `
+              <li>
+                <span class="bring-check" aria-hidden="true"></span>
+                <span><strong>${escapeHtml(item.label)}</strong>${item.meta ? `<small>${escapeHtml(item.meta)}</small>` : ''}</span>
+              </li>`).join('')}
+          </ul>` : '<p class="muted">Nothing saved for tomorrow yet. Add homework or a timetable slot and it will appear here.</p>'}
       </div>
-      <div class="stat-box">
-        <p class="stat-label">Homework</p>
-        <p class="stat-value">${pendingCount}</p>
-        <p class="stat-sub">Pending</p>
-      </div>
-    </div>
+    </section>
+
+    <section class="counter-row" aria-label="Attendance and homework counters">
+      <div class="counter-pill"><strong>${absentCount}</strong><span>absent</span></div>
+      <div class="counter-pill"><strong>${att.attended}</strong><span>present</span></div>
+      <div class="counter-pill"><strong>${pendingHomework.length}</strong><span>homework pending</span></div>
+    </section>
+    <p class="muted home-note">Late and exit are not tracked yet, so INVICTUS does not invent those numbers.</p>
+
+    <section class="quick-actions" aria-label="Quick actions">
+      <button type="button" class="quick-action" data-home-tab="academics"><strong>Academics</strong><span>Marks & subjects</span></button>
+      <button type="button" class="quick-action" data-home-tab="planner"><strong>Planner</strong><span>Calendar & tasks</span></button>
+      <button type="button" class="quick-action" data-home-tab="goals"><strong>Goals</strong><span>Targets</span></button>
+      <button type="button" class="quick-action" data-home-tab="profile"><strong>Profile</strong><span>Settings & backup</span></button>
+    </section>
 
     <div class="card">
-      <h2 class="section-title">Quick Add Homework</h2>
-      <div class="form-row">
+      <div class="section-head">
+        <h2 class="section-title">Homework</h2>
+        <button type="button" class="text-link" data-home-tab="planner">See Planner</button>
+      </div>
+      ${pendingHomework.length ? `
+        <div class="home-card-grid">
+          ${pendingHomework.slice(0, 4).map((h) => `
+            <article class="mini-card">
+              <strong>${escapeHtml(h.subject || 'General')}</strong>
+              <p>${escapeHtml(h.title)}</p>
+              <small>${escapeHtml(h.due || 'No due date saved')}</small>
+              <button type="button" class="chip-btn" data-toggle-hw="${escapeHtml(h.id)}">Mark Done</button>
+            </article>`).join('')}
+        </div>` : '<p class="muted">No pending homework. Add your first real task below.</p>'}
+      <div class="form-row home-quick-add">
         <input class="input" id="quickHwInput" placeholder="Add task for tomorrow..." />
         <button class="btn-primary" id="quickHwBtn">Add</button>
       </div>
@@ -159,6 +218,22 @@ function renderHome() {
           )
           .join('')}
       </div>
+    </div>
+
+    <div class="card">
+      <div class="section-head">
+        <h2 class="section-title">Grades</h2>
+        <button type="button" class="text-link" data-home-tab="academics">See Academics</button>
+      </div>
+      ${gradeCards.length ? `
+        <div class="home-card-grid">
+          ${gradeCards.map(({ subject, avg, last }) => `
+            <article class="mini-card grade-card">
+              <span class="grade-badge">${escapeHtml(avg)}%</span>
+              <strong>${escapeHtml(subject.name)}</strong>
+              <p>Last: ${escapeHtml(last.exam)} · ${escapeHtml(last.score)}/${escapeHtml(last.max)}</p>
+            </article>`).join('')}
+        </div>` : '<p class="muted">No grades yet. Add marks in Academics and your real subject cards will appear here.</p>'}
     </div>
 
     <div class="card">
@@ -175,24 +250,6 @@ function renderHome() {
           </div>`
         )
         .join('') : '<p class="muted">No timetable yet. Add your first class or study session in Planner.</p>'}
-    </div>
-
-    <div class="card">
-      <h2 class="section-title">Assignments</h2>
-      ${state.homework.length ? state.homework
-        .map(
-          (h) => `
-          <div class="row-item">
-            <div>
-              <strong style="${h.done ? 'text-decoration:line-through;opacity:0.6' : ''}">${escapeHtml(h.title)}</strong>
-              <div class="muted">${escapeHtml(h.subject)} · ${escapeHtml(h.due)}</div>
-            </div>
-            <button type="button" class="chip-btn" data-toggle-hw="${escapeHtml(h.id)}">
-              ${h.done ? 'Done' : 'Mark Done'}
-            </button>
-          </div>`
-        )
-        .join('') : '<p class="muted">No assignments yet. Add your first task above.</p>'}
     </div>
   `;
 }
@@ -467,6 +524,13 @@ function bindEvents() {
       : '<div class="row-item"><span>No notifications yet.</span></div>';
     panel.classList.toggle('hidden');
   };
+
+  document.querySelectorAll('[data-home-tab]').forEach((btn) => {
+    btn.onclick = () => {
+      activeTab = btn.dataset.homeTab;
+      renderApp();
+    };
+  });
 
   document.querySelectorAll('[data-att-sub]').forEach((btn) => {
     btn.onclick = () => performDbOperation(

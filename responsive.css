@@ -18,3 +18,11 @@
     border: 1px solid var(--border-subtle);
   }
 }
+
+
+@media (max-width: 380px) {
+  .home-hero { grid-template-columns: 1fr; }
+  .average-card, .bring-card { min-height: auto; }
+  .home-card-grid, .quick-actions { grid-template-columns: 1fr; }
+  .counter-row { grid-template-columns: 1fr; }
+}
