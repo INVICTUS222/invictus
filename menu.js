@@ -1,0 +1,168 @@
+// Step 15 — Menu bar, Main sections, Exams and Reports helpers.
+// Pure logic over HARI's real saved records only. The Main sections
+// grid follows HARI's photo layout (3 columns, dark cards) with
+// original INVICTUS icons drawn in app.js — no copied assets, and
+// every tile opens a real screen or a real deep-linked section.
+
+const MENU_MAIN_SECTIONS = [
+  { id: 'home', label: 'Home', tab: 'home', focusId: '' },
+  { id: 'profile', label: 'Profile', tab: 'profile', focusId: '' },
+  { id: 'subjects', label: 'Subjects', tab: 'academics', focusId: 'section-subjects' },
+  { id: 'marksheets', label: 'Marksheets', tab: 'academics', focusId: 'section-marksheets' },
+  { id: 'timetable', label: 'Timetable', tab: 'planner', focusId: 'section-planner-items', plannerFilter: 'class' },
+  { id: 'attendance', label: 'Attendance', tab: 'academics', focusId: 'section-attendance' },
+  { id: 'homework', label: 'Homework', tab: 'planner', focusId: 'section-planner-items', plannerFilter: 'homework' },
+  { id: 'exams', label: 'Exams', tab: 'exams', focusId: '' },
+  { id: 'calendar', label: 'Calendar', tab: 'planner', focusId: 'section-calendar', plannerFilter: 'all' },
+  { id: 'goals', label: 'Goals', tab: 'goals', focusId: '' },
+  { id: 'analytics', label: 'Analytics', tab: 'progress', focusId: '' },
+  { id: 'reports', label: 'Reports', tab: 'reports', focusId: '' },
+];
+
+// Extra real screens that must stay reachable from the menu even
+// though the 5-item bottom bar (Home, Study, AI, Progress, Profile)
+// no longer lists them.
+const MENU_MORE_SECTIONS = [
+  { id: 'planner', label: 'Planner', tab: 'planner', focusId: '', plannerFilter: 'all' },
+  { id: 'notes', label: 'Notes + AI', tab: 'notes', focusId: '' },
+  { id: 'life', label: 'Life + Focus', tab: 'life', focusId: '' },
+];
+
+const MENU_BOTTOM_NAV = [
+  { id: 'home', label: 'Home', tab: 'home' },
+  { id: 'study', label: 'Study', tab: 'academics' },
+  { id: 'ai', label: 'AI', tab: 'notes' },
+  { id: 'progress', label: 'Progress', tab: 'progress' },
+  { id: 'profile', label: 'Profile', tab: 'profile' },
+];
+
+function menuSectionById(id) {
+  return [...MENU_MAIN_SECTIONS, ...MENU_MORE_SECTIONS]
+    .find((section) => section.id === id) || null;
+}
+
+const MENU_EXAM_WORDS = /\b(exam|exams|test|quiz|viva|practical|assessment)\b/i;
+
+function menuIsExamEvent(event) {
+  if (!event) return false;
+  return String(event.type || '').toLocaleLowerCase() === 'exam' ||
+    MENU_EXAM_WORDS.test(String(event.title || ''));
+}
+
+function menuIsExamTask(task) {
+  if (!task || task.done) return false;
+  return MENU_EXAM_WORDS.test(String(task.title || ''));
+}
+
+// Upcoming exams from real records only: events saved as exams (or
+// clearly named as one) plus pending exam-named tasks/deadlines.
+// Past marks are results, not upcoming exams, so they never appear.
+function menuUpcomingExams(state, todayKey) {
+  const events = (state?.events || [])
+    .filter(menuIsExamEvent)
+    .map((event) => ({
+      id: `event:${event.id}`,
+      title: event.title,
+      subject: event.subject || '',
+      dateKey: plannerValidDateKey(event.date) ? event.date : null,
+      savedDateText: plannerValidDateKey(event.date) ? '' : (event.date || ''),
+      timeLabel: plannerValidTime(event.startTime)
+        ? `${event.startTime}${plannerValidTime(event.endTime) ? ` – ${event.endTime}` : ''}`
+        : '',
+      source: 'Event',
+    }));
+  const tasks = (state?.homework || [])
+    .filter(menuIsExamTask)
+    .map((task) => ({
+      id: `task:${task.id}`,
+      title: task.title,
+      subject: task.subject || '',
+      dateKey: plannerTaskDateKey(task),
+      savedDateText: plannerTaskDateKey(task) ? '' : (task.due || ''),
+      timeLabel: plannerValidTime(task.dueTime) ? task.dueTime : '',
+      source: plannerTypeLabelSafe(task.kind),
+    }));
+  return [...events, ...tasks]
+    .filter((exam) => !exam.dateKey || exam.dateKey >= todayKey)
+    .sort((a, b) => {
+      if (a.dateKey && b.dateKey) return a.dateKey.localeCompare(b.dateKey) ||
+        a.title.localeCompare(b.title);
+      if (a.dateKey) return -1;
+      if (b.dateKey) return 1;
+      return a.title.localeCompare(b.title);
+    });
+}
+
+function plannerTypeLabelSafe(kind) {
+  return { task: 'Task', homework: 'Homework', deadline: 'Deadline' }[kind] || 'Task';
+}
+
+// One honest report from real marks, attendance, homework and goals.
+// No grading rule is assumed: percentages are plain score/max maths.
+function menuBuildReport(state, todayKey) {
+  const subjects = state?.subjects || [];
+  const rows = subjects.map((subject) => {
+    const marks = subject.marks || [];
+    const scored = marks.reduce((sum, mark) => sum + (Number(mark.score) || 0), 0);
+    const max = marks.reduce((sum, mark) => sum + (Number(mark.max) || 100), 0);
+    return {
+      id: subject.id,
+      name: subject.name,
+      marksCount: marks.length,
+      scored,
+      max,
+      averagePct: marks.length ? calcSubjectAverage(subject) : null,
+      attendancePct: subject.total ? calcSubjectAttendancePct(subject) : null,
+      attended: subject.attended || 0,
+      totalClasses: subject.total || 0,
+      syllabusPct: (subject.chapters || []).length
+        ? calcSyllabusCompletion(subject) : null,
+    };
+  });
+  const graded = rows.filter((row) => row.marksCount > 0);
+  const homework = state?.homework || [];
+  const goals = state?.goals || [];
+  return {
+    generatedFor: todayKey,
+    name: state?.profile?.name || '',
+    overallPct: graded.length ? calcOverallPercentage(subjects) : null,
+    weakest: graded.length
+      ? [...graded].sort((a, b) => a.averagePct - b.averagePct)[0] : null,
+    strongest: graded.length
+      ? [...graded].sort((a, b) => b.averagePct - a.averagePct)[0] : null,
+    subjects: rows,
+    attendance: calcOverallAttendance(subjects),
+    homeworkDone: homework.filter((task) => task.done).length,
+    homeworkTotal: homework.length,
+    goalsDone: goals.filter((goal) =>
+      Number(goal.target) > 0 && Number(goal.current) >= Number(goal.target)).length,
+    goalsTotal: goals.length,
+    upcomingExams: menuUpcomingExams(state, todayKey).length,
+  };
+}
+
+function menuReportText(report) {
+  const lines = [
+    `INVICTUS Report — ${report.name || 'Student'}`,
+    `Date: ${report.generatedFor}`,
+    report.overallPct === null
+      ? 'Overall average: no marks saved yet'
+      : `Overall average: ${report.overallPct}%`,
+    report.attendance.total
+      ? `Attendance: ${report.attendance.pct}% (${report.attendance.attended}/${report.attendance.total})`
+      : 'Attendance: no classes recorded yet',
+    `Homework/tasks: ${report.homeworkDone}/${report.homeworkTotal} done`,
+    `Goals: ${report.goalsDone}/${report.goalsTotal} reached`,
+    `Upcoming exams: ${report.upcomingExams}`,
+    '',
+    'Subjects:',
+  ];
+  if (!report.subjects.length) lines.push('- No subjects saved yet');
+  report.subjects.forEach((row) => {
+    lines.push(`- ${row.name}: ${row.averagePct === null ? 'no marks yet'
+      : `${row.averagePct}% (${row.scored}/${row.max}, ${row.marksCount} mark${row.marksCount === 1 ? '' : 's'})`}` +
+      `${row.attendancePct === null ? '' : ` · attendance ${row.attendancePct}%`}` +
+      `${row.syllabusPct === null ? '' : ` · syllabus ${row.syllabusPct}%`}`);
+  });
+  return lines.join('\n');
+}

@@ -19,6 +19,10 @@
   <body class="invictus-dark">
     <div class="app-shell">
       <header class="top-header">
+        <button type="button" class="menu-bar-btn" id="menuBtn" aria-label="Open menu — Main sections" aria-haspopup="dialog" aria-expanded="false">
+          <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <span>Menu</span>
+        </button>
         <div class="brand-row">
           <div class="brand-badge" id="brandBadge">IN</div>
           <div>
@@ -39,14 +43,11 @@
       <main id="viewContainer" class="view-container"></main>
 
       <nav class="bottom-nav" aria-label="Main navigation">
-        <button type="button" class="nav-btn active" data-tab="home">Home</button>
-        <button type="button" class="nav-btn" data-tab="academics">Academics</button>
-        <button type="button" class="nav-btn" data-tab="planner">Planner</button>
-        <button type="button" class="nav-btn" data-tab="notes">Notes</button>
-        <button type="button" class="nav-btn" data-tab="progress">Progress</button>
-        <button type="button" class="nav-btn" data-tab="goals">Goals</button>
-        <button type="button" class="nav-btn" data-tab="life">Life</button>
-        <button type="button" class="nav-btn" data-tab="profile">Profile</button>
+        <button type="button" class="nav-btn active" data-tab="home"><svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
+        <button type="button" class="nav-btn" data-tab="academics"><svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2z"/><path d="M12 6v14"/></svg><span>Study</span></button>
+        <button type="button" class="nav-btn nav-btn-ai" data-tab="notes" aria-label="AI assistant and notes"><svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg><span>AI</span></button>
+        <button type="button" class="nav-btn" data-tab="progress"><svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Progress</span></button>
+        <button type="button" class="nav-btn" data-tab="profile"><svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg><span>Profile</span></button>
       </nav>
     </div>
 
@@ -61,6 +62,7 @@
     <script src="analytics.js"></script>
     <script src="life.js"></script>
     <script src="profile.js"></script>
+    <script src="menu.js"></script>
     <script src="settings.js"></script>
     <script src="firebase-config.js"></script>
     <script src="auth.js"></script>

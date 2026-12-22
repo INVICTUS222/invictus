@@ -780,3 +780,67 @@ body.invictus-light .account-tabs { background: rgba(255,255,255,.66); }
 .account-confirm { background: rgba(217,70,239,.10);
   border: 1px solid rgba(217,70,239,.34); border-radius: 16px;
   padding: 6px 14px 14px; margin-top: 8px; }
+
+/* Step 15 — menu bar, Main sections grid, Exams, Reports,
+   and the 5-item bottom bar: Home, Study, AI, Progress, Profile. */
+.menu-bar-btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  min-height: 44px; padding: 8px 12px;
+  background: var(--bg-surface); color: var(--text-main);
+  border: 1px solid var(--border-subtle); border-radius: 14px;
+  font-size: 13px; font-weight: 700; cursor: pointer; flex: none;
+}
+.menu-icon { width: 22px; height: 22px; flex: none; }
+.menu-backdrop {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(5, 2, 14, 0.72);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.menu-sheet {
+  width: 100%; max-width: 440px; max-height: 88dvh; overflow-y: auto;
+  background: linear-gradient(180deg, #1d113d, #0d0721);
+  border: 1px solid var(--border-subtle); border-bottom: none;
+  border-radius: 26px 26px 0 0;
+  padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
+  color: #fff;
+}
+body.invictus-light .menu-sheet { background: #17102e; }
+.menu-sheet-title { font-size: 22px; }
+.menu-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px; margin-top: 14px;
+}
+.menu-tile {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; min-height: 96px; padding: 16px 6px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(168, 85, 247, 0.18);
+  border-radius: 20px; color: #fff;
+  font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.menu-tile .menu-icon { width: 28px; height: 28px; }
+.menu-tile:active, .menu-tile.is-current {
+  background: linear-gradient(145deg, rgba(124, 58, 237, 0.55), rgba(76, 29, 149, 0.55));
+  border-color: rgba(192, 132, 252, 0.65);
+}
+.menu-more-title { margin: 20px 0 0; font-size: 15px; color: #c084fc; }
+.menu-grid-more .menu-tile { min-height: 80px; font-size: 13px; }
+.menu-sheet-note { margin-top: 16px; }
+.bottom-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.nav-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; min-height: 52px; font-size: 11px; font-weight: 600;
+}
+.nav-btn .menu-icon { width: 23px; height: 23px; }
+.nav-btn.active { color: #c084fc; }
+.nav-btn-ai .menu-icon {
+  color: #fff; background: linear-gradient(145deg, #a855f7, #6d28d9);
+  border-radius: 999px; padding: 7px; width: 38px; height: 38px;
+  box-shadow: 0 0 18px rgba(168, 85, 247, 0.65);
+}
+.nav-btn-ai.active { color: #e9d5ff; }
+.exam-row, .report-actions { flex-wrap: wrap; }
+@media print {
+  .bottom-nav, .top-header, .menu-backdrop, .report-actions { display: none !important; }
+  .app-shell { padding-bottom: 16px; }
+}

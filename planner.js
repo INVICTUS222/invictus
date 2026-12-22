@@ -450,6 +450,10 @@ function addPlannerEvent(db, input = {}) {
     type: String(input.type || 'Event').trim() || 'Event',
     startTime: plannerValidTime(input.startTime) ? input.startTime : null,
     endTime: plannerValidTime(input.endTime) ? input.endTime : null,
+    // Step 15: exams may link to a real subject; extra fields are
+    // preserved by the database snapshot clone.
+    subjectId: input.subjectId || null,
+    subject: String(input.subject || '').trim(),
   };
   return { ...db, events: [...(db.events || []), event] };
 }

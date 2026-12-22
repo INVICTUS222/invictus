@@ -77,6 +77,11 @@ let accountMessageIsError = false;
 let accountEmailDraft = '';
 let accountNameDraft = '';
 let accountConfirmLogout = false;
+// Step 15 menu state. menuOpen shows the Main sections sheet;
+// pendingFocusId deep-links to a real section after navigation.
+let menuOpen = false;
+let pendingFocusId = '';
+let examDraft = { title: '', subjectId: '', date: '', time: '' };
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -454,7 +459,7 @@ function renderAcademics() {
       ${selectedInterval ? `<p class="muted">${escapeHtml(selectedInterval.count)} assessment${selectedInterval.count === 1 ? '' : 's'} · average ${escapeHtml(selectedInterval.average)}%</p>` : ''}
     </section>
 
-    <div class="card">
+    <div class="card" id="section-subjects" tabindex="-1">
       <h2 class="section-title">Subjects</h2>
       <div class="form-row">
         <input class="input" id="subjectSearchInput" placeholder="Search subjects..." value="${escapeHtml(subjectSearchQuery)}" />
@@ -497,7 +502,7 @@ function renderAcademics() {
           : `Even full marks in the remaining ${escapeHtml(targetResult.remainingMax)} cannot reach ${escapeHtml(targetResult.targetPct)}% — you would need ${escapeHtml(targetResult.needed)} more marks.`}</p>` : ''}
     </section>
 
-    <section class="card" aria-label="Attendance threshold">
+    <section class="card" id="section-attendance" tabindex="-1" aria-label="Attendance threshold">
       <h2 class="section-title">Attendance Threshold</h2>
       ${thresholdResult ? `
         <p class="muted">Your saved threshold is <strong>${escapeHtml(thresholdResult.thresholdPct)}%</strong>. Overall attendance: <strong>${thresholdResult.pct === null ? 'no classes recorded yet' : `${escapeHtml(thresholdResult.pct)}% (${escapeHtml(thresholdResult.attended)}/${escapeHtml(thresholdResult.total)})`}</strong>.</p>
@@ -515,8 +520,8 @@ function renderAcademics() {
     ${
       sub
         ? `
-      <div class="card">
-        <h2 class="section-title">${escapeHtml(sub.name)}</h2>
+      <div class="card" id="section-marksheets" tabindex="-1">
+        <h2 class="section-title">${escapeHtml(sub.name)} · Marksheets</h2>
         <p class="muted">Avg: <strong>${sub.marks.length ? `${subAvg}%` : 'No marks yet'}</strong> · Syllabus: <strong>${syllPct}%</strong> · Attendance: <strong>${sub.total ? `${attPct}%` : 'No classes yet'}</strong></p>
         <div class="form-row">
           <input class="input" id="renameSubjectInput" value="${escapeHtml(sub.name)}" aria-label="Subject name" />
@@ -553,7 +558,7 @@ function renderAcademics() {
 
         <textarea class="textarea" id="subjectNoteArea" rows="2" placeholder="Subject notes...">${escapeHtml(sub.note || '')}</textarea>
       </div>`
-        : '<div class="card"><p class="muted">After adding a subject, you can add its marks, chapters, attendance and notes here.</p></div>'
+        : '<div class="card" id="section-marksheets" tabindex="-1"><p class="muted">After adding a subject, you can add its marks, chapters, attendance and notes here.</p></div>'
     }
   `;
 }
@@ -711,7 +716,7 @@ function renderPlanner() {
 
     ${renderPlannerQuickCreate(selectedKey)}
 
-    <section class="card planner-calendar" aria-label="Calendar">
+    <section class="card planner-calendar" id="section-calendar" tabindex="-1" aria-label="Calendar">
       <div class="section-head">
         <h2 class="section-title">${escapeHtml(plannerMonthLabel(plannerMonth))}</h2>
         <span class="calendar-nav">
@@ -773,7 +778,7 @@ function renderPlanner() {
             <span class="type-chip chip-event">${escapeHtml(item.meta)}</span></div>`).join('')}` : ''}
     </section>
 
-    <section class="card" aria-label="All planner items">
+    <section class="card" id="section-planner-items" tabindex="-1" aria-label="All planner items">
       <h2 class="section-title">Timetable · Homework · Tasks · Deadlines · Events</h2>
       <div class="chip-row planner-filter-row" role="group" aria-label="Filter planner items">
         ${[['all', 'All'], ['class', 'Classes'], ['homework', 'Homework'],
@@ -2877,19 +2882,218 @@ async function handleImportFile(file) {
   }
 }
 
+
+// Step 15 — original line icons for the Main sections grid and the
+// 5-item bottom bar. Drawn as inline SVG, no copied assets.
+function menuIcon(id) {
+  const paths = {
+    home: '<path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/>',
+    profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+    subjects: '<path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2z"/><path d="M12 6v14"/>',
+    marksheets: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/>',
+    timetable: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01"/>',
+    attendance: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4a3 3 0 0 1 6 0M9 14l2 2 4-4"/>',
+    homework: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 13h6M9 17h4"/>',
+    exams: '<path d="M12 4L2 9l10 5 10-5z"/><path d="M6 11v5c0 1.5 3 3 6 3s6-1.5 6-3v-5M22 9v6"/>',
+    calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/><circle cx="16" cy="16" r="3"/><path d="M16 14.5V16l1 1"/>',
+    goals: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    analytics: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>',
+    reports: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/>',
+    planner: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+    notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h4"/>',
+    life: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
+    study: '<path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2z"/><path d="M12 6v14"/>',
+    ai: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>',
+    progress: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  };
+  return `<svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[id] || paths.home}</svg>`;
+}
+
+function renderMenuSheet() {
+  if (!menuOpen) return '';
+  const tile = (section) => `
+    <button type="button" class="menu-tile ${activeTab === section.tab && !section.focusId ? 'is-current' : ''}"
+      data-menu-section="${escapeHtml(section.id)}">
+      ${menuIcon(section.id)}<span>${escapeHtml(section.label)}</span>
+    </button>`;
+  return `
+  <div class="menu-backdrop" id="menuBackdrop">
+    <section class="menu-sheet" role="dialog" aria-modal="true" aria-labelledby="menuSheetTitle">
+      <div class="section-head">
+        <h2 class="section-title menu-sheet-title" id="menuSheetTitle">Main sections</h2>
+        <button type="button" class="icon-btn" id="menuCloseBtn" aria-label="Close menu">Close</button>
+      </div>
+      <div class="menu-grid">${MENU_MAIN_SECTIONS.map(tile).join('')}</div>
+      <h3 class="menu-more-title">More in INVICTUS</h3>
+      <div class="menu-grid menu-grid-more">${MENU_MORE_SECTIONS.map(tile).join('')}</div>
+      <p class="muted menu-sheet-note">Every tile opens your real saved data. Nothing here is sample content.</p>
+    </section>
+  </div>`;
+}
+
+function openMenuSection(section) {
+  if (!section || !state) return;
+  menuOpen = false;
+  onboardingOpen = false;
+  stopVoiceInput();
+  if (section.plannerFilter) plannerFilter = section.plannerFilter;
+  activeTab = section.tab;
+  pendingFocusId = section.focusId || '';
+  renderApp();
+}
+
+function renderExams() {
+  const todayKey = plannerTodayKey();
+  const exams = menuUpcomingExams(state, todayKey);
+  if (!examDraft.date) examDraft.date = todayKey;
+  return `
+    <section class="card exams-hero" aria-label="Upcoming exams">
+      <h2 class="section-title">Exams</h2>
+      <p class="muted">Upcoming exams from your real saved events and tasks. Past marks stay in Marksheets — they are results, not upcoming exams.</p>
+      ${exams.length ? exams.map((exam) => `
+        <div class="row-item exam-row">
+          <div><strong>${escapeHtml(exam.title)}</strong>
+            <div class="muted">${escapeHtml([exam.subject, exam.source].filter(Boolean).join(' · '))}</div></div>
+          <span class="type-chip chip-event">${escapeHtml(exam.dateKey ? plannerFormatDate(exam.dateKey) : `Saved date: ${exam.savedDateText || 'none'}`)}${exam.timeLabel ? ` · ${escapeHtml(exam.timeLabel)}` : ''}</span>
+        </div>`).join('')
+        : '<p class="muted">No upcoming exams saved yet. Add your first real exam below and it will also appear in Planner and Calendar.</p>'}
+    </section>
+    <section class="card" aria-label="Add exam">
+      <h2 class="section-title">Add exam</h2>
+      <div class="form-row">
+        <input class="input" id="examTitleInput" placeholder="Exam name (e.g. Unit Test 2)" value="${escapeHtml(examDraft.title)}" aria-label="Exam name" />
+      </div>
+      <div class="form-row">
+        <select class="input select" id="examSubjectSelect" aria-label="Subject">
+          <option value="">General / no subject</option>
+          ${state.subjects.map((subject) => `<option value="${escapeHtml(subject.id)}" ${examDraft.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`).join('')}
+        </select>
+        <input class="input" id="examDateInput2" type="date" value="${escapeHtml(examDraft.date)}" aria-label="Exam date" />
+        <input class="input" id="examTimeInput" type="time" value="${escapeHtml(examDraft.time)}" aria-label="Exam time" />
+      </div>
+      <button type="button" class="btn-primary" id="addExamBtn">Save exam</button>
+      <p class="muted">Saved as a real Exam event on this device. No fake dates are added.</p>
+    </section>`;
+}
+
+function renderReports() {
+  const todayKey = plannerTodayKey();
+  const report = menuBuildReport(state, todayKey);
+  return `
+    <section class="card report-card" aria-label="Your report">
+      <div class="section-head">
+        <h2 class="section-title">Reports</h2>
+        <span class="muted">${escapeHtml(plannerFormatDate(todayKey))}</span>
+      </div>
+      <p class="muted">Built only from your real saved marks, attendance, homework and goals. Plain percentages only — no college grading rule is assumed.</p>
+      <div class="stats-grid profile-stats">
+        <div class="stat-box"><p class="stat-label">Overall average</p><p class="stat-value">${report.overallPct === null ? '—' : `${report.overallPct}%`}</p><p class="stat-sub">${report.overallPct === null ? 'No marks yet' : 'From saved marks'}</p></div>
+        <div class="stat-box"><p class="stat-label">Attendance</p><p class="stat-value">${report.attendance.total ? `${report.attendance.pct}%` : '—'}</p><p class="stat-sub">${report.attendance.total ? `${report.attendance.attended}/${report.attendance.total} classes` : 'No classes yet'}</p></div>
+        <div class="stat-box highlight"><p class="stat-label">Homework</p><p class="stat-value">${report.homeworkDone}/${report.homeworkTotal}</p><p class="stat-sub">Done</p></div>
+      </div>
+      <p class="muted">Goals reached: <strong>${report.goalsDone}/${report.goalsTotal}</strong> · Upcoming exams: <strong>${report.upcomingExams}</strong>${report.strongest ? ` · Strongest: <strong>${escapeHtml(report.strongest.name)} ${report.strongest.averagePct}%</strong>` : ''}${report.weakest && report.weakest.id !== report.strongest?.id ? ` · Needs attention: <strong>${escapeHtml(report.weakest.name)} ${report.weakest.averagePct}%</strong>` : ''}</p>
+      ${report.subjects.length ? report.subjects.map((row) => `
+        <div class="row-item">
+          <div><strong>${escapeHtml(row.name)}</strong>
+            <div class="muted">${row.marksCount ? `${row.scored}/${row.max} · ${row.marksCount} mark${row.marksCount === 1 ? '' : 's'}` : 'No marks yet'}${row.attendancePct === null ? '' : ` · attendance ${row.attendancePct}%`}${row.syllabusPct === null ? '' : ` · syllabus ${row.syllabusPct}%`}</div></div>
+          <strong>${row.averagePct === null ? '—' : `${row.averagePct}%`}</strong>
+        </div>`).join('')
+        : '<p class="muted">No subjects yet. Add a subject in Study, then your real report will build itself here.</p>'}
+      <div class="chip-row report-actions">
+        <button type="button" class="btn-primary" id="downloadReportBtn">Download report</button>
+        <button type="button" class="btn-secondary" id="printReportBtn">Print / Save PDF</button>
+        <button type="button" class="btn-secondary" id="exportBackupReportBtn">Export backup</button>
+      </div>
+    </section>`;
+}
+
 function bindEvents() {
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === activeTab);
+    if (btn.dataset.tab === activeTab) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
     btn.onclick = () => {
       if (!state) return;
       // Leaving via navigation closes onboarding for this session only;
       // Skip/Finish are what save the completed flag.
       onboardingOpen = false;
+      menuOpen = false;
+      pendingFocusId = '';
       stopVoiceInput();
       activeTab = btn.dataset.tab;
       renderApp();
     };
   });
+
+  // Step 15 menu bar + Main sections sheet.
+  const menuBtn = document.getElementById('menuBtn');
+  if (menuBtn) {
+    menuBtn.setAttribute('aria-expanded', String(menuOpen));
+    menuBtn.onclick = () => {
+      if (!state) return;
+      menuOpen = !menuOpen;
+      renderApp();
+      if (menuOpen) document.getElementById('menuCloseBtn')?.focus();
+    };
+  }
+  const menuCloseBtn = document.getElementById('menuCloseBtn');
+  if (menuCloseBtn) menuCloseBtn.onclick = () => {
+    menuOpen = false;
+    renderApp();
+    document.getElementById('menuBtn')?.focus();
+  };
+  const menuBackdrop = document.getElementById('menuBackdrop');
+  if (menuBackdrop) menuBackdrop.onclick = (event) => {
+    if (event.target === menuBackdrop) { menuOpen = false; renderApp(); }
+  };
+  document.querySelectorAll('[data-menu-section]').forEach((btn) => {
+    btn.onclick = () => openMenuSection(menuSectionById(btn.dataset.menuSection));
+  });
+  document.onkeydown = (event) => {
+    if (event.key === 'Escape' && menuOpen) {
+      menuOpen = false;
+      renderApp();
+      document.getElementById('menuBtn')?.focus();
+    }
+  };
+
+  // Step 15 Exams add + Reports actions.
+  const addExamBtn = document.getElementById('addExamBtn');
+  if (addExamBtn) addExamBtn.onclick = () => {
+    const title = document.getElementById('examTitleInput').value.trim();
+    const subjectId = document.getElementById('examSubjectSelect').value;
+    const subject = state.subjects.find((s) => s.id === subjectId);
+    const date = document.getElementById('examDateInput2').value;
+    const time = document.getElementById('examTimeInput').value;
+    examDraft = { title, subjectId, date, time };
+    if (!title) { setAppStatus('Enter the exam name first.', true); renderApp(); return; }
+    if (!plannerValidDateKey(date)) { setAppStatus('Choose the real exam date.', true); renderApp(); return; }
+    examDraft = { title: '', subjectId: '', date: '', time: '' };
+    commit(addPlannerEvent(state, {
+      title, date, type: 'Exam', startTime: time || null,
+      subjectId: subjectId || null, subject: subject ? subject.name : '',
+    }), 'Exam saved. It also appears in Planner and Calendar.');
+  };
+  const downloadReportBtn = document.getElementById('downloadReportBtn');
+  if (downloadReportBtn) downloadReportBtn.onclick = () => {
+    const text = menuReportText(menuBuildReport(state, plannerTodayKey()));
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `invictus-report-${plannerTodayKey()}.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  const printReportBtn = document.getElementById('printReportBtn');
+  if (printReportBtn) printReportBtn.onclick = () => window.print();
+  const exportBackupReportBtn = document.getElementById('exportBackupReportBtn');
+  if (exportBackupReportBtn) exportBackupReportBtn.onclick = async () => {
+    try { await exportBackupJson(); setAppStatus('Backup exported.'); }
+    catch (error) { setAppStatus(`Export failed: ${error.message}`, true); }
+    renderApp();
+  };
 
   const reloadExternalBtn = document.getElementById('reloadExternalBtn');
   if (reloadExternalBtn) {
@@ -4311,7 +4515,7 @@ function renderApp() {
   }
   applyTheme();
   if (onboardingOpen) {
-    container.innerHTML = renderStatus() + renderOnboarding();
+    container.innerHTML = renderStatus() + renderOnboarding() + renderMenuSheet();
     bindEvents();
     return;
   }
@@ -4324,8 +4528,18 @@ function renderApp() {
   else if (activeTab === 'goals') screen = renderGoals();
   else if (activeTab === 'life') screen = renderLife();
   else if (activeTab === 'profile') screen = renderProfile();
-  container.innerHTML = renderStatus() + screen;
+  else if (activeTab === 'exams') screen = renderExams();
+  else if (activeTab === 'reports') screen = renderReports();
+  container.innerHTML = renderStatus() + screen + renderMenuSheet();
   bindEvents();
+  if (pendingFocusId) {
+    const target = document.getElementById(pendingFocusId);
+    pendingFocusId = '';
+    if (target) {
+      target.scrollIntoView({ block: 'start' });
+      target.focus({ preventScroll: true });
+    }
+  }
 }
 
 async function initializeApp() {
