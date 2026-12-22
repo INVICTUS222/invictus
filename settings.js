@@ -1,8 +1,20 @@
 
+// Step 11: profile edits go through the same validation as onboarding
+// (profile.js). Invalid input throws and nothing is saved. No account,
+// password or Firebase data is ever stored here.
 function updateProfileSettings(db, patch) {
+  if (typeof updateProfile === 'function') return updateProfile(db, patch);
   return {
     ...db,
     profile: { ...db.profile, ...patch },
+  };
+}
+
+function updatePreferenceSettings(db, patch) {
+  if (typeof updatePreferences === 'function') return updatePreferences(db, patch);
+  return {
+    ...db,
+    preferences: { ...db.preferences, ...patch },
   };
 }
 

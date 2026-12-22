@@ -560,3 +560,64 @@ body.invictus-light .life-amount.is-income { color: #047857; }
 .life-journal-entry span { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 .life-music { background: linear-gradient(165deg, rgba(124,58,237,.26), var(--bg-surface) 62%); }
 .life-music-link { display: inline-block; text-decoration: none; margin-top: 4px; padding: 11px 18px; border-radius: 999px; }
+
+/* Step 11 — Profile + onboarding (original INVICTUS purple/black glass) */
+.onboarding-card { background: linear-gradient(165deg, rgba(217,70,239,.30), rgba(76,29,149,.55) 52%, var(--bg-surface)); border-radius: 28px; padding: 20px 18px; overflow: hidden; }
+.onboarding-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.onboarding-dots { display: inline-flex; gap: 6px; }
+.onboarding-dot { width: 22px; height: 5px; border-radius: 999px; background: rgba(168,85,247,.28); }
+.onboarding-dot.is-active { background: linear-gradient(90deg,#e879f9,#a855f7); box-shadow: 0 4px 14px rgba(217,70,239,.45); }
+.onboarding-close { border-radius: 999px; }
+.onboarding-orb { width: 118px; height: 118px; margin: 18px auto 14px; border-radius: 50%; display: grid; place-items: center; position: relative; background: conic-gradient(from 210deg, #e879f9, #7c3aed, rgba(168,85,247,.25), #e879f9); box-shadow: 0 20px 48px rgba(168,85,247,.42); }
+.onboarding-orb::before { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: linear-gradient(155deg,#5b21b6,#1e103f 74%); }
+.onboarding-orb span { position: relative; color: #fff; font-size: 34px; font-weight: 800; letter-spacing: .02em; }
+.onboarding-kicker { margin: 0 0 6px; text-align: center; font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #e9d5ff; }
+body.invictus-light .onboarding-kicker { color: var(--accent); }
+.onboarding-title { margin: 0 0 10px; text-align: center; font-size: 26px; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.onboarding-text { margin: 0 0 16px; text-align: center; line-height: 1.6; font-size: 13px; }
+.onboarding-points { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; }
+.onboarding-points li { background: rgba(20,12,41,.42); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 12px 14px; }
+body.invictus-light .onboarding-points li { background: rgba(255,255,255,.66); }
+.onboarding-points strong { display: block; font-size: 13px; margin-bottom: 3px; }
+.onboarding-points span { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.onboarding-cta { width: 100%; padding: 15px; border-radius: 999px; font-size: 15px; background: linear-gradient(135deg,#ffffff,#e9d5ff); color: #4c1d95; box-shadow: 0 14px 32px rgba(217,70,239,.34); }
+.onboarding-cta:active, .onboarding-cta-inline:active { transform: scale(.98); }
+.onboarding-skip { display: block; margin: 12px auto 0; padding: 8px; font-size: 13px; }
+.onboarding-card .planner-field { margin-bottom: 12px; }
+.onboarding-card .form-row .planner-field { margin-bottom: 0; }
+.onboarding-card .input, .onboarding-card .select, .onboarding-card .textarea { padding: 12px; border-radius: 14px; font-size: 14px; }
+.onboarding-actions { margin-top: 6px; }
+.onboarding-actions .btn-secondary { padding: 13px 20px; border-radius: 999px; }
+.onboarding-cta-inline { flex: 1; padding: 13px 20px; border-radius: 999px; font-size: 14px; background: linear-gradient(135deg,#ffffff,#e9d5ff); color: #4c1d95; box-shadow: 0 12px 28px rgba(217,70,239,.30); }
+.onboarding-wide { width: 100%; margin-top: 10px; padding: 12px; border-radius: 999px; }
+.onboarding-summary { background: rgba(20,12,41,.42); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 12px 14px; margin-bottom: 14px; }
+body.invictus-light .onboarding-summary { background: rgba(255,255,255,.66); }
+.onboarding-summary strong { display: block; font-size: 13px; margin-bottom: 3px; }
+.onboarding-summary span { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.onboarding-foot { margin: 16px 0 0; text-align: center; line-height: 1.5; }
+.profile-hero { background: linear-gradient(160deg, rgba(217,70,239,.32), rgba(76,29,149,.52) 55%, var(--bg-surface)); border-radius: 26px; }
+.profile-hero-row { display: flex; align-items: center; gap: 14px; }
+.profile-avatar { flex: 0 0 68px; width: 68px; height: 68px; border-radius: 24px; display: grid; place-items: center; color: #fff; font-size: 24px; font-weight: 800; background: linear-gradient(145deg,#e879f9,#6d28d9 62%,#2e1065); box-shadow: 0 14px 32px rgba(168,85,247,.40); }
+.profile-hero-main { flex: 1; min-width: 0; }
+.profile-name { margin: 0; font-size: 22px; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.profile-subtitle { margin: 4px 0 0; line-height: 1.45; overflow-wrap: anywhere; }
+.profile-chips { margin-top: 10px; }
+.profile-ring { flex-basis: 72px; width: 72px; height: 72px; }
+.profile-ring span { font-size: 15px; }
+.profile-bio { font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; margin: 14px 0 0; }
+.profile-note { margin: 10px 0; line-height: 1.55; }
+.profile-stats { margin-bottom: 0; }
+.profile-save { width: 100%; padding: 13px; border-radius: 999px; font-size: 14px; background: linear-gradient(135deg,#ffffff,#e9d5ff); color: #4c1d95; }
+.profile-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 12px 14px; margin-bottom: 10px; }
+.profile-setting-row strong { display: block; font-size: 13px; margin-bottom: 3px; }
+.profile-setting-row span { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.profile-setting-row .btn-secondary { flex: 0 0 auto; border-radius: 999px; }
+.profile-data-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+.profile-data-item { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 12px; }
+.profile-data-item strong { display: block; font-size: 19px; margin-bottom: 2px; }
+.profile-data-item span { display: block; color: var(--text-muted); font-size: 11px; }
+.profile-danger { color: #fda4af; }
+body.invictus-light .profile-danger { color: #be123c; }
+.profile-account { background: linear-gradient(165deg, rgba(124,58,237,.26), var(--bg-surface) 62%); }
+.profile-signout { width: 100%; padding: 13px; border-radius: 999px; font-size: 14px; }
+.brand-kicker, .brand-title { max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

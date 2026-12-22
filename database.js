@@ -11,11 +11,18 @@ const DEFAULT_INVICTUS_DB = {
     academicYear: '',
     educationSystem: '',
     gradingSystem: '',
+    // Step 11 profile fields. Empty on a clean setup; never invented.
+    focusArea: '',
+    bio: '',
     targetPercentage: 0,
   },
   preferences: {
     darkMode: true,
     remindersEnabled: false,
+    // Step 11: false only on a clean setup/reset. Existing users with
+    // real data are never forced into onboarding (see profile.js).
+    onboardingCompleted: false,
+    onboardingCompletedAt: null,
   },
   streakDays: 0,
   completedPomodoros: 0,
@@ -53,6 +60,10 @@ const INVICTUS_DB_NAME = 'invictus-db';
 // all Step 1-9 data (including the undated completedPomodoros counter
 // and XP total) is preserved exactly. Journal entries reuse the
 // existing daily notes, so they need no new store.
+// Step 11 adds no store and no version bump: profile focusArea/bio and
+// preferences onboardingCompleted/onboardingCompletedAt are optional
+// fields inside the existing settings records, normalised on
+// load/import so Step 1-10 data and schema 2/3/4 backups keep working.
 const INVICTUS_DB_VERSION = 4;
 const INVICTUS_SCHEMA_VERSION = 4;
 const INVICTUS_DATA_STORES = [
@@ -241,6 +252,14 @@ function invictusValidateSettings(snapshot, errors) {
         errors.push(`Profile ${field} must be text.`);
       }
     }
+    // Step 11 fields are optional in older saved data, but when present
+    // they must be text of a sane length.
+    for (const field of ['focusArea', 'bio']) {
+      if (profile[field] !== undefined &&
+          (typeof profile[field] !== 'string' || profile[field].length > 1000)) {
+        errors.push(`Profile ${field} must be short text.`);
+      }
+    }
     if (!invictusCleanString(profile.name)) errors.push('Profile name must not be empty.');
     if (!Number.isFinite(profile.targetPercentage) ||
         profile.targetPercentage < 0 || profile.targetPercentage > 100) {
@@ -262,6 +281,15 @@ function invictusValidateSettings(snapshot, errors) {
         (!Number.isFinite(preferences.budgetMonthlyLimit) ||
          preferences.budgetMonthlyLimit <= 0)) {
       errors.push('Preference budgetMonthlyLimit must be above zero, or not set.');
+    }
+    if (preferences.onboardingCompleted !== undefined &&
+        typeof preferences.onboardingCompleted !== 'boolean') {
+      errors.push('Preference onboardingCompleted must be true or false.');
+    }
+    if (preferences.onboardingCompletedAt !== undefined &&
+        preferences.onboardingCompletedAt !== null &&
+        !invictusValidDateTime(preferences.onboardingCompletedAt)) {
+      errors.push('Preference onboardingCompletedAt must be a date/time or not set.');
     }
   }
 
@@ -814,6 +842,8 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     academicYear: invictusStrictString(profileInput, 'academicYear', 'profile', errors, { fallback: '' }),
     educationSystem: invictusStrictString(profileInput, 'educationSystem', 'profile', errors, { fallback: '' }),
     gradingSystem: invictusStrictString(profileInput, 'gradingSystem', 'profile', errors, { fallback: '' }),
+    focusArea: invictusStrictString(profileInput, 'focusArea', 'profile', errors, { fallback: '' }),
+    bio: invictusStrictString(profileInput, 'bio', 'profile', errors, { fallback: '' }),
     targetPercentage: invictusStrictNumber(profileInput, 'targetPercentage', 'profile', errors, {
       required: true, fallback: 0, min: 0, max: 100,
     }),
@@ -822,7 +852,17 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     ...invictusClone(preferencesInput),
     darkMode: invictusStrictBoolean(preferencesInput, 'darkMode', 'preferences', errors),
     remindersEnabled: invictusStrictBoolean(preferencesInput, 'remindersEnabled', 'preferences', errors),
+    // Step 11: older state/exports have no onboarding flag. Missing
+    // means "not completed"; profile.js still never traps a user who
+    // already has real data. Present-but-invalid is rejected below.
+    onboardingCompleted: invictusStrictBoolean(
+      preferencesInput, 'onboardingCompleted', 'preferences', errors, { fallback: false }),
+    onboardingCompletedAt: preferencesInput.onboardingCompletedAt ?? null,
   };
+  if (preferences.onboardingCompletedAt !== null &&
+      !invictusValidDateTime(preferences.onboardingCompletedAt)) {
+    errors.push('preferences.onboardingCompletedAt must be a date/time or not set.');
+  }
   if (preferences.darkMode === undefined) errors.push('preferences.darkMode is missing.');
   if (preferences.remindersEnabled === undefined) {
     errors.push('preferences.remindersEnabled is missing.');
@@ -1338,8 +1378,12 @@ function invictusSnapshotToLegacyState(snapshot) {
   });
 
   const state = {
-    profile: invictusClone(settings.profile),
-    preferences: invictusClone(settings.preferences),
+    profile: { focusArea: '', bio: '', ...invictusClone(settings.profile) },
+    preferences: {
+      onboardingCompleted: false,
+      onboardingCompletedAt: null,
+      ...invictusClone(settings.preferences),
+    },
     streakDays: settings.progress.streakDays,
     completedPomodoros: settings.progress.completedPomodoros,
     points: settings.progress.points,
@@ -1473,10 +1517,27 @@ function invictusNormalizeImportedSnapshot(input) {
       kind: expense.kind ?? 'expense',
       note: typeof expense.note === 'string' ? expense.note : '',
     } : expense);
-  snapshot.settings = snapshot.settings.map((setting) =>
-    setting.id === 'preferences' && invictusIsObject(setting.value)
-      ? { ...setting, value: { budgetMonthlyLimit: null, ...setting.value } }
-      : setting);
+  snapshot.settings = snapshot.settings.map((setting) => {
+    if (setting.id === 'preferences' && invictusIsObject(setting.value)) {
+      return {
+        ...setting,
+        value: {
+          budgetMonthlyLimit: null,
+          onboardingCompleted: false,
+          onboardingCompletedAt: null,
+          ...setting.value,
+        },
+      };
+    }
+    if (setting.id === 'profile' && invictusIsObject(setting.value)) {
+      // Step 11 fields: older backups have none, which means empty.
+      return {
+        ...setting,
+        value: { focusArea: '', bio: '', ...setting.value },
+      };
+    }
+    return setting;
+  });
   if (errors.length) throw invictusConversionError(errors);
   snapshot.subjects = snapshot.subjects.map((subject) => invictusIsObject(subject) ? {
     ...subject,
@@ -2156,6 +2217,25 @@ const InvictusDB = {
       if (!invictusHasOwn(state, store)) {
         // A state object from before Step 10 must not wipe life data.
         converted.snapshot[store] = invictusClone(current.snapshot[store]);
+      }
+    }
+    // A state object from before Step 11 must not wipe the new profile
+    // fields or reset the onboarding flag.
+    const currentSettings = Object.fromEntries(
+      current.snapshot.settings.map((setting) => [setting.id, setting.value]));
+    const convertedSettings = Object.fromEntries(
+      converted.snapshot.settings.map((setting) => [setting.id, setting.value]));
+    for (const field of ['focusArea', 'bio']) {
+      if (!invictusHasOwn(state.profile || {}, field) &&
+          typeof currentSettings.profile?.[field] === 'string') {
+        convertedSettings.profile[field] = currentSettings.profile[field];
+      }
+    }
+    for (const field of ['onboardingCompleted', 'onboardingCompletedAt']) {
+      if (!invictusHasOwn(state.preferences || {}, field) &&
+          currentSettings.preferences?.[field] !== undefined) {
+        convertedSettings.preferences[field] =
+          invictusClone(currentSettings.preferences[field]);
       }
     }
     const archive = current.snapshot.settings.find((setting) => setting.id === 'legacyArchive');

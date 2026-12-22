@@ -71,3 +71,12 @@
   .life-week { margin-left: 0; flex-wrap: wrap; }
   .life-timer-actions .btn-primary, .life-timer-actions .btn-secondary { flex: 1; }
 }
+
+@media (max-width: 380px) {
+  .onboarding-title { font-size: 22px; }
+  .onboarding-orb { width: 96px; height: 96px; }
+  .profile-hero-row { align-items: flex-start; }
+  .profile-ring { display: none; }
+  .profile-setting-row { align-items: flex-start; flex-direction: column; }
+  .profile-data-grid { grid-template-columns: 1fr 1fr; }
+}

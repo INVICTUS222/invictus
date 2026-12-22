@@ -48,6 +48,11 @@ let appCommitQueue = Promise.resolve();
 let pendingExternalReload = false;
 let recoveryInfo = null;
 let startupError = null;
+// Step 11 onboarding UI state. The saved flag lives in preferences;
+// these only control what is on screen right now.
+let onboardingOpen = false;
+let onboardingStep = 0;
+let onboardingDraft = null;
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -139,8 +144,12 @@ function performDbOperation(operation, successMessage = '') {
 function applyTheme() {
   if (!state) return;
   document.body.classList.toggle('invictus-light', !state.preferences.darkMode);
-  document.getElementById('boardLabel').textContent = state.profile.educationSystem || 'Personal Life Management';
+  document.getElementById('boardLabel').textContent =
+    state.profile.educationSystem || state.profile.institution ||
+    'Personal Life Management';
   document.getElementById('welcomeTitle').textContent = `Hello, ${state.profile.name}!`;
+  const brandBadge = document.getElementById('brandBadge');
+  if (brandBadge) brandBadge.textContent = profileInitials(state.profile.name);
   document.getElementById('streakPill').textContent = `${goalStreaks(state, plannerTodayKey()).current}d streak`;
 
   const unread = state.notifications.filter((n) => !n.read).length;
@@ -188,7 +197,11 @@ function renderHome() {
     <div class="card home-welcome">
       <h2 class="section-title">Welcome to your INVICTUS</h2>
       <p class="muted">This is a clean personal setup — no sample marks or fake progress. Start by adding your first real subject in Academics, then add your timetable and tasks.</p>
-      <button type="button" class="btn-primary" data-home-tab="academics">Add first subject</button>
+      <p class="muted">Profile setup: ${profileSetupProgress(state.profile).percent}% complete${profileSetupProgress(state.profile).missingLabels.length ? ` — still to add: ${escapeHtml(profileSetupProgress(state.profile).missingLabels.join(', '))}` : ''}.</p>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" data-home-tab="academics">Add first subject</button>
+        <button type="button" class="btn-secondary" data-home-tab="profile">Profile setup</button>
+      </div>
     </div>` : ''}
 
     <section class="home-hero" aria-label="Today summary">
@@ -1971,33 +1984,340 @@ function lifeTimerTick() {
 }
 
 
-function renderProfile() {
+// ---- Step 11: onboarding (Get Started / welcome) ----
+// Shown automatically only on a clean setup (profile.js decides).
+// Skip is always available, bottom navigation always works, and an
+// existing user is never trapped or overwritten. Re-openable any time
+// from Profile ("Replay welcome"). Local-only: no account is created
+// and no password is asked for or stored.
+
+function openOnboarding(step = 0) {
+  onboardingOpen = true;
+  onboardingStep = step;
+  const profile = state?.profile || {};
+  onboardingDraft = {
+    name: profile.name || '',
+    classDivision: profile.classDivision || '',
+    institution: profile.institution || '',
+    academicYear: profile.academicYear || '',
+    educationSystem: profile.educationSystem || '',
+    gradingSystem: profile.gradingSystem || '',
+    focusArea: profile.focusArea || '',
+    bio: profile.bio || '',
+    targetPercentage: profile.targetPercentage > 0
+      ? String(profile.targetPercentage) : '',
+  };
+}
+
+function captureOnboardingDraft() {
+  if (!onboardingDraft) return;
+  const read = (id, key) => {
+    const el = document.getElementById(id);
+    if (el) onboardingDraft[key] = el.value;
+  };
+  read('obNameInput', 'name');
+  read('obClassInput', 'classDivision');
+  read('obInstitutionInput', 'institution');
+  read('obYearInput', 'academicYear');
+  read('obFocusInput', 'focusArea');
+  read('obBioInput', 'bio');
+  read('obBoardSelect', 'educationSystem');
+  read('obGradingInput', 'gradingSystem');
+  read('obTargetInput', 'targetPercentage');
+}
+
+function educationOptionsHtml(selected) {
+  const options = [...PROFILE_EDUCATION_OPTIONS];
+  // Preserve a custom saved value instead of silently dropping it.
+  if (selected && !options.includes(selected)) options.push(selected);
+  return `<option value="" ${!selected ? 'selected' : ''}>Education system not set</option>` +
+    options.map((option) =>
+      `<option value="${escapeHtml(option)}" ${selected === option ? 'selected' : ''}>${escapeHtml(option)}</option>`
+    ).join('');
+}
+
+function renderOnboarding() {
+  const draft = onboardingDraft || {};
+  const alreadyCompleted = state.preferences.onboardingCompleted === true;
+  const progress = profileSetupProgress({ ...state.profile, ...draft,
+    targetPercentage: Number(draft.targetPercentage) || 0 });
+  const dots = [0, 1, 2].map((step) =>
+    `<span class="onboarding-dot${step === onboardingStep ? ' is-active' : ''}" aria-hidden="true"></span>`
+  ).join('');
+  const closeBtn = alreadyCompleted
+    ? '<button type="button" class="btn-secondary onboarding-close" id="onboardingCloseBtn">Close</button>'
+    : '';
+  const skipBtn = '<button type="button" class="text-link onboarding-skip" id="onboardingSkipBtn">Skip for now</button>';
+
+  let body = '';
+  if (onboardingStep === 0) {
+    body = `
+      <div class="onboarding-orb" aria-hidden="true"><span>${escapeHtml(profileInitials(draft.name || state.profile.name))}</span></div>
+      <p class="onboarding-kicker">INVICTUS · Personal Life Management</p>
+      <h2 class="onboarding-title">Welcome${draft.name ? `, ${escapeHtml(draft.name)}` : ''}</h2>
+      <p class="muted onboarding-text">Your academics, planner, notes, goals, habits and focus timer — in one private place on this phone. Everything you save stays on this device and works offline.</p>
+      <ul class="onboarding-points">
+        <li><strong>Real data only</strong><span>No sample marks, fake progress or invented people.</span></li>
+        <li><strong>Local-only for now</strong><span>No account is created and no password is asked for. Accounts arrive in a later step.</span></li>
+        <li><strong>You are in control</strong><span>Skip now, edit later, export a backup any time from Profile.</span></li>
+      </ul>
+      <button type="button" class="btn-primary onboarding-cta" id="onboardingStartBtn">Get Started</button>
+      ${skipBtn}`;
+  } else if (onboardingStep === 1) {
+    body = `
+      <p class="onboarding-kicker">Step 1 of 2 · About you</p>
+      <h2 class="onboarding-title">Set up your profile</h2>
+      <p class="muted onboarding-text">Only your name is needed. Everything else is optional and can be changed later in Profile. Blank fields stay blank — INVICTUS does not invent them.</p>
+      <label class="planner-field">Your name
+        <input class="input" id="obNameInput" maxlength="80" autocomplete="name"
+          value="${escapeHtml(draft.name || '')}" placeholder="Your name" />
+      </label>
+      <div class="form-row">
+        <label class="planner-field">Class / division
+          <input class="input" id="obClassInput" maxlength="80"
+            value="${escapeHtml(draft.classDivision || '')}" placeholder="e.g. FY B.Com A" />
+        </label>
+        <label class="planner-field">Academic year
+          <input class="input" id="obYearInput" maxlength="40"
+            value="${escapeHtml(draft.academicYear || '')}" placeholder="e.g. 2026-27" />
+        </label>
+      </div>
+      <label class="planner-field">College / institution
+        <input class="input" id="obInstitutionInput" maxlength="120"
+          value="${escapeHtml(draft.institution || '')}" placeholder="College or institution name" />
+      </label>
+      <label class="planner-field">Focus area
+        <input class="input" id="obFocusInput" maxlength="120"
+          value="${escapeHtml(draft.focusArea || '')}" placeholder="e.g. Commerce, exams, fitness" />
+      </label>
+      <label class="planner-field">About you (optional)
+        <textarea class="textarea" id="obBioInput" maxlength="300" rows="3"
+          placeholder="One or two lines about your goal">${escapeHtml(draft.bio || '')}</textarea>
+      </label>
+      <div class="chip-row onboarding-actions">
+        <button type="button" class="btn-secondary" id="onboardingBackBtn">Back</button>
+        <button type="button" class="btn-primary onboarding-cta-inline" id="onboardingNextBtn">Continue</button>
+      </div>
+      ${skipBtn}`;
+  } else {
+    body = `
+      <p class="onboarding-kicker">Step 2 of 2 · Study setup</p>
+      <h2 class="onboarding-title">Your study setup</h2>
+      <p class="muted onboarding-text">These help INVICTUS label your academics correctly. Leave anything blank if you are not sure yet.</p>
+      <label class="planner-field">Education system
+        <select class="select" id="obBoardSelect">${educationOptionsHtml(draft.educationSystem || '')}</select>
+      </label>
+      <label class="planner-field">Grading system
+        <input class="input" id="obGradingInput" maxlength="120"
+          value="${escapeHtml(draft.gradingSystem || '')}" placeholder="e.g. Percentage, CGPA" />
+      </label>
+      <label class="planner-field">Target percentage (optional)
+        <input class="input" id="obTargetInput" type="number" min="0" max="100" step="0.1"
+          inputmode="decimal" value="${escapeHtml(draft.targetPercentage || '')}"
+          placeholder="Leave blank if not set" />
+      </label>
+      <div class="onboarding-summary">
+        <strong>Profile setup: ${progress.percent}%</strong>
+        <span>${progress.missingLabels.length
+          ? `Still blank: ${escapeHtml(progress.missingLabels.join(', '))}. You can add these later in Profile.`
+          : 'Everything is filled in. You can edit it any time in Profile.'}</span>
+      </div>
+      <div class="chip-row onboarding-actions">
+        <button type="button" class="btn-secondary" id="onboardingBackBtn">Back</button>
+        <button type="button" class="btn-primary onboarding-cta-inline" id="onboardingFinishBtn">Finish setup</button>
+      </div>
+      <button type="button" class="btn-secondary onboarding-wide" id="onboardingFinishSubjectsBtn">Finish + add first subject</button>
+      ${skipBtn}`;
+  }
+
   return `
-    <div class="card">
-      <h2 class="section-title">Student Profile & Preferences</h2>
-      <div class="form-row">
-        <input class="input" id="profNameInput" value="${escapeHtml(state.profile.name)}" placeholder="Your name" />
-        <input class="input" id="profClassInput" value="${escapeHtml(state.profile.classDivision)}" placeholder="Class / Division" />
+    <section class="card onboarding-card" aria-label="Welcome to INVICTUS">
+      <div class="onboarding-head">
+        <div class="onboarding-dots" aria-label="Onboarding step ${onboardingStep + 1} of 3">${dots}</div>
+        ${closeBtn}
       </div>
-      <div class="form-row">
-        <select class="select" id="profBoardSelect">
-          <option value="" ${!state.profile.educationSystem ? 'selected' : ''}>Education system not set</option>
-          <option ${state.profile.educationSystem === 'Maharashtra State Board / HSC' ? 'selected' : ''}>Maharashtra State Board / HSC</option>
-          <option ${state.profile.educationSystem === 'CBSE' ? 'selected' : ''}>CBSE</option>
-          <option ${state.profile.educationSystem === 'University / College' ? 'selected' : ''}>University / College</option>
-        </select>
-        <button type="button" class="btn-primary" id="saveProfileBtn">Save</button>
+      ${body}
+      <p class="muted onboarding-foot">Saved only on this device (IndexedDB) · Works offline · Account not connected</p>
+    </section>`;
+}
+
+function finishOnboarding(nextTab) {
+  captureOnboardingDraft();
+  let nextState;
+  try {
+    nextState = completeOnboarding(state, onboardingDraft, new Date().toISOString());
+  } catch (error) {
+    setAppStatus(error.message, true);
+    renderApp();
+    return;
+  }
+  onboardingOpen = false;
+  onboardingDraft = null;
+  activeTab = nextTab;
+  commit(nextState, 'Profile saved on this device. Welcome to INVICTUS.');
+}
+
+function skipOnboardingUi() {
+  // Skipping never touches the profile or any record.
+  const nextState = skipOnboarding(state, new Date().toISOString());
+  onboardingOpen = false;
+  onboardingDraft = null;
+  activeTab = 'home';
+  commit(nextState, 'Welcome skipped. You can replay it any time from Profile.');
+}
+
+// ---- Step 11: Profile + settings ----
+
+function renderProfile() {
+  const profile = state.profile;
+  const progress = profileSetupProgress(profile);
+  const summary = profileDataSummary(state);
+  const report = goalDailyReport(state, plannerTodayKey());
+  const subtitle = [profile.classDivision, profile.institution]
+    .filter(Boolean).join(' · ') || 'Profile details not set yet';
+  const completedAt = state.preferences.onboardingCompletedAt
+    ? String(state.preferences.onboardingCompletedAt).slice(0, 10) : '';
+
+  const dataRows = [
+    ['Subjects', summary.subjects], ['Marks saved', summary.marks],
+    ['Tasks / homework', summary.tasks], ['Timetable slots', summary.timetable],
+    ['Events', summary.events], ['Goals', summary.goals],
+    ['Notes', summary.notes], ['Focus sessions', summary.focusSessions],
+    ['Habits', summary.habits], ['Budget entries', summary.expenses],
+  ].map(([label, value]) =>
+    `<div class="profile-data-item"><strong>${value}</strong><span>${label}</span></div>`
+  ).join('');
+
+  return `
+    <section class="card profile-hero" aria-label="Your profile">
+      <div class="profile-hero-row">
+        <div class="profile-avatar" aria-hidden="true">${escapeHtml(profileInitials(profile.name))}</div>
+        <div class="profile-hero-main">
+          <h2 class="profile-name">${escapeHtml(profile.name)}</h2>
+          <p class="muted profile-subtitle">${escapeHtml(subtitle)}</p>
+          ${profile.focusArea ? `<p class="muted profile-subtitle">Focus: ${escapeHtml(profile.focusArea)}</p>` : ''}
+          <div class="chip-row profile-chips">
+            <span class="type-chip">Local only</span>
+            <span class="type-chip chip-event">Account not connected</span>
+            <span class="type-chip chip-class">${summary.points} XP</span>
+          </div>
+        </div>
+        <div class="goal-ring profile-ring" style="--ring:${progress.percent}" role="img"
+          aria-label="Profile setup ${progress.percent} percent complete">
+          <span>${progress.percent}%</span>
+        </div>
       </div>
+      ${profile.bio ? `<p class="profile-bio">${escapeHtml(profile.bio)}</p>` : ''}
+      <p class="muted profile-note">Profile setup ${progress.done} of ${progress.total} details saved${progress.missingLabels.length ? ` — still blank: ${escapeHtml(progress.missingLabels.join(', '))}` : ' — complete'}.</p>
+      <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:${progress.percent}%"></div></div>
       <div class="chip-row">
-        <button type="button" class="btn-secondary" id="themeToggleBtn">Toggle Light/Dark</button>
-        <button type="button" class="btn-secondary" id="exportJsonBtn">Export JSON</button>
-        <label class="btn-secondary" for="importJsonInput">Import JSON</label>
-        <input class="input" id="importJsonInput" type="file" accept="application/json,.json" hidden />
-        <button type="button" class="btn-secondary" id="restoreRollbackBtn">Restore Rollback</button>
-        <button type="button" class="btn-secondary" id="resetDbBtn">Reset Data</button>
+        <button type="button" class="btn-secondary" id="replayWelcomeBtn">Replay welcome</button>
+        <button type="button" class="btn-secondary" data-home-tab="goals">Daily report & goals</button>
       </div>
-      <p class="muted">Import shows a preview and asks for confirmation before replacing data. A rollback copy is saved first.</p>
-    </div>
+      <p class="muted profile-note">${state.preferences.onboardingCompleted
+        ? `Welcome setup completed${completedAt ? ` on ${escapeHtml(completedAt)}` : ''}. Replaying it never deletes your data.`
+        : 'Welcome setup is not marked complete yet. Replay it whenever you like — it never deletes your data.'}</p>
+    </section>
+
+    <section class="card" aria-label="Today at a glance">
+      <div class="section-head">
+        <h2 class="section-title">Today at a glance</h2>
+        <span class="type-chip">${report.streaks.current}d streak</span>
+      </div>
+      <div class="stats-grid profile-stats">
+        <div class="stat-box"><p class="stat-label">Due today</p><p class="stat-value">${report.dueDone}/${report.dueTotal}</p><p class="stat-sub">${report.dueRate === null ? 'Nothing due today' : `${report.dueRate}% done`}</p></div>
+        <div class="stat-box"><p class="stat-label">Overdue</p><p class="stat-value">${report.overdue}</p><p class="stat-sub">Pending past due</p></div>
+        <div class="stat-box highlight"><p class="stat-label">XP</p><p class="stat-value">${report.xp}</p><p class="stat-sub">${summary.completedPomodoros} Pomodoros</p></div>
+      </div>
+      <p class="muted profile-note">From your real saved records today. Full daily report, badges and XP rules are in Goals.</p>
+    </section>
+
+    <section class="card" aria-label="Edit profile">
+      <h2 class="section-title">Edit profile</h2>
+      <p class="muted profile-note">Saved only on this device. Blank fields stay blank — INVICTUS does not invent your details.</p>
+      <label class="planner-field">Your name
+        <input class="input" id="profNameInput" maxlength="80" autocomplete="name"
+          value="${escapeHtml(profile.name)}" placeholder="Your name" />
+      </label>
+      <div class="form-row">
+        <label class="planner-field">Class / division
+          <input class="input" id="profClassInput" maxlength="80"
+            value="${escapeHtml(profile.classDivision)}" placeholder="Class / Division" />
+        </label>
+        <label class="planner-field">Academic year
+          <input class="input" id="profYearInput" maxlength="40"
+            value="${escapeHtml(profile.academicYear)}" placeholder="e.g. 2026-27" />
+        </label>
+      </div>
+      <label class="planner-field">College / institution
+        <input class="input" id="profInstitutionInput" maxlength="120"
+          value="${escapeHtml(profile.institution)}" placeholder="College or institution name" />
+      </label>
+      <div class="form-row">
+        <label class="planner-field">Education system
+          <select class="select" id="profBoardSelect">${educationOptionsHtml(profile.educationSystem)}</select>
+        </label>
+        <label class="planner-field">Grading system
+          <input class="input" id="profGradingInput" maxlength="120"
+            value="${escapeHtml(profile.gradingSystem)}" placeholder="e.g. Percentage, CGPA" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="planner-field">Focus area
+          <input class="input" id="profFocusInput" maxlength="120"
+            value="${escapeHtml(profile.focusArea || '')}" placeholder="e.g. Commerce, exams" />
+        </label>
+        <label class="planner-field">Target percentage
+          <input class="input" id="profTargetInput" type="number" min="0" max="100" step="0.1"
+            inputmode="decimal" value="${profile.targetPercentage > 0 ? escapeHtml(profile.targetPercentage) : ''}"
+            placeholder="Blank = not set" />
+        </label>
+      </div>
+      <label class="planner-field">About you (optional)
+        <textarea class="textarea" id="profBioInput" maxlength="300" rows="3"
+          placeholder="One or two lines about your goal">${escapeHtml(profile.bio || '')}</textarea>
+      </label>
+      <button type="button" class="btn-primary profile-save" id="saveProfileBtn">Save profile</button>
+    </section>
+
+    <section class="card" aria-label="Settings">
+      <h2 class="section-title">Settings</h2>
+      <div class="profile-setting-row">
+        <div><strong>Theme</strong><span>${state.preferences.darkMode ? 'Dark purple (on)' : 'Light (on)'}</span></div>
+        <button type="button" class="btn-secondary" id="themeToggleBtn">Switch to ${state.preferences.darkMode ? 'light' : 'dark'}</button>
+      </div>
+      <div class="profile-setting-row">
+        <div><strong>Reminders preference</strong><span>${state.preferences.remindersEnabled ? 'On' : 'Off'} — saved on this device. Background notifications are not switched on yet, so INVICTUS will not claim to remind you.</span></div>
+        <button type="button" class="btn-secondary" id="remindersToggleBtn">${state.preferences.remindersEnabled ? 'Turn off' : 'Turn on'}</button>
+      </div>
+      <div class="profile-setting-row">
+        <div><strong>Offline mode</strong><span>Your saved data is in IndexedDB on this device and the app shell is cached for offline use after it has loaded once.</span></div>
+        <span class="type-chip chip-class">On device</span>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Your data and backup">
+      <h2 class="section-title">Your data on this device</h2>
+      <div class="profile-data-grid">${dataRows}</div>
+      <p class="muted profile-note">Export a JSON backup before changing phones or resetting. Import shows a preview and asks for confirmation before replacing data, and a rollback copy is saved first.</p>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="exportJsonBtn">Export backup</button>
+        <label class="btn-secondary" for="importJsonInput">Import backup</label>
+        <input class="input" id="importJsonInput" type="file" accept="application/json,.json" hidden />
+        <button type="button" class="btn-secondary" id="restoreRollbackBtn">Restore rollback</button>
+        <button type="button" class="btn-secondary profile-danger" id="resetDbBtn">Reset data</button>
+      </div>
+    </section>
+
+    <section class="card profile-account" aria-label="Account">
+      <div class="section-head">
+        <h2 class="section-title">Account</h2>
+        <span class="type-chip chip-event">Not connected</span>
+      </div>
+      <p class="muted profile-note">INVICTUS is local-only right now: there is no account, no sign-in and no password stored anywhere. Sign up, login, logout and forgot password arrive in Step 13, only after a real account system is connected and tested.</p>
+      <button type="button" class="btn-secondary profile-signout" id="signOutBtn">Sign out</button>
+      <p class="muted profile-note">This button is the future sign-out design only. Tapping it changes nothing and deletes nothing — there is no account to sign out of yet.</p>
+    </section>
   `;
 }
 
@@ -2012,6 +2332,15 @@ function countsSummary(counts) {
   return Object.entries(counts)
     .map(([store, count]) => `${store}: ${count}`)
     .join(', ');
+}
+
+// After a confirmed reset / import / rollback that lands on a clean
+// setup, the welcome flow returns. Ordinary edits never trigger it.
+function maybeReopenOnboarding() {
+  if (state && shouldShowOnboarding(state)) {
+    openOnboarding(0);
+    renderApp();
+  }
 }
 
 async function handleImportFile(file) {
@@ -2042,6 +2371,7 @@ async function handleImportFile(file) {
       () => importBackupJson(data, { confirmed: true }),
       'Import complete. A rollback copy of the previous data is available.'
     );
+    maybeReopenOnboarding();
   } catch (error) {
     setAppStatus(`Import failed. Existing data was not changed. ${error.message}`, true);
     renderApp();
@@ -2053,6 +2383,9 @@ function bindEvents() {
     btn.classList.toggle('active', btn.dataset.tab === activeTab);
     btn.onclick = () => {
       if (!state) return;
+      // Leaving via navigation closes onboarding for this session only;
+      // Skip/Finish are what save the completed flag.
+      onboardingOpen = false;
       activeTab = btn.dataset.tab;
       renderApp();
     };
@@ -3093,16 +3426,95 @@ function bindEvents() {
     };
   });
 
+  const onboardingStartBtn = document.getElementById('onboardingStartBtn');
+  if (onboardingStartBtn) {
+    onboardingStartBtn.onclick = () => { onboardingStep = 1; renderApp(); };
+  }
+  const onboardingNextBtn = document.getElementById('onboardingNextBtn');
+  if (onboardingNextBtn) {
+    onboardingNextBtn.onclick = () => {
+      captureOnboardingDraft();
+      const check = validateProfilePatch(state.profile, onboardingDraft);
+      if (!check.ok) {
+        setAppStatus(check.errors.join(' '), true);
+        renderApp();
+        return;
+      }
+      setAppStatus('');
+      onboardingStep = 2;
+      renderApp();
+    };
+  }
+  const onboardingBackBtn = document.getElementById('onboardingBackBtn');
+  if (onboardingBackBtn) {
+    onboardingBackBtn.onclick = () => {
+      captureOnboardingDraft();
+      onboardingStep = Math.max(0, onboardingStep - 1);
+      renderApp();
+    };
+  }
+  const onboardingFinishBtn = document.getElementById('onboardingFinishBtn');
+  if (onboardingFinishBtn) onboardingFinishBtn.onclick = () => finishOnboarding('home');
+  const onboardingFinishSubjectsBtn =
+    document.getElementById('onboardingFinishSubjectsBtn');
+  if (onboardingFinishSubjectsBtn) {
+    onboardingFinishSubjectsBtn.onclick = () => finishOnboarding('academics');
+  }
+  const onboardingSkipBtn = document.getElementById('onboardingSkipBtn');
+  if (onboardingSkipBtn) onboardingSkipBtn.onclick = skipOnboardingUi;
+  const onboardingCloseBtn = document.getElementById('onboardingCloseBtn');
+  if (onboardingCloseBtn) {
+    onboardingCloseBtn.onclick = () => {
+      onboardingOpen = false;
+      onboardingDraft = null;
+      activeTab = 'profile';
+      renderApp();
+    };
+  }
+  const replayWelcomeBtn = document.getElementById('replayWelcomeBtn');
+  if (replayWelcomeBtn) {
+    replayWelcomeBtn.onclick = () => { openOnboarding(0); renderApp(); };
+  }
+  const signOutBtn = document.getElementById('signOutBtn');
+  if (signOutBtn) {
+    signOutBtn.onclick = () => {
+      // Honest placeholder: no account exists yet, so nothing changes.
+      setAppStatus('No account is connected yet, so there is nothing to sign out of. Your data stays on this device.');
+      renderApp();
+    };
+  }
+  const remindersToggleBtn = document.getElementById('remindersToggleBtn');
+  if (remindersToggleBtn) {
+    remindersToggleBtn.onclick = () => commit(
+      updatePreferenceSettings(state, {
+        remindersEnabled: !state.preferences.remindersEnabled,
+      }),
+      state.preferences.remindersEnabled
+        ? 'Reminders preference turned off.'
+        : 'Reminders preference saved. Background notifications are not switched on yet.'
+    );
+  }
+
   const saveProfileBtn = document.getElementById('saveProfileBtn');
   if (saveProfileBtn) {
     saveProfileBtn.onclick = () => {
-      commit(
-        updateProfileSettings(state, {
-          name: document.getElementById('profNameInput').value || 'Student',
+      try {
+        const nextState = updateProfileSettings(state, {
+          name: document.getElementById('profNameInput').value,
           classDivision: document.getElementById('profClassInput').value,
+          academicYear: document.getElementById('profYearInput').value,
+          institution: document.getElementById('profInstitutionInput').value,
           educationSystem: document.getElementById('profBoardSelect').value,
-        })
-      );
+          gradingSystem: document.getElementById('profGradingInput').value,
+          focusArea: document.getElementById('profFocusInput').value,
+          bio: document.getElementById('profBioInput').value,
+          targetPercentage: document.getElementById('profTargetInput').value,
+        });
+        commit(nextState, 'Profile saved on this device.');
+      } catch (error) {
+        setAppStatus(error.message, true);
+        renderApp();
+      }
     };
   }
 
@@ -3143,10 +3555,11 @@ function bindEvents() {
       if (!window.confirm('Restore the rollback copy? Current data will first be saved as the new rollback copy.')) {
         return;
       }
-      performDbOperation(
+      await performDbOperation(
         () => InvictusDB.restoreRollback({ confirmed: true }),
         'Rollback copy restored.'
       );
+      maybeReopenOnboarding();
     };
   }
 
@@ -3165,10 +3578,11 @@ function bindEvents() {
       if (!window.confirm('Reset INVICTUS to a clean personal setup with no sample data? A rollback copy will be saved first.')) {
         return;
       }
-      performDbOperation(
+      await performDbOperation(
         () => resetInvictusDb({ confirmed: true }),
         'Clean setup ready. A rollback copy is available.'
       );
+      maybeReopenOnboarding();
     };
   }
 }
@@ -3308,6 +3722,11 @@ function renderApp() {
     return;
   }
   applyTheme();
+  if (onboardingOpen) {
+    container.innerHTML = renderStatus() + renderOnboarding();
+    bindEvents();
+    return;
+  }
   let screen = '';
   if (activeTab === 'home') screen = renderHome();
   else if (activeTab === 'academics') screen = renderAcademics();
@@ -3331,6 +3750,8 @@ async function initializeApp() {
     selectedSubjectId = state.subjects[0]?.id || '';
     recoveryInfo = null;
     setAppStatus('');
+    // First run / clean setup only. Existing users go straight in.
+    if (shouldShowOnboarding(state)) openOnboarding(0);
   } catch (error) {
     state = null;
     confirmedState = null;
