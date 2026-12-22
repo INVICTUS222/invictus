@@ -13,12 +13,65 @@ function toggleDarkTheme(db) {
   };
 }
 
-function exportBackupJson(db) {
-  const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
+function downloadJsonFile(filename, value) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'invictus-backup.json';
+  a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+async function exportBackupJson() {
+  const backup = await InvictusDB.exportData();
+  const date = new Date().toISOString().slice(0, 10);
+  downloadJsonFile(`invictus-backup-${date}.json`, backup);
+  return backup;
+}
+
+const INVICTUS_MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
+async function readImportJsonFile(file) {
+  if (!file) {
+    const error = new Error('Choose a JSON backup file first.');
+    error.code = 'IMPORT_FILE_REQUIRED';
+    throw error;
+  }
+  if (file.size > INVICTUS_MAX_IMPORT_BYTES) {
+    const error = new Error('Import file is larger than 5 MB and was not read.');
+    error.code = 'IMPORT_TOO_LARGE';
+    throw error;
+  }
+  const text = await file.text();
+  try {
+    return JSON.parse(text);
+  } catch (cause) {
+    const error = new Error('Import file is not valid JSON. Existing data was not changed.');
+    error.code = 'IMPORT_INVALID_JSON';
+    error.cause = cause;
+    throw error;
+  }
+}
+
+function previewImportJson(data) {
+  return InvictusDB.previewImport(data);
+}
+
+async function importBackupJson(data, options = {}) {
+  return InvictusDB.importData(data, options);
+}
+
+function downloadLegacyRecoveryText(raw) {
+  const blob = new Blob([raw], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'invictus-legacy-recovery.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }

@@ -88,25 +88,1839 @@ const DEFAULT_INVICTUS_DB = {
   notifications: [],
 };
 
-function loadInvictusDb() {
-  try {
-    const raw = localStorage.getItem(INVICTUS_STORAGE_KEY);
-    if (!raw) return structuredClone(DEFAULT_INVICTUS_DB);
-    return { ...structuredClone(DEFAULT_INVICTUS_DB), ...JSON.parse(raw) };
-  } catch {
-    return structuredClone(DEFAULT_INVICTUS_DB);
+/*
+ * Step 2: local-first IndexedDB storage.
+ *
+ * Existing screens receive one familiar state object, while durable records
+ * live in separate IndexedDB object stores. Writes are validated, serialised,
+ * revision-checked inside the write transaction, and committed atomically.
+ * Legacy localStorage data is migrated once and then left untouched as an
+ * additional recovery source.
+ */
+const INVICTUS_DB_NAME = 'invictus-db';
+const INVICTUS_DB_VERSION = 2;
+const INVICTUS_SCHEMA_VERSION = 2;
+const INVICTUS_DATA_STORES = [
+  'settings',
+  'subjects',
+  'assessments',
+  'attendanceRecords',
+  'chapters',
+  'tasks',
+  'timetableEntries',
+  'events',
+  'goals',
+  'notifications',
+];
+const INVICTUS_ALL_STORES = ['meta', ...INVICTUS_DATA_STORES];
+const INVICTUS_MAX_STRING_LENGTH = 10000;
+const INVICTUS_MAX_RECORD_BYTES = 100000;
+
+let invictusDbPromise = null;
+let invictusInitPromise = null;
+let invictusWriteQueue = Promise.resolve();
+let invictusRevision = 0;
+let invictusBroadcastChannel = null;
+const invictusExternalChangeListeners = new Set();
+
+function invictusClone(value) {
+  if (typeof structuredClone === 'function') return structuredClone(value);
+  return JSON.parse(JSON.stringify(value));
+}
+
+function invictusNow() {
+  return new Date().toISOString();
+}
+
+function invictusMakeId(prefix) {
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+    return `${prefix}-${globalThis.crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function invictusIsObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function invictusHasOwn(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+function invictusCleanString(value, fallback = '') {
+  return typeof value === 'string' ? value.trim() : fallback;
+}
+
+function invictusNormalizeName(value) {
+  return invictusCleanString(value).replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+
+function invictusValidDateString(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day;
+}
+
+function invictusValidDateTime(value) {
+  return typeof value === 'string' && value.length <= 100 &&
+    !Number.isNaN(Date.parse(value));
+}
+
+function invictusError(message, code = 'INVICTUS_DB_ERROR', details) {
+  const error = new Error(message);
+  error.code = code;
+  if (details !== undefined) error.details = details;
+  return error;
+}
+
+function invictusEmptySnapshot() {
+  return Object.fromEntries(INVICTUS_DATA_STORES.map((store) => [store, []]));
+}
+
+function invictusSortRecords(records) {
+  return [...records].sort((a, b) => {
+    const orderA = Number.isFinite(a.sortOrder) ? a.sortOrder : 0;
+    const orderB = Number.isFinite(b.sortOrder) ? b.sortOrder : 0;
+    return orderA - orderB || String(a.id).localeCompare(String(b.id));
+  });
+}
+
+function invictusWithSortOrder(snapshot) {
+  const next = invictusClone(snapshot);
+  for (const store of INVICTUS_DATA_STORES) {
+    next[store] = (next[store] || []).map((record, index) => ({
+      ...record,
+      sortOrder: index,
+    }));
+  }
+  return next;
+}
+
+function invictusCanonicalStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => invictusCanonicalStringify(item)).join(',')}]`;
+  }
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) =>
+    `${JSON.stringify(key)}:${invictusCanonicalStringify(value[key])}`).join(',')}}`;
+}
+
+async function invictusChecksum(value) {
+  const text = invictusCanonicalStringify(value);
+  if (globalThis.crypto?.subtle && typeof TextEncoder === 'function') {
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(text)
+    );
+    return `sha256:${[...new Uint8Array(digest)]
+      .map((byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+  }
+  // Deterministic fallback for older browsers. This is an integrity check,
+  // not a security signature.
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `fnv1a:${hash.toString(16).padStart(8, '0')}:${text.length}`;
+}
+
+function invictusValidateJsonSafe(value, path, errors, depth = 0) {
+  if (depth > 12) {
+    errors.push(`${path} is nested too deeply.`);
+    return;
+  }
+  if (typeof value === 'string') {
+    if (value.length > INVICTUS_MAX_STRING_LENGTH) {
+      errors.push(`${path} is longer than ${INVICTUS_MAX_STRING_LENGTH} characters.`);
+    }
+    return;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) errors.push(`${path} must be a finite number.`);
+    return;
+  }
+  if (value === null || typeof value === 'boolean') return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) =>
+      invictusValidateJsonSafe(item, `${path}[${index}]`, errors, depth + 1));
+    return;
+  }
+  if (invictusIsObject(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      if (['__proto__', 'constructor', 'prototype'].includes(key)) {
+        errors.push(`${path} contains unsafe key "${key}".`);
+        continue;
+      }
+      invictusValidateJsonSafe(item, `${path}.${key}`, errors, depth + 1);
+    }
+    return;
+  }
+  errors.push(`${path} contains an unsupported value.`);
+}
+
+function invictusValidateSettings(snapshot, errors) {
+  const byId = new Map(snapshot.settings.map((setting) => [setting.id, setting]));
+  for (const required of ['profile', 'preferences', 'progress']) {
+    if (!byId.has(required)) errors.push(`Missing ${required} settings.`);
+  }
+  if (errors.length) return;
+
+  const profile = byId.get('profile').value;
+  if (!invictusIsObject(profile)) {
+    errors.push('Profile settings must be an object.');
+  } else {
+    for (const field of [
+      'name', 'classDivision', 'institution', 'academicYear',
+      'educationSystem', 'gradingSystem',
+    ]) {
+      if (typeof profile[field] !== 'string') {
+        errors.push(`Profile ${field} must be text.`);
+      }
+    }
+    if (!invictusCleanString(profile.name)) errors.push('Profile name must not be empty.');
+    if (!Number.isFinite(profile.targetPercentage) ||
+        profile.targetPercentage < 0 || profile.targetPercentage > 100) {
+      errors.push('Profile targetPercentage must be between 0 and 100.');
+    }
+  }
+
+  const preferences = byId.get('preferences').value;
+  if (!invictusIsObject(preferences)) {
+    errors.push('Preferences must be an object.');
+  } else {
+    for (const field of ['darkMode', 'remindersEnabled']) {
+      if (typeof preferences[field] !== 'boolean') {
+        errors.push(`Preference ${field} must be true or false.`);
+      }
+    }
+  }
+
+  const progress = byId.get('progress').value;
+  if (!invictusIsObject(progress)) {
+    errors.push('Progress settings must be an object.');
+  } else {
+    for (const field of ['streakDays', 'completedPomodoros', 'points']) {
+      if (!Number.isFinite(progress[field]) || progress[field] < 0) {
+        errors.push(`Progress ${field} must be a non-negative number.`);
+      }
+    }
+  }
+
+  const archive = byId.get('legacyArchive');
+  if (archive && !invictusIsObject(archive.value)) {
+    errors.push('Legacy archive settings must be an object.');
   }
 }
 
-function saveInvictusDb(db) {
-  try {
-    localStorage.setItem(INVICTUS_STORAGE_KEY, JSON.stringify(db));
-  } catch {
-    // Ignore storage write errors
+function invictusValidateSnapshot(snapshot) {
+  const errors = [];
+  if (!invictusIsObject(snapshot)) return ['Database snapshot must be an object.'];
+
+  for (const store of INVICTUS_DATA_STORES) {
+    if (!Array.isArray(snapshot[store])) {
+      errors.push(`${store} must be an array.`);
+      continue;
+    }
+    const ids = new Set();
+    snapshot[store].forEach((record, index) => {
+      if (!invictusIsObject(record)) {
+        errors.push(`${store}[${index}] must be an object.`);
+        return;
+      }
+      invictusValidateJsonSafe(record, `${store}[${index}]`, errors);
+      try {
+        if (JSON.stringify(record).length > INVICTUS_MAX_RECORD_BYTES) {
+          errors.push(`${store}[${index}] is too large.`);
+        }
+      } catch {
+        errors.push(`${store}[${index}] is not JSON-safe.`);
+      }
+      if (!invictusCleanString(record.id)) {
+        errors.push(`${store}[${index}] is missing an id.`);
+      } else if (ids.has(record.id)) {
+        errors.push(`${store} contains duplicate id "${record.id}".`);
+      } else {
+        ids.add(record.id);
+      }
+    });
+  }
+  if (errors.length) return errors;
+
+  const subjectIds = new Set(snapshot.subjects.map((subject) => subject.id));
+  const subjectNames = new Map();
+  for (const subject of snapshot.subjects) {
+    const name = invictusCleanString(subject.name);
+    const normalized = invictusNormalizeName(name);
+    if (!name) errors.push(`Subject "${subject.id}" is missing a name.`);
+    if (subject.normalizedName !== normalized) {
+      errors.push(`Subject "${name || subject.id}" has an invalid normalized name.`);
+    }
+    if (subjectNames.has(normalized)) errors.push(`Duplicate subject name "${name}".`);
+    else subjectNames.set(normalized, subject.id);
+    if (typeof subject.note !== 'string') {
+      errors.push(`Subject "${name || subject.id}" note must be text.`);
+    }
+    for (const field of ['attendanceBaselineAttended', 'attendanceBaselineTotal']) {
+      if (!Number.isFinite(subject[field]) || subject[field] < 0) {
+        errors.push(`Subject "${name || subject.id}" has an invalid ${field}.`);
+      }
+    }
+    if (subject.attendanceBaselineAttended > subject.attendanceBaselineTotal) {
+      errors.push(`Subject "${name || subject.id}" attended more baseline classes than were held.`);
+    }
+  }
+
+  const requireSubject = (store, record) => {
+    if (!subjectIds.has(record.subjectId)) {
+      errors.push(`${store} record "${record.id}" references a missing subject.`);
+    }
+  };
+  const optionalSubject = (store, record) => {
+    if (record.subjectId !== null && record.subjectId !== undefined &&
+        !subjectIds.has(record.subjectId)) {
+      errors.push(`${store} record "${record.id}" references a missing subject.`);
+    }
+  };
+
+  for (const assessment of snapshot.assessments) {
+    requireSubject('assessments', assessment);
+    if (!invictusCleanString(assessment.exam)) {
+      errors.push(`Assessment "${assessment.id}" is missing a name.`);
+    }
+    if (!Number.isFinite(assessment.max) || assessment.max <= 0) {
+      errors.push(`Assessment "${assessment.id}" must have a maximum score above zero.`);
+    }
+    if (!Number.isFinite(assessment.score) || assessment.score < 0 ||
+        assessment.score > assessment.max) {
+      errors.push(`Assessment "${assessment.id}" has a score outside its allowed range.`);
+    }
+    if (assessment.date !== null && assessment.date !== undefined &&
+        !invictusValidDateString(assessment.date)) {
+      errors.push(`Assessment "${assessment.id}" has an invalid date.`);
+    }
+  }
+
+  const attendanceKeys = new Set();
+  for (const record of snapshot.attendanceRecords) {
+    requireSubject('attendanceRecords', record);
+    if (!['present', 'absent', 'cancelled'].includes(record.status)) {
+      errors.push(`Attendance record "${record.id}" has an invalid status.`);
+    }
+    if (!invictusValidDateString(record.date)) {
+      errors.push(`Attendance record "${record.id}" must have a valid date.`);
+    }
+    const key = `${record.subjectId}\u0000${record.date}`;
+    if (attendanceKeys.has(key)) {
+      errors.push(`Duplicate attendance record for subject "${record.subjectId}" on ${record.date}.`);
+    }
+    attendanceKeys.add(key);
+  }
+
+  for (const chapter of snapshot.chapters) {
+    requireSubject('chapters', chapter);
+    if (!invictusCleanString(chapter.title)) {
+      errors.push(`Chapter "${chapter.id}" is missing a title.`);
+    }
+    if (typeof chapter.tough !== 'boolean' || typeof chapter.done !== 'boolean') {
+      errors.push(`Chapter "${chapter.id}" tough/done values must be true or false.`);
+    }
+  }
+
+  for (const task of snapshot.tasks) {
+    optionalSubject('tasks', task);
+    if (!invictusCleanString(task.title)) errors.push(`Task "${task.id}" is missing a title.`);
+    if (typeof task.subject !== 'string' || typeof task.due !== 'string') {
+      errors.push(`Task "${task.id}" subject/due values must be text.`);
+    }
+    if (!['Low', 'Medium', 'High'].includes(task.priority)) {
+      errors.push(`Task "${task.id}" has an invalid priority.`);
+    }
+    if (typeof task.done !== 'boolean') errors.push(`Task "${task.id}" done must be true or false.`);
+    if (task.dueDate !== null && task.dueDate !== undefined &&
+        !invictusValidDateString(task.dueDate)) {
+      errors.push(`Task "${task.id}" has an invalid due date.`);
+    }
+    if (task.reminderAt !== null && task.reminderAt !== undefined &&
+        !invictusValidDateTime(task.reminderAt)) {
+      errors.push(`Task "${task.id}" has an invalid reminder time.`);
+    }
+    if (task.completedAt !== null && task.completedAt !== undefined &&
+        !invictusValidDateTime(task.completedAt)) {
+      errors.push(`Task "${task.id}" has an invalid completion time.`);
+    }
+  }
+
+  for (const entry of snapshot.timetableEntries) {
+    optionalSubject('timetableEntries', entry);
+    if (!invictusCleanString(entry.title)) {
+      errors.push(`Timetable entry "${entry.id}" is missing a title.`);
+    }
+    if (typeof entry.time !== 'string' || typeof entry.tag !== 'string') {
+      errors.push(`Timetable entry "${entry.id}" time/tag values must be text.`);
+    }
+    if (entry.dayOfWeek !== null && entry.dayOfWeek !== undefined &&
+        (!Number.isInteger(entry.dayOfWeek) || entry.dayOfWeek < 0 || entry.dayOfWeek > 6)) {
+      errors.push(`Timetable entry "${entry.id}" has an invalid weekday.`);
+    }
+    for (const field of ['startTime', 'endTime']) {
+      if (entry[field] !== null && entry[field] !== undefined &&
+          (typeof entry[field] !== 'string' ||
+           !/^([01]\d|2[0-3]):[0-5]\d$/.test(entry[field]))) {
+        errors.push(`Timetable entry "${entry.id}" has an invalid ${field}.`);
+      }
+    }
+  }
+
+  for (const event of snapshot.events) {
+    if (!invictusCleanString(event.title)) errors.push(`Event "${event.id}" is missing a title.`);
+    if (typeof event.date !== 'string' || typeof event.type !== 'string') {
+      errors.push(`Event "${event.id}" date/type values must be text.`);
+    }
+  }
+
+  for (const goal of snapshot.goals) {
+    if (!invictusCleanString(goal.title)) errors.push(`Goal "${goal.id}" is missing a title.`);
+    if (!Number.isFinite(goal.target) || goal.target <= 0) {
+      errors.push(`Goal "${goal.id}" must have a target above zero.`);
+    }
+    if (!Number.isFinite(goal.current) || goal.current < 0) {
+      errors.push(`Goal "${goal.id}" has invalid progress.`);
+    }
+    if (goal.unit !== null && goal.unit !== undefined && typeof goal.unit !== 'string') {
+      errors.push(`Goal "${goal.id}" unit must be text.`);
+    }
+  }
+
+  for (const notification of snapshot.notifications) {
+    if (typeof notification.text !== 'string') {
+      errors.push(`Notification "${notification.id}" text must be text.`);
+    }
+    if (typeof notification.read !== 'boolean') {
+      errors.push(`Notification "${notification.id}" read must be true or false.`);
+    }
+  }
+
+  invictusValidateSettings(snapshot, errors);
+  return errors;
+}
+
+function invictusAssertValidSnapshot(snapshot) {
+  const errors = invictusValidateSnapshot(snapshot);
+  if (errors.length) {
+    throw invictusError(
+      `INVICTUS data validation failed: ${errors.join(' ')}`,
+      'VALIDATION_FAILED',
+      errors
+    );
   }
 }
 
-function resetInvictusDb() {
-  localStorage.removeItem(INVICTUS_STORAGE_KEY);
-  return structuredClone(DEFAULT_INVICTUS_DB);
+function invictusConversionError(errors) {
+  return invictusError(
+    `INVICTUS data validation failed: ${errors.join(' ')}`,
+    'VALIDATION_FAILED',
+    errors
+  );
+}
+
+function invictusRequireArray(input, field, errors, { optional = false } = {}) {
+  if (!invictusHasOwn(input, field)) {
+    if (!optional) errors.push(`${field} is missing.`);
+    return [];
+  }
+  if (!Array.isArray(input[field])) {
+    errors.push(`${field} must be an array.`);
+    return [];
+  }
+  input[field].forEach((record, index) => {
+    if (!invictusIsObject(record)) errors.push(`${field}[${index}] must be an object.`);
+  });
+  return input[field];
+}
+
+function invictusRequireObject(input, field, errors) {
+  if (!invictusHasOwn(input, field) || !invictusIsObject(input[field])) {
+    errors.push(`${field} must be an object.`);
+    return {};
+  }
+  return input[field];
+}
+
+function invictusStrictString(record, field, path, errors, {
+  required = false,
+  fallback = undefined,
+} = {}) {
+  if (!invictusHasOwn(record, field) || record[field] === undefined) {
+    if (required) errors.push(`${path}.${field} is missing.`);
+    return fallback;
+  }
+  if (typeof record[field] !== 'string') {
+    errors.push(`${path}.${field} must be text.`);
+    return fallback;
+  }
+  const value = record[field].trim();
+  if (required && !value) errors.push(`${path}.${field} must not be empty.`);
+  return value;
+}
+
+function invictusStrictNumber(record, field, path, errors, {
+  required = false,
+  fallback = undefined,
+  min = undefined,
+  max = undefined,
+} = {}) {
+  if (!invictusHasOwn(record, field) || record[field] === undefined) {
+    if (required) errors.push(`${path}.${field} is missing.`);
+    return fallback;
+  }
+  const value = record[field];
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    errors.push(`${path}.${field} must be a finite number.`);
+    return fallback;
+  }
+  if (min !== undefined && value < min) errors.push(`${path}.${field} must be at least ${min}.`);
+  if (max !== undefined && value > max) errors.push(`${path}.${field} must be at most ${max}.`);
+  return value;
+}
+
+function invictusStrictBoolean(record, field, path, errors, { fallback = undefined } = {}) {
+  if (!invictusHasOwn(record, field) || record[field] === undefined) return fallback;
+  if (typeof record[field] !== 'boolean') {
+    errors.push(`${path}.${field} must be true or false.`);
+    return fallback;
+  }
+  return record[field];
+}
+
+function invictusRecordId(record, prefix, path, errors, warnings, usedIds, {
+  remapDuplicates = false,
+  namespace = '',
+} = {}) {
+  let id = invictusStrictString(record, 'id', path, errors);
+  if (!id) {
+    id = invictusMakeId(prefix);
+    warnings.push(`${path} had no id; generated "${id}".`);
+  }
+  if (usedIds.has(id)) {
+    if (!remapDuplicates) {
+      errors.push(`${path} duplicates id "${id}".`);
+      return id;
+    }
+    const base = namespace ? `${namespace}:${id}` : `${id}-duplicate`;
+    let candidate = base;
+    let suffix = 2;
+    while (usedIds.has(candidate)) {
+      candidate = `${base}-${suffix}`;
+      suffix += 1;
+    }
+    warnings.push(`${path} id "${id}" was remapped to "${candidate}" to avoid a duplicate.`);
+    id = candidate;
+  }
+  usedIds.add(id);
+  return id;
+}
+
+function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
+  const errors = [];
+  const warnings = [];
+  if (!invictusIsObject(input)) {
+    throw invictusConversionError(['Legacy INVICTUS data must be a JSON object.']);
+  }
+  invictusValidateJsonSafe(input, 'data', errors);
+
+  const knownTopLevel = new Set([
+    'profile', 'preferences', 'streakDays', 'completedPomodoros', 'points',
+    'subjects', 'timetable', 'homework', 'events', 'goals', 'notifications',
+    'attendanceRecords', 'legacyArchive',
+  ]);
+  const unknownTopLevel = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (!knownTopLevel.has(key)) unknownTopLevel[key] = invictusClone(value);
+  }
+  if (Object.keys(unknownTopLevel).length) {
+    warnings.push('Unknown legacy fields were preserved in the legacy archive.');
+  }
+
+  const profileInput = invictusRequireObject(input, 'profile', errors);
+  const preferencesInput = invictusRequireObject(input, 'preferences', errors);
+  const subjectsInput = invictusRequireArray(input, 'subjects', errors);
+  const timetableInput = invictusRequireArray(input, 'timetable', errors);
+  const homeworkInput = invictusRequireArray(input, 'homework', errors);
+  const eventsInput = invictusRequireArray(input, 'events', errors);
+  const goalsInput = invictusRequireArray(input, 'goals', errors);
+  const notificationsInput = invictusRequireArray(input, 'notifications', errors);
+  const attendanceInput = invictusRequireArray(
+    input, 'attendanceRecords', errors, { optional: true }
+  );
+
+  const profile = {
+    ...invictusClone(profileInput),
+    name: invictusStrictString(profileInput, 'name', 'profile', errors, { required: true, fallback: '' }),
+    classDivision: invictusStrictString(profileInput, 'classDivision', 'profile', errors, { required: true, fallback: '' }),
+    institution: invictusStrictString(profileInput, 'institution', 'profile', errors, { required: true, fallback: '' }),
+    academicYear: invictusStrictString(profileInput, 'academicYear', 'profile', errors, { required: true, fallback: '' }),
+    educationSystem: invictusStrictString(profileInput, 'educationSystem', 'profile', errors, { required: true, fallback: '' }),
+    gradingSystem: invictusStrictString(profileInput, 'gradingSystem', 'profile', errors, { required: true, fallback: '' }),
+    targetPercentage: invictusStrictNumber(profileInput, 'targetPercentage', 'profile', errors, {
+      required: true, fallback: 0, min: 0, max: 100,
+    }),
+  };
+  const preferences = {
+    ...invictusClone(preferencesInput),
+    darkMode: invictusStrictBoolean(preferencesInput, 'darkMode', 'preferences', errors),
+    remindersEnabled: invictusStrictBoolean(preferencesInput, 'remindersEnabled', 'preferences', errors),
+  };
+  if (preferences.darkMode === undefined) errors.push('preferences.darkMode is missing.');
+  if (preferences.remindersEnabled === undefined) {
+    errors.push('preferences.remindersEnabled is missing.');
+  }
+  const progress = {
+    streakDays: invictusStrictNumber(input, 'streakDays', 'data', errors, { required: true, fallback: 0, min: 0 }),
+    completedPomodoros: invictusStrictNumber(input, 'completedPomodoros', 'data', errors, { required: true, fallback: 0, min: 0 }),
+    points: invictusStrictNumber(input, 'points', 'data', errors, { required: true, fallback: 0, min: 0 }),
+  };
+
+  const now = invictusNow();
+  const snapshot = invictusEmptySnapshot();
+  snapshot.settings = [
+    { id: 'profile', value: profile },
+    { id: 'preferences', value: preferences },
+    { id: 'progress', value: progress },
+  ];
+  const archiveValue = {
+    ...(invictusIsObject(input.legacyArchive) ? invictusClone(input.legacyArchive) : {}),
+    ...(Object.keys(unknownTopLevel).length ? { unknownTopLevel } : {}),
+    source,
+  };
+  if (invictusHasOwn(input, 'legacyArchive') && !invictusIsObject(input.legacyArchive)) {
+    errors.push('legacyArchive must be an object.');
+  }
+  if (Object.keys(unknownTopLevel).length || invictusIsObject(input.legacyArchive)) {
+    snapshot.settings.push({ id: 'legacyArchive', value: archiveValue });
+  }
+
+  const subjectIds = new Set();
+  const subjectIdByName = new Map();
+  const ambiguousNames = new Set();
+  const preparedSubjects = subjectsInput.map((subject, index) => {
+    const path = `subjects[${index}]`;
+    if (!invictusIsObject(subject)) return null;
+    const id = invictusRecordId(subject, 'subject', path, errors, warnings, subjectIds);
+    const name = invictusStrictString(subject, 'name', path, errors, { required: true, fallback: '' });
+    const normalized = invictusNormalizeName(name);
+    if (subjectIdByName.has(normalized)) {
+      ambiguousNames.add(normalized);
+      errors.push(`Duplicate subject name "${name}".`);
+    } else {
+      subjectIdByName.set(normalized, id);
+    }
+    return { subject, id, name, normalized, path };
+  }).filter(Boolean);
+
+  const attendanceIds = new Set();
+  snapshot.attendanceRecords = attendanceInput.map((record, index) => {
+    const path = `attendanceRecords[${index}]`;
+    if (!invictusIsObject(record)) return null;
+    return {
+      ...invictusClone(record),
+      id: invictusRecordId(record, 'attendance', path, errors, warnings, attendanceIds, {
+        remapDuplicates: true,
+      }),
+      subjectId: invictusStrictString(record, 'subjectId', path, errors, { required: true, fallback: '' }),
+      date: invictusStrictString(record, 'date', path, errors, { required: true, fallback: '' }),
+      status: invictusStrictString(record, 'status', path, errors, { required: true, fallback: '' }),
+      createdAt: record.createdAt || now,
+      updatedAt: record.updatedAt || record.createdAt || now,
+    };
+  }).filter(Boolean);
+
+  const assessmentIds = new Set();
+  const chapterIds = new Set();
+  for (const prepared of preparedSubjects) {
+    const { subject, id, name, normalized, path } = prepared;
+    const marks = invictusRequireArray(subject, 'marks', errors);
+    const chapters = invictusRequireArray(subject, 'chapters', errors);
+    const dated = snapshot.attendanceRecords.filter((record) => record.subjectId === id);
+    const datedPresent = dated.filter((record) => record.status === 'present').length;
+    const datedTotal = dated.filter((record) => record.status !== 'cancelled').length;
+    const hasBaseline = invictusHasOwn(subject, 'attendanceBaselineAttended') ||
+      invictusHasOwn(subject, 'attendanceBaselineTotal');
+    let baselineAttended;
+    let baselineTotal;
+    if (hasBaseline) {
+      baselineAttended = invictusStrictNumber(subject, 'attendanceBaselineAttended', path, errors, {
+        required: true, fallback: 0, min: 0,
+      });
+      baselineTotal = invictusStrictNumber(subject, 'attendanceBaselineTotal', path, errors, {
+        required: true, fallback: 0, min: 0,
+      });
+      if (invictusHasOwn(subject, 'attended') &&
+          subject.attended !== baselineAttended + datedPresent) {
+        warnings.push(`${path} attended total differed from baseline plus dated records; baseline was preserved.`);
+      }
+      if (invictusHasOwn(subject, 'total') &&
+          subject.total !== baselineTotal + datedTotal) {
+        warnings.push(`${path} class total differed from baseline plus dated records; baseline was preserved.`);
+      }
+    } else {
+      const attended = invictusStrictNumber(subject, 'attended', path, errors, {
+        required: true, fallback: 0, min: 0,
+      });
+      const total = invictusStrictNumber(subject, 'total', path, errors, {
+        required: true, fallback: 0, min: 0,
+      });
+      baselineAttended = attended - datedPresent;
+      baselineTotal = total - datedTotal;
+      if (baselineAttended < 0 || baselineTotal < 0) {
+        errors.push(`${path} attendance totals are inconsistent with dated records.`);
+      }
+    }
+
+    const {
+      marks: _marks,
+      chapters: _chapters,
+      attended: _attended,
+      total: _total,
+      ...subjectExtra
+    } = invictusClone(subject);
+    snapshot.subjects.push({
+      ...subjectExtra,
+      id,
+      name,
+      normalizedName: normalized,
+      note: invictusStrictString(subject, 'note', path, errors, { fallback: '' }),
+      attendanceBaselineAttended: baselineAttended,
+      attendanceBaselineTotal: baselineTotal,
+      createdAt: subject.createdAt || now,
+      updatedAt: subject.updatedAt || subject.createdAt || now,
+    });
+
+    marks.forEach((mark, markIndex) => {
+      const markPath = `${path}.marks[${markIndex}]`;
+      if (!invictusIsObject(mark)) return;
+      snapshot.assessments.push({
+        ...invictusClone(mark),
+        id: invictusRecordId(mark, 'assessment', markPath, errors, warnings, assessmentIds, {
+          remapDuplicates: true,
+          namespace: id,
+        }),
+        subjectId: id,
+        exam: invictusStrictString(mark, 'exam', markPath, errors, { required: true, fallback: '' }),
+        score: invictusStrictNumber(mark, 'score', markPath, errors, { required: true, fallback: 0, min: 0 }),
+        max: invictusStrictNumber(mark, 'max', markPath, errors, { fallback: 100, min: 0 }),
+        date: mark.date ?? null,
+        createdAt: mark.createdAt || now,
+        updatedAt: mark.updatedAt || mark.createdAt || now,
+      });
+    });
+
+    chapters.forEach((chapter, chapterIndex) => {
+      const chapterPath = `${path}.chapters[${chapterIndex}]`;
+      if (!invictusIsObject(chapter)) return;
+      snapshot.chapters.push({
+        ...invictusClone(chapter),
+        id: invictusRecordId(chapter, 'chapter', chapterPath, errors, warnings, chapterIds, {
+          remapDuplicates: true,
+          namespace: id,
+        }),
+        subjectId: id,
+        title: invictusStrictString(chapter, 'title', chapterPath, errors, { required: true, fallback: '' }),
+        tough: invictusStrictBoolean(chapter, 'tough', chapterPath, errors, { fallback: false }),
+        done: invictusStrictBoolean(chapter, 'done', chapterPath, errors, { fallback: false }),
+        createdAt: chapter.createdAt || now,
+        updatedAt: chapter.updatedAt || chapter.createdAt || now,
+      });
+    });
+  }
+
+  const resolveSubjectId = (record, nameField, path) => {
+    if (invictusHasOwn(record, 'subjectId') && record.subjectId !== null &&
+        record.subjectId !== undefined) {
+      const subjectId = invictusStrictString(record, 'subjectId', path, errors, { fallback: '' });
+      if (!subjectIds.has(subjectId)) errors.push(`${path}.subjectId references a missing subject.`);
+      return subjectId || null;
+    }
+    const name = typeof record[nameField] === 'string' ? record[nameField] : '';
+    const normalized = invictusNormalizeName(name);
+    if (ambiguousNames.has(normalized)) {
+      errors.push(`${path} subject link is ambiguous because subject names are duplicated.`);
+      return null;
+    }
+    return subjectIdByName.get(normalized) || null;
+  };
+
+  const taskIds = new Set();
+  snapshot.tasks = homeworkInput.map((task, index) => {
+    const path = `homework[${index}]`;
+    if (!invictusIsObject(task)) return null;
+    const priority = invictusHasOwn(task, 'priority') ? task.priority : 'Medium';
+    if (!['Low', 'Medium', 'High'].includes(priority)) {
+      errors.push(`${path}.priority is invalid.`);
+    }
+    return {
+      ...invictusClone(task),
+      id: invictusRecordId(task, 'task', path, errors, warnings, taskIds, { remapDuplicates: true }),
+      subjectId: resolveSubjectId(task, 'subject', path),
+      subject: invictusStrictString(task, 'subject', path, errors, { fallback: 'General' }),
+      title: invictusStrictString(task, 'title', path, errors, { required: true, fallback: '' }),
+      due: invictusStrictString(task, 'due', path, errors, { fallback: 'Tomorrow' }),
+      dueDate: task.dueDate ?? null,
+      priority: ['Low', 'Medium', 'High'].includes(priority) ? priority : 'Medium',
+      done: invictusStrictBoolean(task, 'done', path, errors, { fallback: false }),
+      reminderAt: task.reminderAt ?? null,
+      createdAt: task.createdAt || now,
+      updatedAt: task.updatedAt || task.createdAt || now,
+      completedAt: task.completedAt ?? null,
+    };
+  }).filter(Boolean);
+
+  const timetableIds = new Set();
+  snapshot.timetableEntries = timetableInput.map((entry, index) => {
+    const path = `timetable[${index}]`;
+    if (!invictusIsObject(entry)) return null;
+    return {
+      ...invictusClone(entry),
+      id: invictusRecordId(entry, 'timetable', path, errors, warnings, timetableIds, {
+        remapDuplicates: true,
+      }),
+      subjectId: resolveSubjectId(entry, 'title', path),
+      title: invictusStrictString(entry, 'title', path, errors, { required: true, fallback: '' }),
+      time: invictusStrictString(entry, 'time', path, errors, { fallback: '' }),
+      dayOfWeek: invictusHasOwn(entry, 'dayOfWeek') ? entry.dayOfWeek : null,
+      startTime: entry.startTime ?? null,
+      endTime: entry.endTime ?? null,
+      tag: invictusStrictString(entry, 'tag', path, errors, { fallback: 'Class' }),
+      createdAt: entry.createdAt || now,
+      updatedAt: entry.updatedAt || entry.createdAt || now,
+    };
+  }).filter(Boolean);
+
+  const eventIds = new Set();
+  snapshot.events = eventsInput.map((event, index) => {
+    const path = `events[${index}]`;
+    if (!invictusIsObject(event)) return null;
+    return {
+      ...invictusClone(event),
+      id: invictusRecordId(event, 'event', path, errors, warnings, eventIds, { remapDuplicates: true }),
+      date: invictusStrictString(event, 'date', path, errors, { required: true, fallback: '' }),
+      title: invictusStrictString(event, 'title', path, errors, { required: true, fallback: '' }),
+      type: invictusStrictString(event, 'type', path, errors, { fallback: 'Event' }),
+      createdAt: event.createdAt || now,
+      updatedAt: event.updatedAt || event.createdAt || now,
+    };
+  }).filter(Boolean);
+
+  const goalIds = new Set();
+  snapshot.goals = goalsInput.map((goal, index) => {
+    const path = `goals[${index}]`;
+    if (!invictusIsObject(goal)) return null;
+    return {
+      ...invictusClone(goal),
+      id: invictusRecordId(goal, 'goal', path, errors, warnings, goalIds, { remapDuplicates: true }),
+      title: invictusStrictString(goal, 'title', path, errors, { required: true, fallback: '' }),
+      current: invictusStrictNumber(goal, 'current', path, errors, { required: true, fallback: 0, min: 0 }),
+      target: invictusStrictNumber(goal, 'target', path, errors, { required: true, fallback: 100, min: 0 }),
+      unit: goal.unit ?? null,
+      createdAt: goal.createdAt || now,
+      updatedAt: goal.updatedAt || goal.createdAt || now,
+    };
+  }).filter(Boolean);
+
+  const notificationIds = new Set();
+  snapshot.notifications = notificationsInput.map((notification, index) => {
+    const path = `notifications[${index}]`;
+    if (!invictusIsObject(notification)) return null;
+    return {
+      ...invictusClone(notification),
+      id: invictusRecordId(notification, 'notification', path, errors, warnings, notificationIds, {
+        remapDuplicates: true,
+      }),
+      text: invictusStrictString(notification, 'text', path, errors, { required: true, fallback: '' }),
+      read: invictusStrictBoolean(notification, 'read', path, errors, { fallback: false }),
+      createdAt: notification.createdAt || now,
+      updatedAt: notification.updatedAt || notification.createdAt || now,
+    };
+  }).filter(Boolean);
+
+  if (errors.length) throw invictusConversionError([...new Set(errors)]);
+  const ordered = invictusWithSortOrder(snapshot);
+  const validationErrors = invictusValidateSnapshot(ordered);
+  if (validationErrors.length) throw invictusConversionError(validationErrors);
+  return { snapshot: ordered, warnings };
+}
+
+function invictusLegacyStateToSnapshot(input) {
+  return invictusConvertLegacyState(input).snapshot;
+}
+
+function invictusSnapshotToLegacyState(snapshot) {
+  invictusAssertValidSnapshot(snapshot);
+  const settings = Object.fromEntries(snapshot.settings.map((setting) => [setting.id, setting.value]));
+  const subjects = invictusSortRecords(snapshot.subjects).map((subject) => {
+    const records = snapshot.attendanceRecords.filter((record) => record.subjectId === subject.id);
+    const attended = subject.attendanceBaselineAttended +
+      records.filter((record) => record.status === 'present').length;
+    const total = subject.attendanceBaselineTotal +
+      records.filter((record) => record.status !== 'cancelled').length;
+    const { normalizedName, sortOrder, ...subjectRest } = subject;
+    return {
+      ...invictusClone(subjectRest),
+      attended,
+      total,
+      chapters: invictusSortRecords(snapshot.chapters.filter((chapter) => chapter.subjectId === subject.id))
+        .map(({ subjectId, sortOrder: _sortOrder, ...chapter }) => invictusClone(chapter)),
+      marks: invictusSortRecords(snapshot.assessments.filter((mark) => mark.subjectId === subject.id))
+        .map(({ subjectId, sortOrder: _sortOrder, ...mark }) => invictusClone(mark)),
+      note: subject.note || '',
+    };
+  });
+
+  const state = {
+    profile: invictusClone(settings.profile),
+    preferences: invictusClone(settings.preferences),
+    streakDays: settings.progress.streakDays,
+    completedPomodoros: settings.progress.completedPomodoros,
+    points: settings.progress.points,
+    subjects,
+    attendanceRecords: invictusSortRecords(snapshot.attendanceRecords)
+      .map(({ sortOrder, ...record }) => invictusClone(record)),
+    timetable: invictusSortRecords(snapshot.timetableEntries)
+      .map(({ sortOrder, ...entry }) => invictusClone(entry)),
+    homework: invictusSortRecords(snapshot.tasks)
+      .map(({ sortOrder, ...task }) => invictusClone(task)),
+    events: invictusSortRecords(snapshot.events)
+      .map(({ sortOrder, ...event }) => invictusClone(event)),
+    goals: invictusSortRecords(snapshot.goals)
+      .map(({ sortOrder, ...goal }) => invictusClone(goal)),
+    notifications: invictusSortRecords(snapshot.notifications)
+      .map(({ sortOrder, ...notification }) => invictusClone(notification)),
+  };
+  if (settings.legacyArchive) state.legacyArchive = invictusClone(settings.legacyArchive);
+  const unknown = settings.legacyArchive?.unknownTopLevel;
+  if (invictusIsObject(unknown)) {
+    for (const [key, value] of Object.entries(unknown)) {
+      if (!invictusHasOwn(state, key)) state[key] = invictusClone(value);
+    }
+  }
+  return state;
+}
+
+function invictusNormalizeImportedSnapshot(input) {
+  if (!invictusIsObject(input)) {
+    throw invictusConversionError(['Imported database snapshot must be an object.']);
+  }
+  const errors = [];
+  invictusValidateJsonSafe(input, 'data', errors);
+  const snapshot = invictusEmptySnapshot();
+  for (const store of INVICTUS_DATA_STORES) {
+    if (!Array.isArray(input[store])) {
+      errors.push(`Imported data is missing the ${store} list.`);
+    } else {
+      snapshot[store] = invictusClone(input[store]);
+    }
+  }
+  if (errors.length) throw invictusConversionError(errors);
+  snapshot.subjects = snapshot.subjects.map((subject) => invictusIsObject(subject) ? {
+    ...subject,
+    name: invictusCleanString(subject.name),
+    normalizedName: invictusNormalizeName(subject.name),
+  } : subject);
+  const ordered = invictusWithSortOrder(snapshot);
+  const validationErrors = invictusValidateSnapshot(ordered);
+  if (validationErrors.length) throw invictusConversionError(validationErrors);
+  return ordered;
+}
+
+function invictusSnapshotCounts(snapshot) {
+  return Object.fromEntries(
+    INVICTUS_DATA_STORES.map((store) => [store, snapshot[store]?.length || 0])
+  );
+}
+
+function invictusRequestToPromise(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || invictusError('IndexedDB request failed.'));
+  });
+}
+
+function invictusTransactionDone(transaction) {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(
+      transaction.error || invictusError('IndexedDB transaction failed.')
+    );
+    transaction.onabort = () => reject(
+      transaction.error || invictusError('IndexedDB transaction was cancelled.', 'TRANSACTION_ABORTED')
+    );
+  });
+}
+
+function invictusOpenDb() {
+  if (!globalThis.indexedDB) {
+    return Promise.reject(invictusError(
+      'IndexedDB is not available in this browser or browsing mode.',
+      'INDEXEDDB_UNAVAILABLE'
+    ));
+  }
+  if (invictusDbPromise) return invictusDbPromise;
+
+  const promise = new Promise((resolve, reject) => {
+    let settled = false;
+    const request = globalThis.indexedDB.open(INVICTUS_DB_NAME, INVICTUS_DB_VERSION);
+    request.onupgradeneeded = (event) => {
+      const db = request.result;
+      const createStore = (name, indexes = [], removeIndexes = []) => {
+        const store = db.objectStoreNames.contains(name)
+          ? event.target.transaction.objectStore(name)
+          : db.createObjectStore(name, { keyPath: 'id' });
+        for (const indexName of removeIndexes) {
+          if (store.indexNames.contains(indexName)) store.deleteIndex(indexName);
+        }
+        for (const [indexName, keyPath] of indexes) {
+          if (!store.indexNames.contains(indexName)) store.createIndex(indexName, keyPath);
+        }
+        return store;
+      };
+      createStore('meta');
+      createStore('settings');
+      createStore('subjects', [['normalizedName', 'normalizedName']]);
+      createStore('assessments', [['subjectId', 'subjectId'], ['date', 'date']]);
+      createStore('attendanceRecords', [['subjectId', 'subjectId'], ['date', 'date']]);
+      createStore('chapters', [['subjectId', 'subjectId']]);
+      createStore('tasks', [['subjectId', 'subjectId'], ['dueDate', 'dueDate']], ['done']);
+      createStore('timetableEntries', [['subjectId', 'subjectId'], ['dayOfWeek', 'dayOfWeek']]);
+      createStore('events', [['date', 'date']]);
+      createStore('goals');
+      createStore('notifications', [], ['read']);
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      if (settled) {
+        // The caller was already told this attempt was blocked. Close this
+        // late connection so a fresh retry can proceed cleanly.
+        db.close();
+        return;
+      }
+      settled = true;
+      db.onversionchange = () => {
+        db.close();
+        if (invictusDbPromise === promise) invictusDbPromise = null;
+        invictusInitPromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      if (settled) return;
+      settled = true;
+      if (invictusDbPromise === promise) invictusDbPromise = null;
+      reject(request.error || invictusError('Could not open the INVICTUS database.'));
+    };
+    request.onblocked = () => {
+      if (settled) return;
+      settled = true;
+      if (invictusDbPromise === promise) invictusDbPromise = null;
+      reject(invictusError(
+        'The INVICTUS database upgrade is blocked by another open tab. Close other INVICTUS tabs and try again.',
+        'DATABASE_BLOCKED'
+      ));
+    };
+  });
+  invictusDbPromise = promise;
+  return promise;
+}
+
+async function invictusReadMetaAndSnapshot({ validate = false } = {}) {
+  const db = await invictusOpenDb();
+  const transaction = db.transaction(INVICTUS_ALL_STORES, 'readonly');
+  const done = invictusTransactionDone(transaction);
+  const requests = INVICTUS_ALL_STORES.map((store) =>
+    invictusRequestToPromise(transaction.objectStore(store).getAll())
+  );
+  const [results] = await Promise.all([Promise.all(requests), done]);
+  const byStore = Object.fromEntries(
+    INVICTUS_ALL_STORES.map((store, index) => [store, results[index]])
+  );
+  const meta = byStore.meta.find((record) => record.id === 'state') || null;
+  const snapshot = invictusEmptySnapshot();
+  for (const store of INVICTUS_DATA_STORES) {
+    snapshot[store] = invictusSortRecords(byStore[store]);
+  }
+  if (meta && Number.isFinite(meta.revision)) invictusRevision = meta.revision;
+  if (validate && meta?.initialized) invictusAssertValidSnapshot(snapshot);
+  return { meta, snapshot };
+}
+
+function invictusBroadcastChange(revision) {
+  try {
+    if (!invictusBroadcastChannel && typeof BroadcastChannel === 'function') {
+      invictusBroadcastChannel = new BroadcastChannel('invictus-db');
+      invictusBroadcastChannel.onmessage = (event) => {
+        const message = event.data;
+        if (message?.type !== 'changed' || !Number.isFinite(message.revision)) return;
+        if (message.revision === invictusRevision) return;
+        for (const listener of [...invictusExternalChangeListeners]) {
+          try { listener(message.revision); } catch { /* Listener errors must not break storage. */ }
+        }
+      };
+    }
+    invictusBroadcastChannel?.postMessage({ type: 'changed', revision });
+  } catch {
+    // BroadcastChannel is an enhancement; revision checks still protect writes.
+  }
+}
+
+async function invictusWriteSnapshotInternal(snapshot, metaPatch = {}, {
+  expectedRevision = undefined,
+  allowUninitialized = false,
+} = {}) {
+  const ordered = invictusWithSortOrder(snapshot);
+  invictusAssertValidSnapshot(ordered);
+  const db = await invictusOpenDb();
+
+  const result = await new Promise((resolve, reject) => {
+    const transaction = db.transaction(INVICTUS_ALL_STORES, 'readwrite');
+    let failure = null;
+    let nextMeta = null;
+    transaction.oncomplete = () => {
+      if (failure) reject(failure);
+      else resolve({ snapshot: ordered, meta: nextMeta });
+    };
+    transaction.onerror = () => {
+      reject(failure || transaction.error || invictusError('Could not save INVICTUS data.'));
+    };
+    transaction.onabort = () => {
+      reject(failure || transaction.error ||
+        invictusError('Saving INVICTUS data was cancelled.', 'TRANSACTION_ABORTED'));
+    };
+
+    const metaRequest = transaction.objectStore('meta').get('state');
+    metaRequest.onerror = () => {
+      failure = metaRequest.error || invictusError('Could not read database metadata.');
+      try { transaction.abort(); } catch { /* Original failure is retained. */ }
+    };
+    metaRequest.onsuccess = () => {
+      try {
+        const currentMeta = metaRequest.result || null;
+        const currentRevision = currentMeta?.revision || 0;
+        if (!allowUninitialized && !currentMeta?.initialized) {
+          throw invictusError('INVICTUS database is not initialised.', 'NOT_INITIALIZED');
+        }
+        if (expectedRevision !== undefined && expectedRevision !== currentRevision) {
+          throw invictusError(
+            'INVICTUS data changed in another tab. Reload before saving again.',
+            'REVISION_CONFLICT',
+            { expectedRevision, currentRevision }
+          );
+        }
+        nextMeta = {
+          ...(currentMeta || {}),
+          ...metaPatch,
+          id: 'state',
+          initialized: true,
+          schemaVersion: INVICTUS_SCHEMA_VERSION,
+          revision: currentRevision + 1,
+          updatedAt: invictusNow(),
+        };
+        for (const store of INVICTUS_DATA_STORES) {
+          const objectStore = transaction.objectStore(store);
+          objectStore.clear();
+          for (const record of ordered[store]) objectStore.put(invictusClone(record));
+        }
+        transaction.objectStore('meta').put(invictusClone(nextMeta));
+      } catch (error) {
+        failure = error;
+        try { transaction.abort(); } catch { /* Original failure is retained. */ }
+      }
+    };
+  });
+
+  invictusRevision = result.meta.revision;
+  invictusBroadcastChange(result.meta.revision);
+  return result;
+}
+
+function invictusQueueWrite(operation) {
+  const run = invictusWriteQueue.then(operation, operation);
+  invictusWriteQueue = run.catch(() => {});
+  return run;
+}
+
+function invictusWithWriteLock(operation) {
+  const locks = globalThis.navigator?.locks;
+  if (locks && typeof locks.request === 'function') {
+    return invictusQueueWrite(() =>
+      locks.request('invictus-db-write', { mode: 'exclusive' }, operation));
+  }
+  return invictusQueueWrite(operation);
+}
+
+function invictusReadLegacyRaw() {
+  if (!globalThis.localStorage) {
+    throw invictusError(
+      'Previous INVICTUS storage is not available in this browser or browsing mode.',
+      'LEGACY_STORAGE_UNAVAILABLE'
+    );
+  }
+  try {
+    return globalThis.localStorage.getItem(INVICTUS_STORAGE_KEY);
+  } catch (cause) {
+    const error = invictusError(
+      'Previous INVICTUS data could not be accessed. It has not been changed.',
+      'LEGACY_STORAGE_UNAVAILABLE'
+    );
+    error.cause = cause;
+    throw error;
+  }
+}
+
+async function invictusInitializeInternal(options = {}) {
+  const { meta, snapshot } = await invictusReadMetaAndSnapshot();
+  if (meta?.initialized) {
+    const errors = invictusValidateSnapshot(snapshot);
+    if (errors.length) {
+      throw invictusError(
+        'Stored INVICTUS data failed validation. It has been preserved for recovery.',
+        'CORRUPT_SNAPSHOT',
+        errors
+      );
+    }
+    return meta;
+  }
+
+  const raw = invictusReadLegacyRaw();
+  let initialSnapshot;
+  let migratedFrom;
+  let migrationWarnings = [];
+
+  if (raw === null) {
+    const converted = invictusConvertLegacyState(
+      invictusClone(DEFAULT_INVICTUS_DB),
+      { source: 'defaults' }
+    );
+    initialSnapshot = converted.snapshot;
+    migrationWarnings = converted.warnings;
+    migratedFrom = 'defaults';
+  } else {
+    try {
+      const parsed = JSON.parse(raw);
+      const converted = invictusConvertLegacyState(parsed, { source: INVICTUS_STORAGE_KEY });
+      initialSnapshot = converted.snapshot;
+      migrationWarnings = converted.warnings;
+      migratedFrom = INVICTUS_STORAGE_KEY;
+    } catch (cause) {
+      if (!options.discardCorruptLegacy) {
+        const detailText = Array.isArray(cause.details)
+          ? cause.details.join(' ')
+          : cause.message;
+        const error = invictusError(
+          `Your previous INVICTUS data could not be migrated safely. It has been left untouched for recovery. ${detailText}`,
+          'CORRUPT_LEGACY_DATA',
+          cause.details || cause.message
+        );
+        error.cause = cause;
+        throw error;
+      }
+      const converted = invictusConvertLegacyState(
+        invictusClone(DEFAULT_INVICTUS_DB),
+        { source: 'corrupt-legacy-discarded-by-user' }
+      );
+      initialSnapshot = converted.snapshot;
+      migrationWarnings = [
+        ...converted.warnings,
+        'Previous data could not be migrated and was left untouched in localStorage.',
+      ];
+      migratedFrom = 'corrupt-legacy-discarded-by-user';
+    }
+  }
+
+  const expectedChecksum = await invictusChecksum(initialSnapshot);
+  let written;
+  try {
+    written = await invictusWriteSnapshotInternal(initialSnapshot, {
+      migratedFrom,
+      migratedAt: invictusNow(),
+      createdAt: invictusNow(),
+      migrationWarnings,
+      migrationChecksum: expectedChecksum,
+    }, { expectedRevision: meta?.revision || 0, allowUninitialized: true });
+  } catch (error) {
+    if (error.code !== 'REVISION_CONFLICT') throw error;
+    // Without Web Locks, another tab may have completed first-run migration
+    // first. Use its verified database instead of overwriting it.
+    const current = await invictusReadMetaAndSnapshot();
+    if (!current.meta?.initialized) throw error;
+    invictusAssertValidSnapshot(current.snapshot);
+    return current.meta;
+  }
+
+  const verified = await invictusReadMetaAndSnapshot();
+  const actualChecksum = await invictusChecksum(verified.snapshot);
+  const expectedCounts = invictusSnapshotCounts(initialSnapshot);
+  const actualCounts = invictusSnapshotCounts(verified.snapshot);
+  if (JSON.stringify(expectedCounts) !== JSON.stringify(actualCounts) ||
+      expectedChecksum !== actualChecksum) {
+    throw invictusError(
+      'Database migration verification failed. Legacy data was left untouched.',
+      'MIGRATION_FAILED',
+      { expectedCounts, actualCounts, expectedChecksum, actualChecksum }
+    );
+  }
+  return written.meta;
+}
+
+function invictusInitialize(options = {}) {
+  if (invictusInitPromise && !options.discardCorruptLegacy) return invictusInitPromise;
+  const promise = invictusWithWriteLock(() => invictusInitializeInternal(options));
+  invictusInitPromise = promise;
+  promise.catch(() => {
+    if (invictusInitPromise === promise) invictusInitPromise = null;
+  });
+  return promise;
+}
+
+async function invictusLoadSnapshot() {
+  await invictusInitialize();
+  const { snapshot } = await invictusReadMetaAndSnapshot({ validate: true });
+  return snapshot;
+}
+
+async function invictusMutateSnapshot(mutator, metaPatch = {}) {
+  await invictusInitialize();
+  return invictusWithWriteLock(async () => {
+    const { meta, snapshot } = await invictusReadMetaAndSnapshot({ validate: true });
+    const draft = invictusClone(snapshot);
+    const result = await mutator(draft);
+    const written = await invictusWriteSnapshotInternal(draft, metaPatch, {
+      expectedRevision: meta?.revision || 0,
+    });
+    return { result, snapshot: written.snapshot, meta: written.meta };
+  });
+}
+
+async function invictusReplaceSnapshot(snapshot, {
+  rollback = true,
+  allowCorruptCurrent = false,
+  metaPatch = {},
+} = {}) {
+  if (!allowCorruptCurrent) await invictusInitialize();
+  return invictusWithWriteLock(async () => {
+    if (!allowCorruptCurrent) {
+      // Re-check under the lock; another tab may have initialised or changed
+      // data after the unlocked initialisation check.
+      await invictusInitializeInternal();
+    }
+    const current = await invictusReadMetaAndSnapshot();
+    const currentErrors = current.meta?.initialized
+      ? invictusValidateSnapshot(current.snapshot)
+      : [];
+    const patch = { ...metaPatch };
+    if (rollback) {
+      if (currentErrors.length) {
+        patch.corruptSnapshotArchive = current.snapshot;
+        patch.corruptSnapshotArchivedAt = invictusNow();
+        patch.corruptSnapshotErrors = currentErrors;
+      } else if (current.meta?.initialized) {
+        patch.rollbackSnapshot = current.snapshot;
+        patch.rollbackCreatedAt = invictusNow();
+      }
+    }
+    return invictusWriteSnapshotInternal(snapshot, patch, {
+      expectedRevision: current.meta?.revision || 0,
+      allowUninitialized: allowCorruptCurrent || !current.meta?.initialized,
+    });
+  });
+}
+
+function invictusFindRecord(records, id, label) {
+  const record = records.find((item) => item.id === id);
+  if (!record) throw invictusError(`${label} "${id}" was not found.`, 'NOT_FOUND');
+  return record;
+}
+
+function invictusApplyPatch(record, patch) {
+  if (!invictusIsObject(patch)) {
+    throw invictusError('Update values must be an object.', 'VALIDATION_FAILED');
+  }
+  if (invictusHasOwn(patch, 'id') && patch.id !== record.id) {
+    throw invictusError('Record id cannot be changed.', 'VALIDATION_FAILED');
+  }
+  return {
+    ...record,
+    ...invictusClone(patch),
+    id: record.id,
+    createdAt: record.createdAt || invictusNow(),
+    updatedAt: invictusNow(),
+  };
+}
+
+function invictusCrud(store, label, prefix, prepareCreate, prepareUpdate) {
+  return {
+    async list(filter) {
+      const snapshot = await invictusLoadSnapshot();
+      const records = invictusSortRecords(snapshot[store]).map((record) => invictusClone(record));
+      return typeof filter === 'function' ? records.filter(filter) : records;
+    },
+    async get(id) {
+      const snapshot = await invictusLoadSnapshot();
+      return invictusClone(invictusFindRecord(snapshot[store], id, label));
+    },
+    async create(input = {}) {
+      const { result } = await invictusMutateSnapshot((draft) => {
+        const now = invictusNow();
+        let record = {
+          ...invictusClone(input),
+          id: invictusCleanString(input.id) || invictusMakeId(prefix),
+          createdAt: input.createdAt || now,
+          updatedAt: input.updatedAt || input.createdAt || now,
+        };
+        if (prepareCreate) record = prepareCreate(record, draft) || record;
+        if (draft[store].some((item) => item.id === record.id)) {
+          throw invictusError(`${label} id "${record.id}" already exists.`, 'DUPLICATE_ID');
+        }
+        draft[store].push(record);
+        return invictusClone(record);
+      });
+      return result;
+    },
+    async update(id, patch = {}) {
+      const { result } = await invictusMutateSnapshot((draft) => {
+        const index = draft[store].findIndex((item) => item.id === id);
+        if (index < 0) throw invictusError(`${label} "${id}" was not found.`, 'NOT_FOUND');
+        let record = invictusApplyPatch(draft[store][index], patch);
+        if (prepareUpdate) record = prepareUpdate(record, draft, draft[store][index]) || record;
+        draft[store][index] = record;
+        return invictusClone(record);
+      });
+      return result;
+    },
+    async remove(id) {
+      const { result } = await invictusMutateSnapshot((draft) => {
+        const index = draft[store].findIndex((item) => item.id === id);
+        if (index < 0) throw invictusError(`${label} "${id}" was not found.`, 'NOT_FOUND');
+        const [removed] = draft[store].splice(index, 1);
+        return invictusClone(removed);
+      });
+      return result;
+    },
+  };
+}
+
+function invictusPrepareSubject(record) {
+  const name = invictusCleanString(record.name);
+  return {
+    ...record,
+    name,
+    normalizedName: invictusNormalizeName(name),
+    note: typeof record.note === 'string' ? record.note : '',
+    attendanceBaselineAttended: record.attendanceBaselineAttended ?? 0,
+    attendanceBaselineTotal: record.attendanceBaselineTotal ?? 0,
+  };
+}
+
+const invictusSubjectsApi = {
+  ...invictusCrud('subjects', 'Subject', 'subject', invictusPrepareSubject, invictusPrepareSubject),
+  async search(query = '') {
+    const normalizedQuery = invictusNormalizeName(query);
+    const subjects = await this.list();
+    if (!normalizedQuery) return subjects;
+    return subjects.filter((subject) =>
+      subject.normalizedName.includes(normalizedQuery));
+  },
+  async create(input = {}) {
+    const values = typeof input === 'string' ? { name: input } : input;
+    return invictusCrud(
+      'subjects', 'Subject', 'subject', invictusPrepareSubject, invictusPrepareSubject
+    ).create(values);
+  },
+  async remove(id) {
+    const { result } = await invictusMutateSnapshot((draft) => {
+      const subject = invictusFindRecord(draft.subjects, id, 'Subject');
+      const counts = {
+        assessments: draft.assessments.filter((item) => item.subjectId === id).length,
+        attendanceRecords: draft.attendanceRecords.filter((item) => item.subjectId === id).length,
+        chapters: draft.chapters.filter((item) => item.subjectId === id).length,
+        tasksUnlinked: draft.tasks.filter((item) => item.subjectId === id).length,
+        timetableEntriesUnlinked: draft.timetableEntries.filter((item) => item.subjectId === id).length,
+      };
+      draft.subjects = draft.subjects.filter((item) => item.id !== id);
+      draft.assessments = draft.assessments.filter((item) => item.subjectId !== id);
+      draft.attendanceRecords = draft.attendanceRecords.filter((item) => item.subjectId !== id);
+      draft.chapters = draft.chapters.filter((item) => item.subjectId !== id);
+      draft.tasks = draft.tasks.map((task) => task.subjectId === id
+        ? { ...task, subjectId: null, subject: task.subject || subject.name, updatedAt: invictusNow() }
+        : task);
+      draft.timetableEntries = draft.timetableEntries.map((entry) => entry.subjectId === id
+        ? { ...entry, subjectId: null, updatedAt: invictusNow() }
+        : entry);
+      return { subject: invictusClone(subject), counts };
+    });
+    return result;
+  },
+};
+
+const invictusAttendanceApi = {
+  ...invictusCrud('attendanceRecords', 'Attendance record', 'attendance'),
+  async create(input = {}) {
+    const { result } = await invictusMutateSnapshot((draft) => {
+      const existing = draft.attendanceRecords.find((record) =>
+        record.subjectId === input.subjectId && record.date === input.date);
+      const now = invictusNow();
+      if (existing) {
+        const updated = {
+          ...existing,
+          ...invictusClone(input),
+          id: existing.id,
+          createdAt: existing.createdAt || now,
+          updatedAt: now,
+        };
+        draft.attendanceRecords = draft.attendanceRecords.map((record) =>
+          record.id === existing.id ? updated : record);
+        return invictusClone(updated);
+      }
+      const record = {
+        ...invictusClone(input),
+        id: invictusCleanString(input.id) || invictusMakeId('attendance'),
+        createdAt: input.createdAt || now,
+        updatedAt: input.updatedAt || input.createdAt || now,
+      };
+      if (draft.attendanceRecords.some((item) => item.id === record.id)) {
+        throw invictusError(`Attendance record id "${record.id}" already exists.`, 'DUPLICATE_ID');
+      }
+      draft.attendanceRecords.push(record);
+      return invictusClone(record);
+    });
+    return result;
+  },
+};
+
+function invictusPreviewImportData(data) {
+  try {
+    if (!invictusIsObject(data)) {
+      throw invictusConversionError(['Imported file must contain a JSON object.']);
+    }
+    let format;
+    let snapshot;
+    let warnings = [];
+    if (data.app === 'INVICTUS' && invictusIsObject(data.data)) {
+      if (data.schemaVersion !== INVICTUS_SCHEMA_VERSION) {
+        throw invictusConversionError([
+          `Unsupported INVICTUS schema version "${data.schemaVersion}".`,
+        ]);
+      }
+      format = 'invictus-export-v2';
+      snapshot = invictusNormalizeImportedSnapshot(data.data);
+    } else if (INVICTUS_DATA_STORES.some((store) => invictusHasOwn(data, store)) &&
+               !invictusHasOwn(data, 'subjects')) {
+      format = 'snapshot';
+      snapshot = invictusNormalizeImportedSnapshot(data);
+    } else {
+      format = 'legacy-state';
+      const converted = invictusConvertLegacyState(data, { source: 'json-import' });
+      snapshot = converted.snapshot;
+      warnings = converted.warnings;
+    }
+    return {
+      ok: true,
+      format,
+      counts: invictusSnapshotCounts(snapshot),
+      warnings,
+      errors: [],
+      snapshot,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      format: null,
+      counts: null,
+      warnings: [],
+      errors: error.details || [error.message],
+      snapshot: null,
+    };
+  }
+}
+
+const InvictusDB = {
+  constants: {
+    databaseName: INVICTUS_DB_NAME,
+    databaseVersion: INVICTUS_DB_VERSION,
+    schemaVersion: INVICTUS_SCHEMA_VERSION,
+    legacyStorageKey: INVICTUS_STORAGE_KEY,
+    stores: [...INVICTUS_DATA_STORES],
+  },
+  makeId: invictusMakeId,
+  async ready(options = {}) {
+    return invictusInitialize(options);
+  },
+  async getMeta() {
+    const { meta, snapshot } = await invictusReadMetaAndSnapshot();
+    if (!meta) return null;
+    const { rollbackSnapshot, corruptSnapshotArchive, ...safeMeta } = meta;
+    return {
+      ...invictusClone(safeMeta),
+      hasRollback: Boolean(rollbackSnapshot),
+      hasCorruptSnapshotArchive: Boolean(corruptSnapshotArchive),
+      counts: invictusSnapshotCounts(snapshot),
+    };
+  },
+  async getRevision() {
+    const { meta } = await invictusReadMetaAndSnapshot();
+    return meta?.revision || 0;
+  },
+  async loadState() {
+    const snapshot = await invictusLoadSnapshot();
+    return invictusSnapshotToLegacyState(snapshot);
+  },
+  async saveState(state, { expectedRevision = invictusRevision } = {}) {
+    await invictusInitialize();
+    const converted = invictusConvertLegacyState(state, { source: 'app-state' });
+    // Preserve a rollback/archive record that is not represented in UI state.
+    const current = await invictusReadMetaAndSnapshot({ validate: true });
+    const archive = current.snapshot.settings.find((setting) => setting.id === 'legacyArchive');
+    if (archive && !converted.snapshot.settings.some((setting) => setting.id === 'legacyArchive')) {
+      converted.snapshot.settings.push(invictusClone(archive));
+    }
+    const written = await invictusWithWriteLock(() =>
+      invictusWriteSnapshotInternal(converted.snapshot, {}, { expectedRevision }));
+    return {
+      state: invictusSnapshotToLegacyState(written.snapshot),
+      revision: written.meta.revision,
+      warnings: converted.warnings,
+    };
+  },
+  subjects: invictusSubjectsApi,
+  assessments: invictusCrud('assessments', 'Assessment', 'assessment'),
+  attendance: invictusAttendanceApi,
+  chapters: invictusCrud('chapters', 'Chapter', 'chapter'),
+  tasks: invictusCrud('tasks', 'Task', 'task', (record) => ({
+    ...record,
+    subjectId: record.subjectId ?? null,
+    subject: typeof record.subject === 'string' ? record.subject : 'General',
+    due: typeof record.due === 'string' ? record.due : 'Tomorrow',
+    dueDate: record.dueDate ?? null,
+    priority: record.priority ?? 'Medium',
+    done: record.done ?? false,
+    reminderAt: record.reminderAt ?? null,
+    completedAt: record.completedAt ?? null,
+  })),
+  timetable: invictusCrud('timetableEntries', 'Timetable entry', 'timetable', (record) => ({
+    ...record,
+    subjectId: record.subjectId ?? null,
+    time: typeof record.time === 'string' ? record.time : '',
+    dayOfWeek: record.dayOfWeek ?? null,
+    startTime: record.startTime ?? null,
+    endTime: record.endTime ?? null,
+    tag: typeof record.tag === 'string' ? record.tag : 'Class',
+  })),
+  events: invictusCrud('events', 'Event', 'event'),
+  goals: invictusCrud('goals', 'Goal', 'goal', (record) => ({
+    ...record,
+    unit: record.unit ?? null,
+  })),
+  notifications: invictusCrud('notifications', 'Notification', 'notification'),
+  settings: {
+    async get() {
+      const snapshot = await invictusLoadSnapshot();
+      const byId = Object.fromEntries(snapshot.settings.map((setting) => [setting.id, setting.value]));
+      return {
+        profile: invictusClone(byId.profile),
+        preferences: invictusClone(byId.preferences),
+        progress: invictusClone(byId.progress),
+        legacyArchive: byId.legacyArchive ? invictusClone(byId.legacyArchive) : null,
+      };
+    },
+    async update(patch = {}) {
+      const { result } = await invictusMutateSnapshot((draft) => {
+        for (const key of ['profile', 'preferences', 'progress']) {
+          if (!invictusHasOwn(patch, key)) continue;
+          if (!invictusIsObject(patch[key])) {
+            throw invictusError(`Settings ${key} must be an object.`, 'VALIDATION_FAILED');
+          }
+          const index = draft.settings.findIndex((setting) => setting.id === key);
+          draft.settings[index] = {
+            ...draft.settings[index],
+            value: { ...draft.settings[index].value, ...invictusClone(patch[key]) },
+          };
+        }
+        const byId = Object.fromEntries(draft.settings.map((setting) => [setting.id, setting.value]));
+        return {
+          profile: invictusClone(byId.profile),
+          preferences: invictusClone(byId.preferences),
+          progress: invictusClone(byId.progress),
+        };
+      });
+      return result;
+    },
+  },
+  async exportData() {
+    await invictusInitialize();
+    const { meta, snapshot } = await invictusReadMetaAndSnapshot({ validate: true });
+    return {
+      app: 'INVICTUS',
+      schemaVersion: INVICTUS_SCHEMA_VERSION,
+      exportedAt: invictusNow(),
+      revision: meta?.revision || 0,
+      counts: invictusSnapshotCounts(snapshot),
+      checksum: await invictusChecksum(snapshot),
+      data: invictusClone(snapshot),
+    };
+  },
+  previewImport(data) {
+    const preview = invictusPreviewImportData(data);
+    const { snapshot, ...publicPreview } = preview;
+    return publicPreview;
+  },
+  async importData(data, { confirmed = false } = {}) {
+    if (!confirmed) {
+      throw invictusError(
+        'Import requires explicit confirmation after preview.',
+        'CONFIRMATION_REQUIRED'
+      );
+    }
+    const preview = invictusPreviewImportData(data);
+    if (!preview.ok) {
+      throw invictusConversionError(preview.errors);
+    }
+    const written = await invictusReplaceSnapshot(preview.snapshot, {
+      rollback: true,
+      allowCorruptCurrent: true,
+      metaPatch: {
+        lastImportAt: invictusNow(),
+        lastImportFormat: preview.format,
+        lastImportWarnings: preview.warnings,
+      },
+    });
+    return {
+      format: preview.format,
+      counts: preview.counts,
+      warnings: preview.warnings,
+      revision: written.meta.revision,
+      state: invictusSnapshotToLegacyState(written.snapshot),
+    };
+  },
+  async restoreRollback({ confirmed = false } = {}) {
+    if (!confirmed) {
+      throw invictusError('Rollback restore requires explicit confirmation.', 'CONFIRMATION_REQUIRED');
+    }
+    const { meta } = await invictusReadMetaAndSnapshot();
+    if (!meta?.rollbackSnapshot) {
+      throw invictusError('No rollback snapshot is available.', 'NO_ROLLBACK');
+    }
+    const snapshot = invictusNormalizeImportedSnapshot(meta.rollbackSnapshot);
+    const written = await invictusReplaceSnapshot(snapshot, {
+      rollback: true,
+      allowCorruptCurrent: true,
+      metaPatch: { lastRollbackRestoreAt: invictusNow() },
+    });
+    return {
+      revision: written.meta.revision,
+      counts: invictusSnapshotCounts(written.snapshot),
+      state: invictusSnapshotToLegacyState(written.snapshot),
+    };
+  },
+  async resetData({ confirmed = false } = {}) {
+    if (!confirmed) {
+      throw invictusError('Reset requires explicit confirmation.', 'CONFIRMATION_REQUIRED');
+    }
+    const converted = invictusConvertLegacyState(
+      invictusClone(DEFAULT_INVICTUS_DB),
+      { source: 'reset' }
+    );
+    const written = await invictusReplaceSnapshot(converted.snapshot, {
+      rollback: true,
+      allowCorruptCurrent: true,
+      metaPatch: { lastResetAt: invictusNow() },
+    });
+    invictusInitPromise = Promise.resolve(written.meta);
+    return {
+      revision: written.meta.revision,
+      state: invictusSnapshotToLegacyState(written.snapshot),
+    };
+  },
+  async getRecoveryInfo() {
+    let meta = null;
+    let snapshot = null;
+    let snapshotErrors = [];
+    try {
+      ({ meta, snapshot } = await invictusReadMetaAndSnapshot());
+      if (meta?.initialized) snapshotErrors = invictusValidateSnapshot(snapshot);
+    } catch (error) {
+      snapshotErrors = [error.message];
+    }
+    let legacyRaw = null;
+    let legacyError = null;
+    try {
+      legacyRaw = invictusReadLegacyRaw();
+    } catch (error) {
+      legacyError = error.message;
+    }
+    return {
+      initialized: Boolean(meta?.initialized),
+      revision: meta?.revision || 0,
+      snapshotErrors,
+      hasRollback: Boolean(meta?.rollbackSnapshot),
+      hasCorruptSnapshotArchive: Boolean(meta?.corruptSnapshotArchive),
+      hasLegacyData: legacyRaw !== null,
+      legacyError,
+    };
+  },
+  getLegacyRaw() {
+    return invictusReadLegacyRaw();
+  },
+  async recoverFromLegacy({ confirmed = false } = {}) {
+    if (!confirmed) {
+      throw invictusError('Legacy recovery requires explicit confirmation.', 'CONFIRMATION_REQUIRED');
+    }
+    const raw = invictusReadLegacyRaw();
+    if (raw === null) throw invictusError('No legacy INVICTUS data was found.', 'NOT_FOUND');
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (cause) {
+      const error = invictusError('Legacy INVICTUS data is not valid JSON.', 'CORRUPT_LEGACY_DATA');
+      error.cause = cause;
+      throw error;
+    }
+    const converted = invictusConvertLegacyState(parsed, { source: 'legacy-recovery' });
+    const written = await invictusReplaceSnapshot(converted.snapshot, {
+      rollback: true,
+      allowCorruptCurrent: true,
+      metaPatch: { lastLegacyRecoveryAt: invictusNow() },
+    });
+    invictusInitPromise = Promise.resolve(written.meta);
+    return {
+      revision: written.meta.revision,
+      warnings: converted.warnings,
+      state: invictusSnapshotToLegacyState(written.snapshot),
+    };
+  },
+  onExternalChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    invictusExternalChangeListeners.add(listener);
+    // Ensure the channel exists so messages from other tabs are received.
+    invictusBroadcastChange(invictusRevision);
+    return () => invictusExternalChangeListeners.delete(listener);
+  },
+};
+
+globalThis.InvictusDB = InvictusDB;
+
+async function loadInvictusDb(options = {}) {
+  await invictusInitialize(options);
+  return InvictusDB.loadState();
+}
+
+async function saveInvictusDb(db, options = {}) {
+  const result = await InvictusDB.saveState(db, options);
+  return result.state;
+}
+
+async function resetInvictusDb(options = {}) {
+  const result = await InvictusDB.resetData(options);
+  return result.state;
 }
