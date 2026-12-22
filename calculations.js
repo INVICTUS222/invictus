@@ -5,9 +5,12 @@ function calcSubjectAverage(subject) {
 }
 
 function calcOverallPercentage(subjects) {
-  if (!subjects || !subjects.length) return 0;
-  const sum = subjects.reduce((acc, s) => acc + calcSubjectAverage(s), 0);
-  return Number((sum / subjects.length).toFixed(1));
+  // A subject with no marks yet is "no data", not 0%. Including it would
+  // punish the average merely for organising a new subject.
+  const graded = (subjects || []).filter((s) => s.marks && s.marks.length);
+  if (!graded.length) return 0;
+  const sum = graded.reduce((acc, s) => acc + calcSubjectAverage(s), 0);
+  return Number((sum / graded.length).toFixed(1));
 }
 
 function calcCgpaFromPercentage(pct) {
@@ -21,6 +24,7 @@ function calcSyllabusCompletion(subject) {
 }
 
 function findWeakestSubject(subjects) {
-  if (!subjects || !subjects.length) return null;
-  return [...subjects].sort((a, b) => calcSubjectAverage(a) - calcSubjectAverage(b))[0];
+  const graded = (subjects || []).filter((s) => s.marks && s.marks.length);
+  if (!graded.length) return null;
+  return [...graded].sort((a, b) => calcSubjectAverage(a) - calcSubjectAverage(b))[0];
 }

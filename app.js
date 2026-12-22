@@ -103,7 +103,7 @@ function performDbOperation(operation, successMessage = '') {
 function applyTheme() {
   if (!state) return;
   document.body.classList.toggle('invictus-light', !state.preferences.darkMode);
-  document.getElementById('boardLabel').textContent = state.profile.educationSystem;
+  document.getElementById('boardLabel').textContent = state.profile.educationSystem || 'Personal Life Management';
   document.getElementById('welcomeTitle').textContent = `Hello, ${state.profile.name}!`;
   document.getElementById('streakPill').textContent = `${state.streakDays}d streak`;
 
@@ -119,17 +119,23 @@ function renderHome() {
   const att = calcOverallAttendance(state.subjects);
   const pendingCount = state.homework.filter((h) => !h.done).length;
 
+  const hasMarks = state.subjects.some((s) => s.marks.length);
   return `
+    ${state.subjects.length === 0 ? `
+    <div class="card">
+      <h2 class="section-title">Welcome to your INVICTUS</h2>
+      <p class="muted">This is a clean personal setup — no sample marks or fake progress. Start by adding your first real subject in Academics, then add your timetable and tasks.</p>
+    </div>` : ''}
     <div class="stats-grid">
       <div class="stat-box highlight">
         <p class="stat-label">Average</p>
-        <p class="stat-value">${avgPct}%</p>
-        <p class="stat-sub">GPA ${cgpa}/10</p>
+        <p class="stat-value">${hasMarks ? `${avgPct}%` : '—'}</p>
+        <p class="stat-sub">${hasMarks ? `GPA ${cgpa}/10` : 'No marks yet'}</p>
       </div>
       <div class="stat-box">
         <p class="stat-label">Attendance</p>
-        <p class="stat-value">${att.pct}%</p>
-        <p class="stat-sub">${att.attended}/${att.total}</p>
+        <p class="stat-value">${att.total ? `${att.pct}%` : '—'}</p>
+        <p class="stat-sub">${att.total ? `${att.attended}/${att.total}` : 'No classes yet'}</p>
       </div>
       <div class="stat-box">
         <p class="stat-label">Homework</p>
@@ -157,7 +163,7 @@ function renderHome() {
 
     <div class="card">
       <h2 class="section-title">Today’s Timetable</h2>
-      ${state.timetable
+      ${state.timetable.length ? state.timetable
         .map(
           (slot) => `
           <div class="row-item">
@@ -168,12 +174,12 @@ function renderHome() {
             <span class="chip-btn">${escapeHtml(slot.tag)}</span>
           </div>`
         )
-        .join('')}
+        .join('') : '<p class="muted">No timetable yet. Add your first class or study session in Planner.</p>'}
     </div>
 
     <div class="card">
       <h2 class="section-title">Assignments</h2>
-      ${state.homework
+      ${state.homework.length ? state.homework
         .map(
           (h) => `
           <div class="row-item">
@@ -186,7 +192,7 @@ function renderHome() {
             </button>
           </div>`
         )
-        .join('')}
+        .join('') : '<p class="muted">No assignments yet. Add your first task above.</p>'}
     </div>
   `;
 }
@@ -218,7 +224,7 @@ function renderAcademics() {
             (s) =>
               `<button type="button" class="chip-btn" data-select-sub="${escapeHtml(s.id)}">${escapeHtml(s.name)}</button>`
           )
-          .join('') || '<p class="muted">No subjects match your search.</p>'}
+          .join('') || (state.subjects.length ? '<p class="muted">No subjects match your search.</p>' : '<p class="muted">No subjects yet — add your first real subject above.</p>')}
       </div>
     </div>
 
@@ -259,7 +265,7 @@ function renderAcademics() {
 
         <textarea class="textarea" id="subjectNoteArea" rows="2" placeholder="Subject notes...">${escapeHtml(sub.note || '')}</textarea>
       </div>`
-        : ''
+        : '<div class="card"><p class="muted">After adding a subject, you can add its marks, chapters, attendance and notes here.</p></div>'
     }
   `;
 }
@@ -285,16 +291,16 @@ function renderPlanner() {
         <input class="input" id="slotTimeInput" placeholder="14:00 – 14:50" />
         <button class="btn-primary" id="addSlotBtn">Add</button>
       </div>
-      ${state.timetable
+      ${state.timetable.length ? state.timetable
         .map((t) => `<div class="row-item"><strong>${escapeHtml(t.title)}</strong><span class="muted">${escapeHtml(t.time)}</span></div>`)
-        .join('')}
+        .join('') : '<p class="muted">No timetable slots yet.</p>'}
     </div>
 
     <div class="card">
       <h2 class="section-title">Upcoming Events</h2>
-      ${state.events
+      ${state.events.length ? state.events
         .map((ev) => `<div class="row-item"><div><strong>${escapeHtml(ev.title)}</strong><div class="muted">${escapeHtml(ev.date)}</div></div><span class="chip-btn">${escapeHtml(ev.type)}</span></div>`)
-        .join('')}
+        .join('') : '<p class="muted">No upcoming events yet.</p>'}
     </div>
   `;
 }
@@ -305,16 +311,16 @@ function renderProgress() {
     <div class="card">
       <h2 class="section-title">Performance & Streaks</h2>
       <p class="muted">Streak: <strong>${escapeHtml(state.streakDays)} days</strong> · Pomodoros: <strong>${escapeHtml(state.completedPomodoros)}</strong> · XP: <strong>${escapeHtml(state.points)}</strong></p>
-      ${state.subjects
+      ${state.subjects.length ? state.subjects
         .map((s) => {
           const pct = calcSubjectAverage(s);
           return `
             <div style="margin-bottom:10px">
-              <div class="row-item" style="margin-bottom:4px"><span>${escapeHtml(s.name)}</span><strong>${pct}%</strong></div>
+              <div class="row-item" style="margin-bottom:4px"><span>${escapeHtml(s.name)}</span><strong>${s.marks.length ? `${pct}%` : 'No marks yet'}</strong></div>
               <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
             </div>`;
         })
-        .join('')}
+        .join('') : '<p class="muted">No subjects yet. Your real progress will appear here after you add subjects and marks.</p>'}
       ${
         weak
           ? `<p class="muted">Focus priority: <strong>${escapeHtml(weak.name)}</strong> (${calcSubjectAverage(weak)}%)</p>`
@@ -333,7 +339,7 @@ function renderGoals() {
         <input class="input" id="goalTargetInput" type="number" value="100" style="max-width:85px" />
         <button class="btn-primary" id="addGoalBtn">Add</button>
       </div>
-      ${state.goals
+      ${state.goals.length ? state.goals
         .map((g) => {
           const pct = Math.min(100, Math.round((g.current / g.target) * 100));
           return `
@@ -346,7 +352,7 @@ function renderGoals() {
               </div>
             </div>`;
         })
-        .join('')}
+        .join('') : '<p class="muted">No goals yet. Add your first real goal above.</p>'}
     </div>
   `;
 }
@@ -361,6 +367,7 @@ function renderProfile() {
       </div>
       <div class="form-row">
         <select class="select" id="profBoardSelect">
+          <option value="" ${!state.profile.educationSystem ? 'selected' : ''}>Education system not set</option>
           <option ${state.profile.educationSystem === 'Maharashtra State Board / HSC' ? 'selected' : ''}>Maharashtra State Board / HSC</option>
           <option ${state.profile.educationSystem === 'CBSE' ? 'selected' : ''}>CBSE</option>
           <option ${state.profile.educationSystem === 'University / College' ? 'selected' : ''}>University / College</option>
@@ -453,9 +460,11 @@ function bindEvents() {
 
   document.getElementById('alertsBtn').onclick = () => {
     const panel = document.getElementById('alertsPanel');
-    panel.innerHTML = state.notifications
-      .map((n) => `<div class="row-item"><span>${escapeHtml(n.text)}</span></div>`)
-      .join('');
+    panel.innerHTML = state.notifications.length
+      ? state.notifications
+          .map((n) => `<div class="row-item"><span>${escapeHtml(n.text)}</span></div>`)
+          .join('')
+      : '<div class="row-item"><span>No notifications yet.</span></div>';
     panel.classList.toggle('hidden');
   };
 
@@ -732,12 +741,12 @@ function bindEvents() {
           return;
         }
       }
-      if (!window.confirm('Reset INVICTUS to the starting data? A rollback copy will be saved first.')) {
+      if (!window.confirm('Reset INVICTUS to a clean personal setup with no sample data? A rollback copy will be saved first.')) {
         return;
       }
       performDbOperation(
         () => resetInvictusDb({ confirmed: true }),
-        'Data reset. A rollback copy is available.'
+        'Clean setup ready. A rollback copy is available.'
       );
     };
   }
@@ -849,7 +858,7 @@ function bindRecoveryEvents() {
   const startFreshBtn = document.getElementById('startFreshBtn');
   if (startFreshBtn) {
     startFreshBtn.onclick = async () => {
-      if (!window.confirm('Start with the starting data? Existing database and previous local data will be preserved where possible, but will no longer be shown.')) {
+      if (!window.confirm('Start with a clean personal setup? Existing database and previous local data will be preserved where possible, but will no longer be shown.')) {
         return;
       }
       try {
