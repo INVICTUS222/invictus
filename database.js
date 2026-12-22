@@ -394,6 +394,39 @@ function invictusValidateSnapshot(snapshot) {
         !invictusValidDateTime(task.completedAt)) {
       errors.push(`Task "${task.id}" has an invalid completion time.`);
     }
+    if (task.kind !== null && task.kind !== undefined &&
+        !['task', 'homework', 'deadline'].includes(task.kind)) {
+      errors.push(`Task "${task.id}" has an invalid kind.`);
+    }
+    if (task.starred !== null && task.starred !== undefined &&
+        typeof task.starred !== 'boolean') {
+      errors.push(`Task "${task.id}" starred must be true or false.`);
+    }
+    if (task.dueTime !== null && task.dueTime !== undefined &&
+        (typeof task.dueTime !== 'string' ||
+         !/^([01]\d|2[0-3]):[0-5]\d$/.test(task.dueTime))) {
+      errors.push(`Task "${task.id}" has an invalid due time.`);
+    }
+    if (task.subtasks !== null && task.subtasks !== undefined) {
+      if (!Array.isArray(task.subtasks)) {
+        errors.push(`Task "${task.id}" subtasks must be a list.`);
+      } else {
+        const subtaskIds = new Set();
+        for (const subtask of task.subtasks) {
+          if (!invictusIsObject(subtask) || !invictusCleanString(subtask.id) ||
+              !invictusCleanString(subtask.title) ||
+              typeof subtask.done !== 'boolean') {
+            errors.push(`Task "${task.id}" has an invalid subtask.`);
+            break;
+          }
+          if (subtaskIds.has(subtask.id)) {
+            errors.push(`Task "${task.id}" has duplicate subtask ids.`);
+            break;
+          }
+          subtaskIds.add(subtask.id);
+        }
+      }
+    }
   }
 
   for (const entry of snapshot.timetableEntries) {
@@ -415,12 +448,23 @@ function invictusValidateSnapshot(snapshot) {
         errors.push(`Timetable entry "${entry.id}" has an invalid ${field}.`);
       }
     }
+    if (entry.date !== null && entry.date !== undefined &&
+        !invictusValidDateString(entry.date)) {
+      errors.push(`Timetable entry "${entry.id}" has an invalid date.`);
+    }
   }
 
   for (const event of snapshot.events) {
     if (!invictusCleanString(event.title)) errors.push(`Event "${event.id}" is missing a title.`);
     if (typeof event.date !== 'string' || typeof event.type !== 'string') {
       errors.push(`Event "${event.id}" date/type values must be text.`);
+    }
+    for (const field of ['startTime', 'endTime']) {
+      if (event[field] !== null && event[field] !== undefined &&
+          (typeof event[field] !== 'string' ||
+           !/^([01]\d|2[0-3]):[0-5]\d$/.test(event[field]))) {
+        errors.push(`Event "${event.id}" has an invalid ${field}.`);
+      }
     }
   }
 
@@ -803,6 +847,28 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     if (!['Low', 'Medium', 'High'].includes(priority)) {
       errors.push(`${path}.priority is invalid.`);
     }
+    const kind = invictusHasOwn(task, 'kind') && task.kind !== null
+      ? task.kind : 'homework';
+    if (!['task', 'homework', 'deadline'].includes(kind)) {
+      errors.push(`${path}.kind is invalid.`);
+    }
+    if (invictusHasOwn(task, 'starred') && task.starred !== null &&
+        typeof task.starred !== 'boolean') {
+      errors.push(`${path}.starred must be true or false.`);
+    }
+    if (invictusHasOwn(task, 'subtasks') && task.subtasks !== null &&
+        !Array.isArray(task.subtasks)) {
+      errors.push(`${path}.subtasks must be a list.`);
+    }
+    const subtasks = Array.isArray(task.subtasks)
+      ? task.subtasks.filter((sub) => invictusIsObject(sub) &&
+          invictusCleanString(sub.title)).map((sub, subIndex) => ({
+          ...invictusClone(sub),
+          id: invictusCleanString(sub.id) || `sub-${index}-${subIndex}`,
+          title: invictusCleanString(sub.title),
+          done: sub.done === true,
+        }))
+      : [];
     return {
       ...invictusClone(task),
       id: invictusRecordId(task, 'task', path, errors, warnings, taskIds, { remapDuplicates: true }),
@@ -812,6 +878,10 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       due: invictusStrictString(task, 'due', path, errors, { fallback: 'Tomorrow' }),
       dueDate: task.dueDate ?? null,
       priority: ['Low', 'Medium', 'High'].includes(priority) ? priority : 'Medium',
+      kind: ['task', 'homework', 'deadline'].includes(kind) ? kind : 'homework',
+      starred: task.starred === true,
+      dueTime: task.dueTime ?? null,
+      subtasks,
       done: invictusStrictBoolean(task, 'done', path, errors, { fallback: false }),
       reminderAt: task.reminderAt ?? null,
       createdAt: task.createdAt || now,
@@ -833,6 +903,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       title: invictusStrictString(entry, 'title', path, errors, { required: true, fallback: '' }),
       time: invictusStrictString(entry, 'time', path, errors, { fallback: '' }),
       dayOfWeek: invictusHasOwn(entry, 'dayOfWeek') ? entry.dayOfWeek : null,
+      date: entry.date ?? null,
       startTime: entry.startTime ?? null,
       endTime: entry.endTime ?? null,
       tag: invictusStrictString(entry, 'tag', path, errors, { fallback: 'Class' }),
@@ -851,6 +922,8 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       date: invictusStrictString(event, 'date', path, errors, { required: true, fallback: '' }),
       title: invictusStrictString(event, 'title', path, errors, { required: true, fallback: '' }),
       type: invictusStrictString(event, 'type', path, errors, { fallback: 'Event' }),
+      startTime: event.startTime ?? null,
+      endTime: event.endTime ?? null,
       createdAt: event.createdAt || now,
       updatedAt: event.updatedAt || event.createdAt || now,
     };
@@ -1644,6 +1717,10 @@ const InvictusDB = {
     subject: typeof record.subject === 'string' ? record.subject : 'General',
     due: typeof record.due === 'string' ? record.due : 'Tomorrow',
     dueDate: record.dueDate ?? null,
+    dueTime: record.dueTime ?? null,
+    kind: record.kind ?? 'homework',
+    starred: record.starred ?? false,
+    subtasks: Array.isArray(record.subtasks) ? record.subtasks : [],
     priority: record.priority ?? 'Medium',
     done: record.done ?? false,
     reminderAt: record.reminderAt ?? null,
@@ -1654,11 +1731,17 @@ const InvictusDB = {
     subjectId: record.subjectId ?? null,
     time: typeof record.time === 'string' ? record.time : '',
     dayOfWeek: record.dayOfWeek ?? null,
+    date: record.date ?? null,
     startTime: record.startTime ?? null,
     endTime: record.endTime ?? null,
     tag: typeof record.tag === 'string' ? record.tag : 'Class',
   })),
-  events: invictusCrud('events', 'Event', 'event'),
+  events: invictusCrud('events', 'Event', 'event', (record) => ({
+    ...record,
+    type: typeof record.type === 'string' ? record.type : 'Event',
+    startTime: record.startTime ?? null,
+    endTime: record.endTime ?? null,
+  })),
   goals: invictusCrud('goals', 'Goal', 'goal', (record) => ({
     ...record,
     unit: record.unit ?? null,

@@ -5,6 +5,12 @@ let selectedSubjectId = '';
 let subjectSearchQuery = '';
 let academicIntervalKey = 'all';
 let targetCalc = { targetPct: '', currentScore: '', currentMax: '', remainingMax: '', result: null, error: '', touched: false };
+let plannerMonth = '';
+let plannerSelectedDate = '';
+let plannerQuickOpen = false;
+let plannerQuickType = 'task';
+let plannerFilter = 'all';
+let plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '' };
 let focusSeconds = 25 * 60;
 let focusInterval = null;
 let databaseRevision = 0;
@@ -128,7 +134,7 @@ function renderHome() {
   const bringTomorrow = [
     ...pendingHomework.slice(0, 4).map((h) => ({
       label: h.title,
-      meta: [h.subject, h.due].filter(Boolean).join(' · '),
+      meta: [h.subject, plannerDueLabel(h, plannerTodayKey())].filter(Boolean).join(' · '),
     })),
     ...state.timetable.slice(0, 4).map((slot) => ({
       label: slot.title,
@@ -203,7 +209,7 @@ function renderHome() {
             <article class="mini-card">
               <strong>${escapeHtml(h.subject || 'General')}</strong>
               <p>${escapeHtml(h.title)}</p>
-              <small>${escapeHtml(h.due || 'No due date saved')}</small>
+              <small>${escapeHtml(plannerDueLabel(h, plannerTodayKey()))}</small>
               <button type="button" class="chip-btn" data-toggle-hw="${escapeHtml(h.id)}">Mark Done</button>
             </article>`).join('')}
         </div>` : '<p class="muted">No pending homework. Add your first real task below.</p>'}
@@ -460,11 +466,246 @@ function renderAcademics() {
   `;
 }
 
+function plannerTypeLabel(type) {
+  return {
+    task: 'Task', homework: 'Homework', deadline: 'Deadline',
+    event: 'Event', class: 'Class',
+  }[type] || 'Item';
+}
+
+function plannerIsTaskType(type) {
+  return ['task', 'homework', 'deadline'].includes(type);
+}
+
+function renderPlannerItemButtons(item) {
+  return `
+    <span class="planner-item-actions">
+      ${plannerIsTaskType(item.type) ? `
+        <button type="button" class="star-btn ${item.starred ? 'starred' : ''}"
+          data-star-task="${escapeHtml(item.id)}"
+          aria-pressed="${item.starred}"
+          aria-label="${item.starred ? 'Unstar' : 'Star'} ${escapeHtml(item.title)}">${item.starred ? '★' : '☆'}</button>
+        <button type="button" class="chip-btn" data-toggle-hw="${escapeHtml(item.id)}">${item.done ? 'Reopen' : 'Done'}</button>` : ''}
+      <button type="button" class="chip-btn planner-delete"
+        data-delete-planner="${escapeHtml(item.type)}:${escapeHtml(item.id)}"
+        aria-label="Delete ${escapeHtml(item.title)}">Delete</button>
+    </span>`;
+}
+
+function renderPlannerTimelineItem(item) {
+  return `
+    <li class="timeline-item ${item.done ? 'is-done' : ''}">
+      <span class="timeline-time">${escapeHtml(item.timeLabel || 'Any time')}</span>
+      <span class="timeline-dot dot-${escapeHtml(item.type)}" aria-hidden="true"></span>
+      <div class="timeline-body">
+        <div class="timeline-head">
+          <strong>${escapeHtml(item.title)}</strong>
+          <span class="type-chip chip-${escapeHtml(item.type)}">${escapeHtml(plannerTypeLabel(item.type))}</span>
+        </div>
+        <p class="muted">${escapeHtml(item.meta)}${item.dueLabel ? ` · ${escapeHtml(item.dueLabel)}` : ''}${item.subtaskTotal ? ` · ${item.subtaskDone}/${item.subtaskTotal} subtasks` : ''}</p>
+        ${renderPlannerItemButtons(item)}
+      </div>
+    </li>`;
+}
+
+function renderPlannerTodoItem(item) {
+  const subtasks = plannerSubtasks(item.raw);
+  return `
+    <article class="todo-item ${item.done ? 'is-done' : ''}">
+      <div class="todo-head">
+        <button type="button" class="todo-check" data-toggle-hw="${escapeHtml(item.id)}"
+          aria-label="Mark ${escapeHtml(item.title)} done">${item.done ? '✓' : ''}</button>
+        <div class="todo-main">
+          <strong>${escapeHtml(item.title)}</strong>
+          <p class="muted">${escapeHtml(plannerTypeLabel(item.type))} · ${escapeHtml(item.meta)} · ${escapeHtml(item.dueLabel)}${item.subtaskTotal ? ` · ${item.subtaskDone}/${item.subtaskTotal} subtasks done` : ''}</p>
+        </div>
+        <button type="button" class="star-btn ${item.starred ? 'starred' : ''}"
+          data-star-task="${escapeHtml(item.id)}" aria-pressed="${item.starred}"
+          aria-label="${item.starred ? 'Unstar' : 'Star'} ${escapeHtml(item.title)}">${item.starred ? '★' : '☆'}</button>
+      </div>
+      ${subtasks.length ? `
+        <ul class="subtask-list">
+          ${subtasks.map((sub) => `
+            <li class="${sub.done ? 'is-done' : ''}">
+              <button type="button" class="subtask-check" data-toggle-subtask="${escapeHtml(item.id)}:${escapeHtml(sub.id)}"
+                aria-label="Toggle subtask ${escapeHtml(sub.title)}">${sub.done ? '✓' : ''}</button>
+              <span>${escapeHtml(sub.title)}</span>
+            </li>`).join('')}
+        </ul>` : ''}
+      <div class="form-row subtask-add">
+        <input class="input" id="subtaskInput-${escapeHtml(item.id)}" placeholder="Add a subtask..." aria-label="New subtask for ${escapeHtml(item.title)}" />
+        <button type="button" class="btn-secondary" data-add-subtask="${escapeHtml(item.id)}">Add subtask</button>
+      </div>
+    </article>`;
+}
+
+function renderPlannerQuickCreate(selectedKey) {
+  if (!plannerQuickOpen) return '';
+  const type = plannerQuickType;
+  const isTask = plannerIsTaskType(type);
+  const dateValue = plannerDraft.date || selectedKey;
+  const subjectOptions = [`<option value="">General / no subject</option>`,
+    ...state.subjects.map((subject) =>
+      `<option value="${escapeHtml(subject.id)}" ${plannerDraft.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`)].join('');
+  return `
+    <section class="card planner-quick" aria-label="Quick create">
+      <div class="section-head">
+        <h2 class="section-title">Quick create</h2>
+        <button type="button" class="text-link" id="plannerCancelBtn">Close</button>
+      </div>
+      <div class="chip-row planner-type-row" role="group" aria-label="What to add">
+        ${['task', 'homework', 'deadline', 'event', 'class'].map((option) => `
+          <button type="button" class="filter-chip ${type === option ? 'active' : ''}"
+            data-quick-type="${option}" aria-pressed="${type === option}">${plannerTypeLabel(option)}</button>`).join('')}
+      </div>
+      <div class="form-row">
+        <input class="input" id="plannerTitleInput" placeholder="${type === 'class' ? 'Class or study session title' : `${plannerTypeLabel(type)} title`}"
+          value="${escapeHtml(plannerDraft.title)}" aria-label="Title" />
+      </div>
+      <div class="form-row">
+        <label class="planner-field"><span>${type === 'class' ? 'Class day (repeats weekly)' : isTask ? 'Due date' : 'Date'}</span>
+          <input class="input" id="plannerDateInput" type="date" value="${escapeHtml(dateValue)}" /></label>
+        <label class="planner-field"><span>${isTask ? 'Due time (optional)' : 'Start time'}</span>
+          <input class="input" id="plannerTimeInput" type="time" value="${escapeHtml(plannerDraft.time)}" /></label>
+        ${!isTask ? `<label class="planner-field"><span>End time (optional)</span>
+          <input class="input" id="plannerEndTimeInput" type="time" value="${escapeHtml(plannerDraft.endTime)}" /></label>` : ''}
+      </div>
+      ${type !== 'event' ? `
+      <div class="form-row">
+        <select class="select" id="plannerSubjectSelect" aria-label="Subject">${subjectOptions}</select>
+        ${isTask ? `<select class="select" id="plannerPrioritySelect" aria-label="Priority">
+          ${['Low', 'Medium', 'High'].map((priority) =>
+            `<option ${plannerDraft.priority === priority ? 'selected' : ''}>${priority}</option>`).join('')}
+        </select>` : ''}
+      </div>` : ''}
+      ${isTask ? `
+      <textarea class="textarea" id="plannerSubtasksInput" rows="3"
+        placeholder="Subtasks — one per line (optional)" aria-label="Subtasks, one per line">${escapeHtml(plannerDraft.subtasks)}</textarea>` : ''}
+      <p class="muted">${type === 'class'
+        ? 'A class repeats every week on the weekday you pick. INVICTUS does not guess your college timetable — add only your real slots.'
+        : isTask
+          ? 'Date is optional. Without a date it stays in the unified list as “No due date saved”, never placed on a guessed day.'
+          : 'Events appear on the calendar and in Upcoming events on their real date.'}</p>
+      <button type="button" class="btn-primary planner-save" id="plannerSaveBtn">Save ${escapeHtml(plannerTypeLabel(type).toLowerCase())}</button>
+    </section>`;
+}
+
 function renderPlanner() {
+  const todayKey = plannerTodayKey();
+  if (!plannerValidDateKey(plannerSelectedDate)) plannerSelectedDate = todayKey;
+  if (!/^\d{4}-\d{2}$/.test(plannerMonth)) plannerMonth = plannerMonthKey(todayKey);
+  const selectedKey = plannerSelectedDate;
+  const cells = plannerMonthCells(state, plannerMonth, todayKey, selectedKey);
+  const dayItems = plannerDayItems(state, selectedKey);
+  const todoToday = plannerTodoToday(state, todayKey);
+  const upcoming = plannerUpcomingEvents(state, todayKey, 5);
+  const undatedEvents = plannerUndatedEvents(state);
+  const unified = plannerUnifiedItems(state, plannerFilter, todayKey);
+  const pendingToday = todoToday.length;
   const mins = String(Math.floor(focusSeconds / 60)).padStart(2, '0');
   const secs = String(focusSeconds % 60).padStart(2, '0');
 
   return `
+    <section class="planner-hero" aria-label="Planner summary">
+      <div>
+        <p class="stat-label">Planner</p>
+        <h2 class="planner-hero-title">${escapeHtml(plannerFormatDate(todayKey))}</h2>
+        <p class="muted">${pendingToday
+          ? `${pendingToday} item${pendingToday === 1 ? '' : 's'} need attention today (due, overdue or starred).`
+          : 'Nothing due, overdue or starred today.'}</p>
+      </div>
+      <button type="button" class="planner-add-btn" id="plannerAddBtn"
+        aria-expanded="${plannerQuickOpen}" aria-label="Add task, homework, deadline, event or class">+ Add</button>
+    </section>
+
+    ${renderPlannerQuickCreate(selectedKey)}
+
+    <section class="card planner-calendar" aria-label="Calendar">
+      <div class="section-head">
+        <h2 class="section-title">${escapeHtml(plannerMonthLabel(plannerMonth))}</h2>
+        <span class="calendar-nav">
+          <button type="button" class="chip-btn" data-cal-nav="prev" aria-label="Previous month">‹</button>
+          <button type="button" class="chip-btn" data-cal-nav="today">Today</button>
+          <button type="button" class="chip-btn" data-cal-nav="next" aria-label="Next month">›</button>
+        </span>
+      </div>
+      <div class="calendar-weekdays" aria-hidden="true">
+        ${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => `<span>${day}</span>`).join('')}
+      </div>
+      <div class="calendar-grid">
+        ${cells.map((cell) => `
+          <button type="button"
+            class="calendar-day ${cell.inMonth ? '' : 'other-month'} ${cell.isToday ? 'is-today' : ''} ${cell.isSelected ? 'is-selected' : ''}"
+            data-cal-date="${escapeHtml(cell.dateKey)}"
+            aria-pressed="${cell.isSelected}"
+            aria-label="${escapeHtml(plannerFormatDate(cell.dateKey))}${cell.count ? `, ${cell.count} item${cell.count === 1 ? '' : 's'}` : ''}">
+            <span>${cell.day}</span>
+            ${cell.count ? `<span class="calendar-dots">${cell.types.slice(0, 3).map((type) =>
+              `<i class="dot-${escapeHtml(type)}"></i>`).join('')}</span>` : '<span class="calendar-dots"></span>'}
+          </button>`).join('')}
+      </div>
+      <p class="muted calendar-legend">Dots come only from your saved classes, events and due dates.</p>
+    </section>
+
+    <section class="card" aria-label="Schedule timeline">
+      <div class="section-head">
+        <h2 class="section-title">Schedule · ${escapeHtml(plannerFormatDate(selectedKey))}</h2>
+        <button type="button" class="text-link" data-planner-add="event">Add event</button>
+      </div>
+      ${dayItems.length ? `<ol class="timeline">${dayItems.map(renderPlannerTimelineItem).join('')}</ol>`
+        : `<p class="muted">Nothing scheduled on this day yet. Add a class, event, homework or deadline with the + Add button and it will appear here on its real date.</p>`}
+    </section>
+
+    <section class="card planner-todo" aria-label="To do today">
+      <div class="section-head">
+        <h2 class="section-title">To Do Today</h2>
+        <button type="button" class="text-link" data-planner-add="task">Add task</button>
+      </div>
+      ${todoToday.length ? todoToday.map(renderPlannerTodoItem).join('')
+        : '<p class="muted">No tasks due today, nothing overdue, and nothing starred. Star any task in the list below to keep it here.</p>'}
+    </section>
+
+    <section class="card" aria-label="Upcoming events">
+      <h2 class="section-title">Upcoming Events</h2>
+      ${upcoming.length ? upcoming.map((item) => `
+        <div class="row-item">
+          <div><strong>${escapeHtml(item.title)}</strong>
+            <div class="muted">${escapeHtml(plannerFormatDate(item.dateKey))}${item.timeLabel ? ` · ${escapeHtml(item.timeLabel)}` : ''}</div></div>
+          <span class="type-chip chip-event">${escapeHtml(item.meta)}</span>
+        </div>`).join('')
+        : '<p class="muted">No upcoming dated events yet.</p>'}
+      ${undatedEvents.length ? `
+        <p class="muted">Saved without a real date (shown as saved, not placed on the calendar):</p>
+        ${undatedEvents.map((item) => `
+          <div class="row-item"><div><strong>${escapeHtml(item.title)}</strong>
+            <div class="muted">${escapeHtml(item.savedDateText || 'No date saved')}</div></div>
+            <span class="type-chip chip-event">${escapeHtml(item.meta)}</span></div>`).join('')}` : ''}
+    </section>
+
+    <section class="card" aria-label="All planner items">
+      <h2 class="section-title">Timetable · Homework · Tasks · Deadlines · Events</h2>
+      <div class="chip-row planner-filter-row" role="group" aria-label="Filter planner items">
+        ${[['all', 'All'], ['class', 'Classes'], ['homework', 'Homework'],
+           ['task', 'Tasks'], ['deadline', 'Deadlines'], ['event', 'Events']]
+          .map(([filter, label]) => `
+          <button type="button" class="filter-chip ${plannerFilter === filter ? 'active' : ''}"
+            data-planner-filter="${filter}" aria-pressed="${plannerFilter === filter}">${label}</button>`).join('')}
+      </div>
+      ${unified.length ? unified.map((item) => `
+        <div class="row-item planner-unified-row ${item.done ? 'is-done' : ''}">
+          <div class="planner-unified-main">
+            <strong>${escapeHtml(item.title)}</strong>
+            <div class="muted">${escapeHtml(plannerTypeLabel(item.type))} · ${escapeHtml(item.meta)} · ${escapeHtml(
+              item.type === 'class' ? item.weekdayLabel
+                : item.type === 'event'
+                  ? (item.dateKey ? plannerFormatDate(item.dateKey) : `Saved date: ${item.savedDateText || 'none'}`)
+                  : item.dueLabel)}${item.timeLabel ? ` · ${escapeHtml(item.timeLabel)}` : ''}${item.subtaskTotal ? ` · ${item.subtaskDone}/${item.subtaskTotal} subtasks` : ''}</div>
+          </div>
+          ${renderPlannerItemButtons(item)}
+        </div>`).join('')
+        : `<p class="muted">Nothing here yet${plannerFilter === 'all' ? '' : ' for this filter'}. Use + Add to create your first real planner item.</p>`}
+    </section>
+
     <div class="card">
       <h2 class="section-title">Focus Timer · ${mins}:${secs}</h2>
       <div class="chip-row">
@@ -472,25 +713,6 @@ function renderPlanner() {
         <button type="button" class="btn-secondary" id="pauseTimerBtn">Pause</button>
         <button type="button" class="btn-secondary" id="resetTimerBtn">Reset</button>
       </div>
-    </div>
-
-    <div class="card">
-      <h2 class="section-title">Add Timetable Slot</h2>
-      <div class="form-row">
-        <input class="input" id="slotTitleInput" placeholder="Class or study session" />
-        <input class="input" id="slotTimeInput" placeholder="14:00 – 14:50" />
-        <button class="btn-primary" id="addSlotBtn">Add</button>
-      </div>
-      ${state.timetable.length ? state.timetable
-        .map((t) => `<div class="row-item"><strong>${escapeHtml(t.title)}</strong><span class="muted">${escapeHtml(t.time)}</span></div>`)
-        .join('') : '<p class="muted">No timetable slots yet.</p>'}
-    </div>
-
-    <div class="card">
-      <h2 class="section-title">Upcoming Events</h2>
-      ${state.events.length ? state.events
-        .map((ev) => `<div class="row-item"><div><strong>${escapeHtml(ev.title)}</strong><div class="muted">${escapeHtml(ev.date)}</div></div><span class="chip-btn">${escapeHtml(ev.type)}</span></div>`)
-        .join('') : '<p class="muted">No upcoming events yet.</p>'}
     </div>
   `;
 }
@@ -691,16 +913,22 @@ function bindEvents() {
     quickHwBtn.onclick = () => {
       const val = document.getElementById('quickHwInput').value;
       if (!val.trim()) return;
+      const tomorrowKey = plannerAddDays(plannerTodayKey(), 1);
       performDbOperation(
         () => InvictusDB.tasks.create({
-          subjectId: state.subjects[0]?.id || null,
-          subject: state.subjects[0]?.name || 'General',
+          subjectId: null,
+          subject: 'General',
           title: val.trim(),
-          due: 'Tomorrow',
+          kind: 'task',
+          due: tomorrowKey,
+          dueDate: tomorrowKey,
+          dueTime: null,
           priority: 'Medium',
           done: false,
+          starred: false,
+          subtasks: [],
         }),
-        'Task saved.'
+        'Task saved for tomorrow.'
       );
     };
   }
@@ -896,14 +1124,164 @@ function bindEvents() {
     };
   }
 
-  const addSlotBtn = document.getElementById('addSlotBtn');
-  if (addSlotBtn) {
-    addSlotBtn.onclick = () => {
-      const title = document.getElementById('slotTitleInput').value;
-      const time = document.getElementById('slotTimeInput').value;
-      commit(addTimetableEntry(state, time, title));
+  const capturePlannerDraft = () => {
+    const titleInput = document.getElementById('plannerTitleInput');
+    if (!titleInput) return;
+    plannerDraft = {
+      title: titleInput.value,
+      date: document.getElementById('plannerDateInput')?.value || '',
+      time: document.getElementById('plannerTimeInput')?.value || '',
+      endTime: document.getElementById('plannerEndTimeInput')?.value || '',
+      subjectId: document.getElementById('plannerSubjectSelect')?.value || '',
+      priority: document.getElementById('plannerPrioritySelect')?.value || 'Medium',
+      subtasks: document.getElementById('plannerSubtasksInput')?.value || '',
+    };
+  };
+
+  const plannerAddBtn = document.getElementById('plannerAddBtn');
+  if (plannerAddBtn) {
+    plannerAddBtn.onclick = () => {
+      if (plannerQuickOpen) capturePlannerDraft();
+      plannerQuickOpen = !plannerQuickOpen;
+      renderApp();
     };
   }
+  document.querySelectorAll('[data-planner-add]').forEach((btn) => {
+    btn.onclick = () => {
+      plannerQuickType = btn.dataset.plannerAdd;
+      plannerDraft = { ...plannerDraft, date: plannerSelectedDate };
+      plannerQuickOpen = true;
+      renderApp();
+    };
+  });
+  const plannerCancelBtn = document.getElementById('plannerCancelBtn');
+  if (plannerCancelBtn) {
+    plannerCancelBtn.onclick = () => {
+      capturePlannerDraft();
+      plannerQuickOpen = false;
+      renderApp();
+    };
+  }
+  document.querySelectorAll('[data-quick-type]').forEach((btn) => {
+    btn.onclick = () => {
+      capturePlannerDraft();
+      plannerQuickType = btn.dataset.quickType;
+      renderApp();
+    };
+  });
+  const plannerSaveBtn = document.getElementById('plannerSaveBtn');
+  if (plannerSaveBtn) {
+    plannerSaveBtn.onclick = () => {
+      capturePlannerDraft();
+      const { title, date, time, endTime, subjectId, priority, subtasks } = plannerDraft;
+      const subject = state.subjects.find((item) => item.id === subjectId);
+      const fail = (message) => { setAppStatus(message, true); renderApp(); };
+      if (!title.trim()) return fail('Give it a title first.');
+      if (time && endTime && endTime <= time) {
+        return fail('End time must be after the start time.');
+      }
+      let nextState = null;
+      let message = '';
+      if (plannerIsTaskType(plannerQuickType)) {
+        nextState = addPlannerTask(state, {
+          kind: plannerQuickType,
+          title,
+          subjectId: subject?.id || null,
+          subject: subject?.name || 'General',
+          dueDate: date || null,
+          dueTime: time || null,
+          priority,
+          subtasks: subtasks.split('\n'),
+        });
+        message = `${plannerTypeLabel(plannerQuickType)} saved.`;
+      } else if (plannerQuickType === 'event') {
+        if (!plannerValidDateKey(date)) return fail('Choose a real date for the event.');
+        nextState = addPlannerEvent(state, {
+          title, date, type: 'Event', startTime: time || null, endTime: endTime || null,
+        });
+        message = 'Event saved.';
+      } else {
+        if (!plannerValidDateKey(date)) return fail('Choose the weekday for this class.');
+        if (!plannerValidTime(time)) return fail('Choose a start time for this class.');
+        nextState = addPlannerClass(state, {
+          title,
+          subjectId: subject?.id || null,
+          tag: subject?.name || 'Class',
+          dayOfWeek: plannerWeekday(date),
+          startTime: time,
+          endTime: endTime || null,
+        });
+        message = `Class saved for every ${PLANNER_WEEKDAYS[plannerWeekday(date)]}.`;
+      }
+      plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '' };
+      plannerQuickOpen = false;
+      if (plannerValidDateKey(date)) {
+        plannerSelectedDate = date;
+        plannerMonth = plannerMonthKey(date);
+      }
+      commit(nextState, message);
+    };
+  }
+
+  document.querySelectorAll('[data-cal-nav]').forEach((btn) => {
+    btn.onclick = () => {
+      const todayKey = plannerTodayKey();
+      if (btn.dataset.calNav === 'today') {
+        plannerSelectedDate = todayKey;
+        plannerMonth = plannerMonthKey(todayKey);
+      } else {
+        plannerMonth = plannerShiftMonth(
+          plannerMonth || plannerMonthKey(todayKey),
+          btn.dataset.calNav === 'next' ? 1 : -1
+        );
+      }
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-cal-date]').forEach((btn) => {
+    btn.onclick = () => {
+      plannerSelectedDate = btn.dataset.calDate;
+      plannerMonth = plannerMonthKey(plannerSelectedDate);
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-planner-filter]').forEach((btn) => {
+    btn.onclick = () => {
+      plannerFilter = btn.dataset.plannerFilter;
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-star-task]').forEach((btn) => {
+    btn.onclick = () => commit(togglePlannerStar(state, btn.dataset.starTask));
+  });
+  document.querySelectorAll('[data-toggle-subtask]').forEach((btn) => {
+    btn.onclick = () => {
+      const value = btn.dataset.toggleSubtask;
+      const splitAt = value.lastIndexOf(':');
+      commit(togglePlannerSubtask(state, value.slice(0, splitAt), value.slice(splitAt + 1)));
+    };
+  });
+  document.querySelectorAll('[data-add-subtask]').forEach((btn) => {
+    btn.onclick = () => {
+      const input = document.getElementById(`subtaskInput-${btn.dataset.addSubtask}`);
+      const title = input?.value || '';
+      if (!title.trim()) return;
+      commit(addPlannerSubtask(state, btn.dataset.addSubtask, title), 'Subtask saved.');
+    };
+  });
+  document.querySelectorAll('[data-delete-planner]').forEach((btn) => {
+    btn.onclick = () => {
+      const value = btn.dataset.deletePlanner;
+      const splitAt = value.indexOf(':');
+      const type = value.slice(0, splitAt);
+      const id = value.slice(splitAt + 1);
+      const item = plannerUnifiedItems(state, 'all', plannerTodayKey())
+        .find((entry) => entry.type === type && entry.id === id);
+      if (!item) return;
+      if (!window.confirm(`Delete ${plannerTypeLabel(type).toLowerCase()} "${item.title}"?`)) return;
+      commit(deletePlannerItem(state, type, id), 'Deleted.');
+    };
+  });
 
   const addGoalBtn = document.getElementById('addGoalBtn');
   if (addGoalBtn) {

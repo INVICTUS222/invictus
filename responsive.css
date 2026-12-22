@@ -32,3 +32,13 @@
   .subject-score-meta { display: none; }
   .score-circle { width: 48px; height: 48px; flex-basis: 48px; }
 }
+
+@media (max-width: 380px) {
+  .planner-hero { align-items: flex-start; }
+  .calendar-day { min-height: 42px; border-radius: 11px; font-size: 11px; }
+  .timeline::before { left: 51px; }
+  .timeline-item { grid-template-columns: 42px 11px 1fr; gap: 7px; }
+  .timeline-time { font-size: 10px; }
+  .subtask-list, .subtask-add { margin-left: 0; }
+  .planner-unified-row { align-items: flex-start; flex-direction: column; }
+}
