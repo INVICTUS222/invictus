@@ -42,6 +42,9 @@ const DEFAULT_INVICTUS_DB = {
 const INVICTUS_DB_NAME = 'invictus-db';
 // Step 7: version 3 only adds the notes store. The upgrade never clears
 // or rewrites existing stores, so all Step 1-6 data is preserved as-is.
+// Step 9 adds no store and no version bump: goal targetDate and the
+// once-only xpAwarded flags are optional fields inside existing
+// records, normalised on load/import so older data/exports keep working.
 const INVICTUS_DB_VERSION = 3;
 const INVICTUS_SCHEMA_VERSION = 3;
 const INVICTUS_DATA_STORES = [
@@ -374,6 +377,10 @@ function invictusValidateSnapshot(snapshot) {
     if (typeof chapter.tough !== 'boolean' || typeof chapter.done !== 'boolean') {
       errors.push(`Chapter "${chapter.id}" tough/done values must be true or false.`);
     }
+    if (chapter.xpAwarded !== null && chapter.xpAwarded !== undefined &&
+        typeof chapter.xpAwarded !== 'boolean') {
+      errors.push(`Chapter "${chapter.id}" xpAwarded must be true or false.`);
+    }
   }
 
   for (const task of snapshot.tasks) {
@@ -398,6 +405,10 @@ function invictusValidateSnapshot(snapshot) {
         !invictusValidDateTime(task.completedAt)) {
       errors.push(`Task "${task.id}" has an invalid completion time.`);
     }
+    if (task.xpAwarded !== null && task.xpAwarded !== undefined &&
+        typeof task.xpAwarded !== 'boolean') {
+      errors.push(`Task "${task.id}" xpAwarded must be true or false.`);
+    }
     if (task.kind !== null && task.kind !== undefined &&
         !['task', 'homework', 'deadline'].includes(task.kind)) {
       errors.push(`Task "${task.id}" has an invalid kind.`);
@@ -419,7 +430,9 @@ function invictusValidateSnapshot(snapshot) {
         for (const subtask of task.subtasks) {
           if (!invictusIsObject(subtask) || !invictusCleanString(subtask.id) ||
               !invictusCleanString(subtask.title) ||
-              typeof subtask.done !== 'boolean') {
+              typeof subtask.done !== 'boolean' ||
+              (subtask.xpAwarded !== null && subtask.xpAwarded !== undefined &&
+               typeof subtask.xpAwarded !== 'boolean')) {
             errors.push(`Task "${task.id}" has an invalid subtask.`);
             break;
           }
@@ -482,6 +495,14 @@ function invictusValidateSnapshot(snapshot) {
     }
     if (goal.unit !== null && goal.unit !== undefined && typeof goal.unit !== 'string') {
       errors.push(`Goal "${goal.id}" unit must be text.`);
+    }
+    if (goal.targetDate !== null && goal.targetDate !== undefined &&
+        !invictusValidDateString(goal.targetDate)) {
+      errors.push(`Goal "${goal.id}" has an invalid target date.`);
+    }
+    if (goal.xpAwarded !== null && goal.xpAwarded !== undefined &&
+        typeof goal.xpAwarded !== 'boolean') {
+      errors.push(`Goal "${goal.id}" xpAwarded must be true or false.`);
     }
   }
 
@@ -851,6 +872,9 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
         title: invictusStrictString(chapter, 'title', chapterPath, errors, { required: true, fallback: '' }),
         tough: invictusStrictBoolean(chapter, 'tough', chapterPath, errors, { fallback: false }),
         done: invictusStrictBoolean(chapter, 'done', chapterPath, errors, { fallback: false }),
+        // Already-complete pre-Step-9 items count as already awarded,
+        // so toggling them cannot farm XP.
+        xpAwarded: chapter.xpAwarded === true || chapter.done === true,
         createdAt: chapter.createdAt || now,
         updatedAt: chapter.updatedAt || chapter.createdAt || now,
       });
@@ -901,6 +925,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
           id: invictusCleanString(sub.id) || `sub-${index}-${subIndex}`,
           title: invictusCleanString(sub.title),
           done: sub.done === true,
+          xpAwarded: sub.xpAwarded === true || sub.done === true,
         }))
       : [];
     return {
@@ -921,6 +946,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       createdAt: task.createdAt || now,
       updatedAt: task.updatedAt || task.createdAt || now,
       completedAt: task.completedAt ?? null,
+      xpAwarded: task.xpAwarded === true || task.done === true,
     };
   }).filter(Boolean);
 
@@ -973,7 +999,11 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       title: invictusStrictString(goal, 'title', path, errors, { required: true, fallback: '' }),
       current: invictusStrictNumber(goal, 'current', path, errors, { required: true, fallback: 0, min: 0 }),
       target: invictusStrictNumber(goal, 'target', path, errors, { required: true, fallback: 100, min: 0 }),
-      unit: goal.unit ?? null,
+      unit: typeof goal.unit === 'string' && goal.unit.trim()
+        ? goal.unit.trim().slice(0, 30) : null,
+      targetDate: goal.targetDate ?? null,
+      xpAwarded: goal.xpAwarded === true ||
+        (Number(goal.target) > 0 && Number(goal.current) >= Number(goal.target)),
       createdAt: goal.createdAt || now,
       updatedAt: goal.updatedAt || goal.createdAt || now,
     };
@@ -1064,7 +1094,10 @@ function invictusSnapshotToLegacyState(snapshot) {
       attended,
       total,
       chapters: invictusSortRecords(snapshot.chapters.filter((chapter) => chapter.subjectId === subject.id))
-        .map(({ subjectId, sortOrder: _sortOrder, ...chapter }) => invictusClone(chapter)),
+        .map(({ subjectId, sortOrder: _sortOrder, ...chapter }) => ({
+          ...invictusClone(chapter),
+          xpAwarded: chapter.xpAwarded === true || chapter.done === true,
+        })),
       marks: invictusSortRecords(snapshot.assessments.filter((mark) => mark.subjectId === subject.id))
         .map(({ subjectId, sortOrder: _sortOrder, ...mark }) => invictusClone(mark)),
       note: subject.note || '',
@@ -1083,11 +1116,24 @@ function invictusSnapshotToLegacyState(snapshot) {
     timetable: invictusSortRecords(snapshot.timetableEntries)
       .map(({ sortOrder, ...entry }) => invictusClone(entry)),
     homework: invictusSortRecords(snapshot.tasks)
-      .map(({ sortOrder, ...task }) => invictusClone(task)),
+      .map(({ sortOrder, ...task }) => ({
+        ...invictusClone(task),
+        xpAwarded: task.xpAwarded === true || task.done === true,
+        subtasks: (Array.isArray(task.subtasks) ? task.subtasks : []).map((sub) => ({
+          ...invictusClone(sub),
+          xpAwarded: sub.xpAwarded === true || sub.done === true,
+        })),
+      })),
     events: invictusSortRecords(snapshot.events)
       .map(({ sortOrder, ...event }) => invictusClone(event)),
     goals: invictusSortRecords(snapshot.goals)
-      .map(({ sortOrder, ...goal }) => invictusClone(goal)),
+      .map(({ sortOrder, ...goal }) => ({
+        ...invictusClone(goal),
+        unit: goal.unit ?? null,
+        targetDate: goal.targetDate ?? null,
+        xpAwarded: goal.xpAwarded === true ||
+          (Number(goal.target) > 0 && Number(goal.current) >= Number(goal.target)),
+      })),
     notes: invictusSortRecords(snapshot.notes)
       .map(({ sortOrder, ...note }) => invictusClone(note)),
     notifications: invictusSortRecords(snapshot.notifications)
@@ -1123,6 +1169,28 @@ function invictusNormalizeImportedSnapshot(input) {
       snapshot[store] = invictusClone(input[store]);
     }
   }
+  // Step 9 optional fields: older backups have none. Missing means
+  // no target date, and already-complete items count as already
+  // XP-awarded. Present-but-invalid values are left for validation.
+  snapshot.goals = snapshot.goals.map((goal) => invictusIsObject(goal) ? {
+    ...goal,
+    unit: goal.unit ?? null,
+    targetDate: goal.targetDate ?? null,
+    xpAwarded: goal.xpAwarded ??
+      (Number(goal.target) > 0 && Number(goal.current) >= Number(goal.target)),
+  } : goal);
+  snapshot.tasks = snapshot.tasks.map((task) => invictusIsObject(task) ? {
+    ...task,
+    xpAwarded: task.xpAwarded ?? (task.done === true),
+    subtasks: Array.isArray(task.subtasks) ? task.subtasks.map((sub) =>
+      invictusIsObject(sub)
+        ? { ...sub, xpAwarded: sub.xpAwarded ?? (sub.done === true) }
+        : sub) : task.subtasks,
+  } : task);
+  snapshot.chapters = snapshot.chapters.map((chapter) =>
+    invictusIsObject(chapter)
+      ? { ...chapter, xpAwarded: chapter.xpAwarded ?? (chapter.done === true) }
+      : chapter);
   snapshot.notes = snapshot.notes.map((note) => invictusIsObject(note) ? {
     ...note,
     title: typeof note.title === 'string' ? note.title : '',
@@ -1814,7 +1882,10 @@ const InvictusDB = {
   subjects: invictusSubjectsApi,
   assessments: invictusCrud('assessments', 'Assessment', 'assessment'),
   attendance: invictusAttendanceApi,
-  chapters: invictusCrud('chapters', 'Chapter', 'chapter'),
+  chapters: invictusCrud('chapters', 'Chapter', 'chapter', (record) => ({
+    ...record,
+    xpAwarded: record.xpAwarded ?? (record.done === true),
+  })),
   tasks: invictusCrud('tasks', 'Task', 'task', (record) => ({
     ...record,
     subjectId: record.subjectId ?? null,
@@ -1829,6 +1900,7 @@ const InvictusDB = {
     done: record.done ?? false,
     reminderAt: record.reminderAt ?? null,
     completedAt: record.completedAt ?? null,
+    xpAwarded: record.xpAwarded ?? (record.done === true),
   })),
   timetable: invictusCrud('timetableEntries', 'Timetable entry', 'timetable', (record) => ({
     ...record,
@@ -1849,6 +1921,9 @@ const InvictusDB = {
   goals: invictusCrud('goals', 'Goal', 'goal', (record) => ({
     ...record,
     unit: record.unit ?? null,
+    targetDate: record.targetDate ?? null,
+    xpAwarded: record.xpAwarded ??
+      (Number(record.target) > 0 && Number(record.current) >= Number(record.target)),
   })),
   notes: {
     ...invictusCrud('notes', 'Note', 'note', (record) => ({

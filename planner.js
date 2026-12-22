@@ -333,7 +333,7 @@ function plannerNormalizeSubtaskTitles(titles) {
     .map((title) => String(title || '').trim())
     .filter(Boolean)
     .slice(0, 50)
-    .map((title) => ({ id: plannerMakeId('sub'), title, done: false }));
+    .map((title) => ({ id: plannerMakeId('sub'), title, done: false, xpAwarded: false }));
 }
 
 function addPlannerTask(db, input = {}) {
@@ -356,6 +356,7 @@ function addPlannerTask(db, input = {}) {
     subtasks: plannerNormalizeSubtaskTitles(input.subtasks),
     reminderAt: null,
     completedAt: null,
+    xpAwarded: false,
   };
   return { ...db, homework: [task, ...(db.homework || [])] };
 }
@@ -376,17 +377,28 @@ function addHomeworkTask(db, subject, title, due = 'Tomorrow', priority = 'Mediu
     starred: false,
     subtasks: [],
     completedAt: null,
+    xpAwarded: false,
   };
   return { ...db, homework: [task, ...db.homework] };
 }
 
 function toggleHomeworkTask(db, id) {
-  return {
-    ...db,
-    homework: db.homework.map((h) => (h.id === id
-      ? { ...h, done: !h.done, completedAt: !h.done ? new Date().toISOString() : null }
-      : h)),
-  };
+  let points = Number(db.points) || 0;
+  const homework = db.homework.map((h) => {
+    if (h.id !== id) return h;
+    const done = !h.done;
+    // Step 9 XP: awarded once per item. Reopening keeps xpAwarded, so
+    // re-completing never awards XP twice.
+    const award = done && h.xpAwarded !== true;
+    if (award) points += INVICTUS_XP_RULES.task;
+    return {
+      ...h,
+      done,
+      completedAt: done ? new Date().toISOString() : null,
+      xpAwarded: h.xpAwarded === true || award,
+    };
+  });
+  return { ...db, homework, points };
 }
 
 function togglePlannerStar(db, id) {
@@ -404,22 +416,27 @@ function addPlannerSubtask(db, taskId, title) {
     ...db,
     homework: (db.homework || []).map((task) => (task.id === taskId
       ? { ...task, subtasks: [...plannerSubtasks(task),
-          { id: plannerMakeId('sub'), title: clean, done: false }] }
+          { id: plannerMakeId('sub'), title: clean, done: false, xpAwarded: false }] }
       : task)),
   };
 }
 
 function togglePlannerSubtask(db, taskId, subtaskId) {
-  return {
-    ...db,
-    homework: (db.homework || []).map((task) => (task.id === taskId
-      ? {
-          ...task,
-          subtasks: plannerSubtasks(task).map((sub) =>
-            (sub.id === subtaskId ? { ...sub, done: !sub.done } : sub)),
-        }
-      : task)),
-  };
+  let points = Number(db.points) || 0;
+  const homework = (db.homework || []).map((task) => {
+    if (task.id !== taskId) return task;
+    return {
+      ...task,
+      subtasks: plannerSubtasks(task).map((sub) => {
+        if (sub.id !== subtaskId) return sub;
+        const done = !sub.done;
+        const award = done && sub.xpAwarded !== true;
+        if (award) points += INVICTUS_XP_RULES.subtask;
+        return { ...sub, done, xpAwarded: sub.xpAwarded === true || award };
+      }),
+    };
+  });
+  return { ...db, homework, points };
 }
 
 function addPlannerEvent(db, input = {}) {
@@ -482,25 +499,4 @@ function deletePlannerItem(db, type, id) {
     return { ...db, events: (db.events || []).filter((event) => event.id !== id) };
   }
   return { ...db, homework: (db.homework || []).filter((task) => task.id !== id) };
-}
-
-function addStudentGoal(db, title, target = 100) {
-  if (!title.trim()) return db;
-  const goal = {
-    id: `g-${Date.now()}`,
-    title: title.trim(),
-    current: 0,
-    target: Math.max(1, Number(target) || 100),
-  };
-  return { ...db, goals: [goal, ...db.goals] };
-}
-
-function incrementStudentGoal(db, id) {
-  return {
-    ...db,
-    goals: db.goals.map((g) =>
-      g.id === id ? { ...g, current: Math.min(g.target, g.current + 1) } : g
-    ),
-    points: db.points + 25,
-  };
 }

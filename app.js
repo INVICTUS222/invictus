@@ -23,6 +23,8 @@ let assistantPanel = 'plan';
 let assistantDraft = '';
 let assistantReply = '';
 let progressPeriod = 'week';
+let editingGoalId = '';
+let goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
 let focusSeconds = 25 * 60;
 let focusInterval = null;
 let databaseRevision = 0;
@@ -125,7 +127,7 @@ function applyTheme() {
   document.body.classList.toggle('invictus-light', !state.preferences.darkMode);
   document.getElementById('boardLabel').textContent = state.profile.educationSystem || 'Personal Life Management';
   document.getElementById('welcomeTitle').textContent = `Hello, ${state.profile.name}!`;
-  document.getElementById('streakPill').textContent = `${state.streakDays}d streak`;
+  document.getElementById('streakPill').textContent = `${goalStreaks(state, plannerTodayKey()).current}d streak`;
 
   const unread = state.notifications.filter((n) => !n.read).length;
   const badge = document.getElementById('unreadBadge');
@@ -1211,11 +1213,11 @@ function renderProgress() {
     </section>
 
     <section class="counter-row" aria-label="Saved counters">
-      <div class="counter-pill"><strong>${escapeHtml(state.streakDays)}</strong><span>day streak</span></div>
+      <div class="counter-pill"><strong>${escapeHtml(goalStreaks(state, todayKey).current)}</strong><span>day streak</span></div>
       <div class="counter-pill"><strong>${escapeHtml(state.completedPomodoros)}</strong><span>Pomodoros total</span></div>
       <div class="counter-pill"><strong>${escapeHtml(state.points)}</strong><span>XP</span></div>
     </section>
-    <p class="muted home-note">Pomodoro sessions are not saved with dates yet — only this total counter — so INVICTUS does not invent focus time or a focus chart.</p>
+    <p class="muted home-note">Streak is computed from dated completions, notes and present attendance. Pomodoro sessions are not saved with dates yet — only this total counter — so INVICTUS does not invent focus time or a focus chart.</p>
 
     <section class="card" aria-label="${escapeHtml(chartTitle)}">
       <div class="section-head">
@@ -1291,30 +1293,165 @@ function renderProgress() {
   `;
 }
 
-function renderGoals() {
+function renderGoalScheduleItem(item, completedElsewhere = false) {
+  const isTask = plannerIsTaskType(item.type);
   return `
-    <div class="card">
-      <h2 class="section-title">Goals & Targets</h2>
-      <div class="form-row">
-        <input class="input" id="goalTitleInput" placeholder="New academic goal..." />
-        <input class="input" id="goalTargetInput" type="number" value="100" style="max-width:85px" />
-        <button class="btn-primary" id="addGoalBtn">Add</button>
+    <li class="timeline-item ${item.done ? 'is-done' : ''}">
+      <span class="timeline-time">${escapeHtml(item.timeLabel || 'Any time')}</span>
+      <span class="timeline-dot dot-${escapeHtml(item.type)}" aria-hidden="true"></span>
+      <div class="timeline-body">
+        <div class="timeline-head">
+          <strong>${escapeHtml(item.title)}</strong>
+          <span class="type-chip chip-${escapeHtml(item.type)}">${escapeHtml(plannerTypeLabel(item.type))}</span>
+        </div>
+        <p class="muted">${escapeHtml(item.meta)}${item.dueLabel ? ` · ${escapeHtml(item.dueLabel)}` : ''}${completedElsewhere ? ' · Completed today' : ''}</p>
+        ${isTask
+          ? `<button type="button" class="chip-btn" data-toggle-hw="${escapeHtml(item.id)}">${item.done ? 'Done ✓ · Reopen' : 'Done'}</button>`
+          : '<span class="type-chip">Scheduled</span>'}
       </div>
-      ${state.goals.length ? state.goals
-        .map((g) => {
-          const pct = Math.min(100, Math.round((g.current / g.target) * 100));
-          return `
-            <div class="card" style="margin-bottom:10px">
-              <div class="row-item" style="margin-bottom:4px"><strong>${escapeHtml(g.title)}</strong><span>${pct}%</span></div>
-              <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-              <div class="row-item" style="margin-bottom:0">
-                <span class="muted">${escapeHtml(g.current)} / ${escapeHtml(g.target)}</span>
-                <button type="button" class="chip-btn" data-inc-goal="${escapeHtml(g.id)}">+1 Progress</button>
-              </div>
-            </div>`;
-        })
-        .join('') : '<p class="muted">No goals yet. Add your first real goal above.</p>'}
-    </div>
+    </li>`;
+}
+
+function renderGoals() {
+  const todayKey = plannerTodayKey();
+  const report = goalDailyReport(state, todayKey);
+  const schedule = goalTodaySchedule(state, todayKey);
+  const badges = goalBadges(state, todayKey);
+  const unlocked = badges.filter((badge) => badge.unlocked).length;
+  const goals = goalSorted(state.goals, todayKey);
+  const sourceLabels = { completion: 'a completion', note: 'a note', attendance: 'present attendance' };
+  const todaySources = report.streaks.todaySources
+    .map((source) => sourceLabels[source] || source).join(', ');
+  const attendanceText = report.attendance.present || report.attendance.absent || report.attendance.cancelled
+    ? `Attendance today: ${report.attendance.present} present, ${report.attendance.absent} absent, ${report.attendance.cancelled} cancelled.`
+    : 'No attendance recorded today yet.';
+
+  return `
+    <section class="card goals-hero" aria-label="Goals and achievements summary">
+      <div class="section-head">
+        <h2 class="section-title">Goals & Achievements</h2>
+        <span class="muted">${escapeHtml(plannerFormatDate(todayKey))}</span>
+      </div>
+      <p class="muted">Personal achievements only — no leaderboard, no other people. Every number below comes from your real saved records.</p>
+      <div class="stats-grid goals-stats">
+        <div class="stat-box"><p class="stat-label">XP</p><p class="stat-value">${escapeHtml(report.xp)}</p><p class="stat-sub">earned so far</p></div>
+        <div class="stat-box"><p class="stat-label">Streak</p><p class="stat-value">${escapeHtml(report.streaks.current)}d</p><p class="stat-sub">longest ${escapeHtml(report.streaks.longest)}d · ${escapeHtml(report.streaks.activeDays)} active days</p></div>
+        <div class="stat-box"><p class="stat-label">Badges</p><p class="stat-value">${escapeHtml(unlocked)}/${escapeHtml(badges.length)}</p><p class="stat-sub">unlocked</p></div>
+      </div>
+      <p class="muted goals-note">${escapeHtml(report.streaks.definition)} ${report.streaks.todayActive
+        ? `Today already counts (${escapeHtml(todaySources)}).`
+        : 'Today does not count yet — complete something, write a note, or mark attendance present.'}</p>
+    </section>
+
+    <section class="card" aria-label="Daily report">
+      <div class="section-head">
+        <h2 class="section-title">Daily Report</h2>
+        <span class="muted">Today</span>
+      </div>
+      <div class="stats-grid goals-stats">
+        <div class="stat-box"><p class="stat-label">Due today</p><p class="stat-value">${report.dueTotal ? `${escapeHtml(report.dueDone)}/${escapeHtml(report.dueTotal)}` : '—'}</p><p class="stat-sub">${report.dueTotal ? `${escapeHtml(report.dueRate)}% done` : 'nothing due today'}</p></div>
+        <div class="stat-box"><p class="stat-label">Completed today</p><p class="stat-value">${escapeHtml(report.completedToday)}</p><p class="stat-sub">with a saved date</p></div>
+        <div class="stat-box"><p class="stat-label">Overdue</p><p class="stat-value">${escapeHtml(report.overdue)}</p><p class="stat-sub">still pending</p></div>
+      </div>
+      <ul class="assistant-list goals-report-list">
+        <li><strong>${escapeHtml(report.classesToday)} class${report.classesToday === 1 ? '' : 'es'} · ${escapeHtml(report.eventsToday)} event${report.eventsToday === 1 ? '' : 's'} today</strong><small>From your saved timetable and dated events.</small></li>
+        <li><strong>${escapeHtml(attendanceText)}</strong><small>Only “present” records count toward your streak.</small></li>
+        <li><strong>${report.dailyNote ? 'Daily note written today ✓' : 'No daily note yet today'}</strong><small>${escapeHtml(report.notesToday)} note${report.notesToday === 1 ? '' : 's'} dated today in total.</small></li>
+        <li><strong>${escapeHtml(report.goalsActive)} active goal${report.goalsActive === 1 ? '' : 's'} · ${escapeHtml(report.goalsCompleted)} completed</strong><small>${report.duePending ? `${escapeHtml(report.duePending)} item${report.duePending === 1 ? '' : 's'} due today still pending.` : 'Nothing due today is left pending.'}</small></li>
+      </ul>
+    </section>
+
+    <section class="card" aria-label="Today schedule">
+      <div class="section-head">
+        <h2 class="section-title">Today's Schedule</h2>
+        <span class="muted">${escapeHtml(plannerFormatShortDate(todayKey))}</span>
+      </div>
+      ${schedule.items.length
+        ? `<ol class="timeline">${schedule.items.map((item) => renderGoalScheduleItem(item)).join('')}</ol>`
+        : '<p class="muted">Nothing scheduled today yet. Add a class, event or due task in Planner and it will appear here on its real date.</p>'}
+      ${schedule.completedElsewhere.length ? `
+        <p class="muted goals-subhead">Also completed today</p>
+        <ol class="timeline">${schedule.completedElsewhere.map((item) => renderGoalScheduleItem(item, true)).join('')}</ol>` : ''}
+      <p class="muted goals-note">Tasks, homework and deadlines can be marked Done here. Classes and events are shown as Scheduled — attendance is marked in Academics, so INVICTUS does not invent a class “done” state.</p>
+    </section>
+
+    <section class="card" aria-label="Your goals">
+      <h2 class="section-title">${editingGoalId ? 'Edit Goal' : 'Your Goals'}</h2>
+      <div class="form-row">
+        <label class="planner-field"><span>Goal title</span>
+          <input class="input" id="goalTitleInput" placeholder="New goal..." value="${escapeHtml(goalDraft.title)}" /></label>
+      </div>
+      <div class="form-row">
+        <label class="planner-field"><span>Current</span>
+          <input class="input" id="goalCurrentInput" type="number" min="0" step="any" value="${escapeHtml(goalDraft.current)}" /></label>
+        <label class="planner-field"><span>Target</span>
+          <input class="input" id="goalTargetInput" type="number" min="0" step="any" value="${escapeHtml(goalDraft.target)}" /></label>
+        <label class="planner-field"><span>Unit</span>
+          <input class="input" id="goalUnitInput" placeholder="chapters, hours..." value="${escapeHtml(goalDraft.unit)}" /></label>
+      </div>
+      <div class="form-row">
+        <label class="planner-field"><span>Target date (optional)</span>
+          <input class="input" id="goalDateInput" type="date" value="${escapeHtml(goalDraft.targetDate)}" /></label>
+        <button type="button" class="btn-primary goals-save" id="addGoalBtn">${editingGoalId ? 'Save goal' : 'Add goal'}</button>
+        ${editingGoalId ? '<button type="button" class="btn-secondary goals-save" id="cancelEditGoalBtn">Cancel</button>' : ''}
+      </div>
+      ${goals.length ? goals.map((goal) => {
+        const progress = goalProgress(goal, todayKey);
+        const unit = goal.unit ? ` ${goal.unit}` : '';
+        return `
+        <article class="goal-card ${progress.complete ? 'is-complete' : ''}">
+          <div class="goal-ring" style="--ring:${progress.pct}" role="img"
+            aria-label="${escapeHtml(goal.title)}: ${escapeHtml(progress.pct)} percent, ${escapeHtml(progress.current)} of ${escapeHtml(progress.target)}${escapeHtml(unit)}">
+            <span>${escapeHtml(progress.pct)}%</span>
+          </div>
+          <div class="goal-main">
+            <div class="goal-head">
+              <strong>${escapeHtml(goal.title)}</strong>
+              <span class="type-chip">${escapeHtml(progress.status)}</span>
+            </div>
+            <p class="muted">${escapeHtml(progress.current)} / ${escapeHtml(progress.target)}${escapeHtml(unit)}${progress.complete ? ' · Target reached ✓' : ` · ${escapeHtml(progress.remaining)}${escapeHtml(unit)} to go`} · ${escapeHtml(progress.dateLabel)}</p>
+            <div class="progress-track" role="img" aria-label="Goal progress ${escapeHtml(progress.pct)} percent">
+              <div class="progress-fill" style="width:${progress.pct}%"></div>
+            </div>
+            <div class="chip-row goal-actions">
+              <button type="button" class="chip-btn" data-dec-goal="${escapeHtml(goal.id)}" aria-label="Decrease progress for ${escapeHtml(goal.title)}">−1</button>
+              <button type="button" class="chip-btn" data-inc-goal="${escapeHtml(goal.id)}">+1 Progress</button>
+              <button type="button" class="chip-btn" data-edit-goal="${escapeHtml(goal.id)}">Edit</button>
+              <button type="button" class="chip-btn planner-delete" data-delete-goal="${escapeHtml(goal.id)}">Delete</button>
+            </div>
+          </div>
+        </article>`;
+      }).join('')
+        : '<p class="muted">No goals yet. Add your first real goal above — for example, finish 10 chapters by a date you choose. Nothing is pre-filled for you.</p>'}
+    </section>
+
+    <section class="card" aria-label="Badges and achievements">
+      <div class="section-head">
+        <h2 class="section-title">Badges</h2>
+        <span class="muted">${escapeHtml(unlocked)} of ${escapeHtml(badges.length)} unlocked</span>
+      </div>
+      ${unlocked ? '' : '<p class="muted">No badges unlocked yet. Complete your first task, chapter, goal or Pomodoro and your first badge will unlock here.</p>'}
+      <div class="badge-grid">
+        ${badges.map((badge) => `
+        <article class="badge-card ${badge.unlocked ? 'is-unlocked' : 'is-locked'}">
+          <span class="badge-medal" aria-hidden="true">${badge.unlocked ? '★' : '☆'}</span>
+          <strong>${escapeHtml(badge.title)}</strong>
+          <small>${badge.unlocked ? 'Unlocked ✓' : 'Locked'} · ${escapeHtml(badge.reason)}</small>
+          <div class="progress-track" role="img" aria-label="${escapeHtml(badge.title)} progress ${escapeHtml(badge.pct)} percent">
+            <div class="progress-fill" style="width:${badge.pct}%"></div>
+          </div>
+        </article>`).join('')}
+      </div>
+      <p class="muted goals-note">Badges are calculated from your current saved records, so each one shows the real numbers behind it.</p>
+    </section>
+
+    <section class="card" aria-label="How XP works">
+      <h2 class="section-title">How XP Works</h2>
+      <ul class="assistant-list goals-report-list">
+        ${goalXpRulesText().map((rule) => `<li><span>${escapeHtml(rule)}</span></li>`).join('')}
+      </ul>
+      <p class="muted goals-note">Your saved XP total is kept exactly as it was before Step 9; new awards above are added on top, once per item.</p>
+    </section>
   `;
 }
 
@@ -1656,7 +1793,7 @@ function bindEvents() {
           clearInterval(focusInterval);
           focusInterval = null;
           focusSeconds = 25 * 60;
-          commit({ ...state, completedPomodoros: state.completedPomodoros + 1, points: state.points + 50 });
+          commit({ ...state, completedPomodoros: state.completedPomodoros + 1, points: state.points + INVICTUS_XP_RULES.pomodoro });
         }
       }, 1000);
     };
@@ -2074,17 +2211,79 @@ function bindEvents() {
     };
   });
 
+  const goalInputIds = {
+    title: 'goalTitleInput', current: 'goalCurrentInput',
+    target: 'goalTargetInput', unit: 'goalUnitInput', targetDate: 'goalDateInput',
+  };
+  const captureGoalDraft = () => {
+    if (!document.getElementById('goalTitleInput')) return;
+    goalDraft = Object.fromEntries(Object.entries(goalInputIds)
+      .map(([key, id]) => [key, document.getElementById(id)?.value || '']));
+  };
+  Object.values(goalInputIds).forEach((id) => {
+    const input = document.getElementById(id);
+    if (input) input.oninput = captureGoalDraft;
+  });
   const addGoalBtn = document.getElementById('addGoalBtn');
   if (addGoalBtn) {
     addGoalBtn.onclick = () => {
-      const title = document.getElementById('goalTitleInput').value;
-      const target = document.getElementById('goalTargetInput').value;
-      commit(addStudentGoal(state, title, target));
+      captureGoalDraft();
+      const error = goalValidateInput(goalDraft);
+      if (error) {
+        setAppStatus(error, true);
+        renderApp();
+        return;
+      }
+      const wasEditing = Boolean(editingGoalId);
+      const nextState = wasEditing
+        ? updateGoal(state, editingGoalId, goalDraft)
+        : addGoal(state, goalDraft);
+      editingGoalId = '';
+      goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
+      commit(nextState, wasEditing ? 'Goal saved.' : 'Goal added.');
     };
   }
-
+  const cancelEditGoalBtn = document.getElementById('cancelEditGoalBtn');
+  if (cancelEditGoalBtn) {
+    cancelEditGoalBtn.onclick = () => {
+      editingGoalId = '';
+      goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
+      renderApp();
+    };
+  }
   document.querySelectorAll('[data-inc-goal]').forEach((btn) => {
     btn.onclick = () => commit(incrementStudentGoal(state, btn.dataset.incGoal));
+  });
+  document.querySelectorAll('[data-dec-goal]').forEach((btn) => {
+    btn.onclick = () => commit(adjustGoalProgress(state, btn.dataset.decGoal, -1));
+  });
+  document.querySelectorAll('[data-edit-goal]').forEach((btn) => {
+    btn.onclick = () => {
+      const goal = state.goals.find((item) => item.id === btn.dataset.editGoal);
+      if (!goal) return;
+      editingGoalId = goal.id;
+      goalDraft = {
+        title: goal.title || '',
+        current: String(goal.current ?? 0),
+        target: String(goal.target ?? ''),
+        unit: goal.unit || '',
+        targetDate: goal.targetDate || '',
+      };
+      renderApp();
+      document.getElementById('goalTitleInput')?.focus();
+    };
+  });
+  document.querySelectorAll('[data-delete-goal]').forEach((btn) => {
+    btn.onclick = () => {
+      const goal = state.goals.find((item) => item.id === btn.dataset.deleteGoal);
+      if (!goal) return;
+      if (!window.confirm(`Delete goal "${goal.title}"?`)) return;
+      if (editingGoalId === goal.id) {
+        editingGoalId = '';
+        goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
+      }
+      commit(deleteGoal(state, goal.id), 'Goal deleted.');
+    };
   });
 
   const saveProfileBtn = document.getElementById('saveProfileBtn');

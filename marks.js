@@ -31,16 +31,22 @@ function addSubjectRecord(db, name) {
 }
 
 function toggleChapterStatus(db, subjectId, chapterId) {
+  let points = Number(db.points) || 0;
   const nextSubjects = db.subjects.map((sub) => {
     if (sub.id !== subjectId) return sub;
     return {
       ...sub,
-      chapters: sub.chapters.map((ch) =>
-        ch.id === chapterId ? { ...ch, done: !ch.done } : ch
-      ),
+      chapters: sub.chapters.map((ch) => {
+        if (ch.id !== chapterId) return ch;
+        const done = !ch.done;
+        // Step 9 XP: once per chapter, never twice on toggle.
+        const award = done && ch.xpAwarded !== true;
+        if (award) points += INVICTUS_XP_RULES.chapter;
+        return { ...ch, done, xpAwarded: ch.xpAwarded === true || award };
+      }),
     };
   });
-  return { ...db, subjects: nextSubjects };
+  return { ...db, subjects: nextSubjects, points };
 }
 
 function addChapterToSubject(db, subjectId, title, tough = false) {
@@ -51,7 +57,7 @@ function addChapterToSubject(db, subjectId, title, tough = false) {
       ...sub,
       chapters: [
         ...sub.chapters,
-        { id: `ch-${Date.now()}`, title: title.trim(), tough, done: false },
+        { id: `ch-${Date.now()}`, title: title.trim(), tough, done: false, xpAwarded: false },
       ],
     };
   });

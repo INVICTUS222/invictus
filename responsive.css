@@ -56,3 +56,11 @@
   .analytics-donut { max-width: 170px; }
   .analytics-legend { width: 100%; }
 }
+
+@media (max-width: 380px) {
+  .goal-card { flex-direction: column; text-align: center; }
+  .goal-head { flex-direction: column; align-items: center; }
+  .goal-actions { justify-content: center; }
+  .badge-grid { grid-template-columns: 1fr; }
+  .goals-save { width: 100%; }
+}
