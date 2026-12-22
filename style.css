@@ -464,3 +464,35 @@ body.invictus-light .planner-delete { color: #be123c; }
 .note-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .note-tag { border: 1px solid var(--border-subtle); background: rgba(124,58,237,.16); color: #d8b4fe; border-radius: 999px; padding: 4px 9px; font-size: 10px; font-weight: 700; cursor: pointer; font-family: inherit; }
 body.invictus-light .note-tag { color: var(--accent); }
+
+/* Step 8 — Progress analytics (original INVICTUS purple/black glass) */
+.analytics-hero { background: linear-gradient(165deg, rgba(124,58,237,.36), var(--bg-surface) 60%); overflow: hidden; }
+.analytics-hero-row { display: flex; align-items: center; gap: 16px; margin: 6px 0 14px; }
+.analytics-ring { flex: 0 0 104px; margin: 0; }
+.analytics-hero-main { flex: 1; min-width: 0; }
+.analytics-level { display: block; font-size: 20px; margin: 3px 0 6px; letter-spacing: -.01em; }
+.analytics-hero-main .muted { margin: 0; line-height: 1.5; }
+.analytics-stats { margin-bottom: 10px; }
+.analytics-note { margin: 0; line-height: 1.5; }
+.analytics-bars, .analytics-donut { width: 100%; height: auto; display: block; }
+.analytics-bar { fill: #a855f7; filter: drop-shadow(0 6px 12px rgba(217,70,239,.35)); }
+.analytics-bar.is-today { fill: #e879f9; }
+.analytics-bar.is-upcoming { fill: rgba(168,85,247,.22); filter: none; }
+.analytics-axis-sub { font-size: 8px; opacity: .75; }
+.analytics-table-wrap { margin-top: 10px; }
+.analytics-table-wrap summary { cursor: pointer; font-size: 12px; font-weight: 700; color: #c084fc; padding: 6px 0; }
+body.invictus-light .analytics-table-wrap summary { color: var(--accent); }
+.analytics-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+.analytics-table th, .analytics-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
+.analytics-table thead th { color: var(--text-muted); font-size: 11px; }
+.analytics-table td { font-weight: 700; white-space: nowrap; }
+.analytics-donut-row { display: grid; grid-template-columns: 140px 1fr; gap: 14px; align-items: center; }
+.analytics-donut-track { stroke: rgba(168,85,247,.16); }
+.analytics-donut-total { fill: var(--text-main); font-size: 26px; font-weight: 800; }
+.analytics-legend { margin-top: 0; }
+.analytics-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; }
+.analytics-kind-row { margin-top: 12px; }
+.analytics-insights li strong { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.analytics-subject { margin-bottom: 14px; }
+.analytics-subject-head { margin-bottom: 2px; }
+.analytics-subject-meta { margin: 2px 0 0; line-height: 1.45; }

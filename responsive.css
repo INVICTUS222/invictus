@@ -49,3 +49,10 @@
   .note-head { flex-direction: column; }
   .daily-date-input { width: 100%; }
 }
+
+@media (max-width: 380px) {
+  .analytics-hero-row { flex-direction: column; text-align: center; }
+  .analytics-donut-row { grid-template-columns: 1fr; justify-items: center; }
+  .analytics-donut { max-width: 170px; }
+  .analytics-legend { width: 100%; }
+}

@@ -22,6 +22,7 @@ let quickCreateDraft = '';
 let assistantPanel = 'plan';
 let assistantDraft = '';
 let assistantReply = '';
+let progressPeriod = 'week';
 let focusSeconds = 25 * 60;
 let focusInterval = null;
 let databaseRevision = 0;
@@ -1069,28 +1070,224 @@ function runAssistantCommand(rawText) {
   renderApp();
 }
 
-function renderProgress() {
-  const weak = findWeakestSubject(state.subjects);
+const ANALYTICS_DONUT_COLORS = ['#a855f7', '#e879f9', '#38bdf8', '#facc15', '#34d399', '#fb7185'];
+
+function renderAnalyticsBars(buckets, period) {
+  const max = Math.max(1, ...buckets.map((bucket) => bucket.count));
+  const width = 320; const height = 168;
+  const padX = 14; const padTop = 24; const padBottom = 34;
+  const plotW = width - padX * 2; const plotH = height - padTop - padBottom;
+  const slot = plotW / buckets.length;
+  const barW = Math.min(38, slot * 0.58);
+  const summary = buckets.map((bucket) =>
+    `${bucket.label} (${bucket.sublabel}): ${bucket.upcoming ? 'upcoming' : `${bucket.count} completed`}`).join(', ');
+  const title = period === 'day' ? 'Completions today by time of day'
+    : period === 'week' ? 'Weekly performance: completions per day'
+      : 'Completions per week of this month';
   return `
-    <div class="card">
-      <h2 class="section-title">Performance & Streaks</h2>
-      <p class="muted">Streak: <strong>${escapeHtml(state.streakDays)} days</strong> · Pomodoros: <strong>${escapeHtml(state.completedPomodoros)}</strong> · XP: <strong>${escapeHtml(state.points)}</strong></p>
-      ${state.subjects.length ? state.subjects
-        .map((s) => {
-          const pct = calcSubjectAverage(s);
-          return `
-            <div style="margin-bottom:10px">
-              <div class="row-item" style="margin-bottom:4px"><span>${escapeHtml(s.name)}</span><strong>${s.marks.length ? `${pct}%` : 'No marks yet'}</strong></div>
-              <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-            </div>`;
-        })
-        .join('') : '<p class="muted">No subjects yet. Your real progress will appear here after you add subjects and marks.</p>'}
-      ${
-        weak
-          ? `<p class="muted">Focus priority: <strong>${escapeHtml(weak.name)}</strong> (${calcSubjectAverage(weak)}%)</p>`
-          : ''
-      }
-    </div>
+    <svg class="analytics-bars" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(title)}. ${escapeHtml(summary)}">
+      <title>${escapeHtml(title)}</title><desc>${escapeHtml(summary)}</desc>
+      <line x1="${padX}" y1="${padTop + plotH}" x2="${width - padX}" y2="${padTop + plotH}" class="graph-grid" />
+      ${buckets.map((bucket, index) => {
+        const barH = bucket.upcoming ? 3 : Math.max(bucket.count ? 6 : 3, (bucket.count / max) * plotH);
+        const x = padX + slot * index + (slot - barW) / 2;
+        const y = padTop + plotH - barH;
+        return `
+        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="7"
+          class="analytics-bar ${bucket.upcoming ? 'is-upcoming' : ''} ${bucket.isToday ? 'is-today' : ''}">
+          <title>${escapeHtml(bucket.label)} (${escapeHtml(bucket.sublabel)}): ${bucket.upcoming ? 'upcoming' : `${escapeHtml(bucket.count)} completed`}</title>
+        </rect>
+        <text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(12, y - 6).toFixed(1)}" text-anchor="middle" class="graph-value">${bucket.upcoming ? '·' : escapeHtml(bucket.count)}</text>
+        <text x="${(x + barW / 2).toFixed(1)}" y="${height - 20}" text-anchor="middle" class="graph-axis">${escapeHtml(bucket.label)}</text>
+        <text x="${(x + barW / 2).toFixed(1)}" y="${height - 8}" text-anchor="middle" class="graph-axis analytics-axis-sub">${escapeHtml(bucket.sublabel)}</text>`;
+      }).join('')}
+    </svg>
+    <details class="analytics-table-wrap">
+      <summary>Chart data as a table</summary>
+      <table class="analytics-table">
+        <thead><tr><th scope="col">Period</th><th scope="col">Completed</th></tr></thead>
+        <tbody>${buckets.map((bucket) => `
+          <tr><th scope="row">${escapeHtml(bucket.label)} · ${escapeHtml(bucket.sublabel)}</th>
+          <td>${bucket.upcoming ? 'Upcoming' : escapeHtml(bucket.count)}</td></tr>`).join('')}
+        </tbody>
+      </table>
+    </details>`;
+}
+
+function renderAnalyticsDonut(summary) {
+  if (!summary.donut.length) {
+    return `<p class="muted">No dated completions in this period yet, so there is no distribution to draw. Complete a task and it will appear here under its subject.</p>`;
+  }
+  const radius = 52; const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+  const segments = summary.donut.map((slice, index) => {
+    const length = (slice.count / summary.completed) * circumference;
+    const segment = `
+      <circle cx="70" cy="70" r="${radius}" fill="none" stroke="${ANALYTICS_DONUT_COLORS[index % ANALYTICS_DONUT_COLORS.length]}"
+        stroke-width="20" stroke-dasharray="${Math.max(0, length - 2).toFixed(1)} ${(circumference - length + 2).toFixed(1)}"
+        stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 70 70)">
+        <title>${escapeHtml(slice.label)}: ${escapeHtml(slice.count)} completed (${escapeHtml(slice.pct)}%)</title>
+      </circle>`;
+    offset += length;
+    return segment;
+  }).join('');
+  const label = summary.donut.map((slice) =>
+    `${slice.label}: ${slice.count} (${slice.pct}%)`).join(', ');
+  return `
+    <div class="analytics-donut-row">
+      <svg class="analytics-donut" viewBox="0 0 140 140" role="img"
+        aria-label="Completion distribution by subject. ${escapeHtml(label)}">
+        <title>Completion distribution by subject</title><desc>${escapeHtml(label)}</desc>
+        <circle cx="70" cy="70" r="${radius}" fill="none" class="analytics-donut-track" stroke-width="20" />
+        ${segments}
+        <text x="70" y="67" text-anchor="middle" class="analytics-donut-total">${escapeHtml(summary.completed)}</text>
+        <text x="70" y="84" text-anchor="middle" class="graph-axis">completed</text>
+      </svg>
+      <table class="analytics-table analytics-legend">
+        <thead><tr><th scope="col">Subject</th><th scope="col">Done</th><th scope="col">Share</th></tr></thead>
+        <tbody>${summary.donut.map((slice, index) => `
+          <tr>
+            <th scope="row"><span class="analytics-swatch" style="background:${ANALYTICS_DONUT_COLORS[index % ANALYTICS_DONUT_COLORS.length]}" aria-hidden="true"></span>${escapeHtml(slice.label)}</th>
+            <td>${escapeHtml(slice.count)}</td><td>${escapeHtml(slice.pct)}%</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+function renderProgress() {
+  const todayKey = plannerTodayKey();
+  const period = analyticsValidPeriod(progressPeriod);
+  const summary = analyticsSummary(state, period, todayKey);
+  const buckets = analyticsBuckets(state, period, todayKey);
+  const insights = analyticsInsights(state, period, todayKey);
+  const subjectRows = analyticsSubjectRows(state);
+  const intervals = buildAcademicIntervals(state.subjects)
+    .filter((interval) => interval.key !== 'undated');
+  const undatedMarks = buildAcademicIntervals(state.subjects)
+    .find((interval) => interval.key === 'undated');
+  const trendPoints = intervals.map((interval) =>
+    ({ label: interval.shortLabel, value: interval.average }));
+  const attendance = calcOverallAttendance(state.subjects);
+  const periodTabs = [
+    ['day', 'Day'], ['week', 'Week'], ['month', 'Month'],
+  ];
+  const chartTitle = period === 'day' ? 'Today by Time of Day'
+    : period === 'week' ? 'Weekly Performance' : 'This Month by Week';
+  const kindChips = Object.entries(summary.byKind)
+    .map(([kind, count]) =>
+      `<span class="type-chip">${escapeHtml(ANALYTICS_KIND_LABELS[kind])}: ${escapeHtml(count)}</span>`)
+    .join('');
+
+  return `
+    <section class="card analytics-hero" aria-label="Progress analytics">
+      <div class="section-head">
+        <h2 class="section-title">Progress Analytics</h2>
+        <span class="muted">${escapeHtml(summary.range.label)}</span>
+      </div>
+      <div class="interval-tabs" role="tablist" aria-label="Analytics period">
+        ${periodTabs.map(([key, label]) => `
+          <button type="button" role="tab" aria-selected="${period === key}"
+            class="interval-tab ${period === key ? 'active' : ''}"
+            data-analytics-period="${key}">${label}</button>`).join('')}
+      </div>
+      <div class="analytics-hero-row">
+        <div class="average-ring analytics-ring" style="--ring:${summary.productivity.rate ?? 0}"
+          role="img" aria-label="Productivity level ${escapeHtml(summary.productivity.level)}${summary.productivity.rate === null ? '' : `, ${escapeHtml(summary.productivity.rate)} percent of due work done`}">
+          <span>${summary.productivity.rate === null ? '—' : `${escapeHtml(summary.productivity.rate)}%`}</span>
+        </div>
+        <div class="analytics-hero-main">
+          <p class="stat-label">Productivity level</p>
+          <strong class="analytics-level">${escapeHtml(summary.productivity.level)}</strong>
+          <p class="muted">${escapeHtml(summary.productivity.reason)}</p>
+        </div>
+      </div>
+      <div class="stats-grid analytics-stats">
+        <div class="stat-box"><p class="stat-label">Completed</p><p class="stat-value">${escapeHtml(summary.completed)}</p><p class="stat-sub">with a saved date</p></div>
+        <div class="stat-box"><p class="stat-label">Due done</p><p class="stat-value">${summary.dueTotal ? `${escapeHtml(summary.dueDone)}/${escapeHtml(summary.dueTotal)}` : '—'}</p><p class="stat-sub">${summary.dueTotal ? 'due in this period' : 'nothing due'}</p></div>
+        <div class="stat-box"><p class="stat-label">Active days</p><p class="stat-value">${escapeHtml(summary.activeDays)}/${escapeHtml(summary.elapsedDays)}</p><p class="stat-sub">${escapeHtml(summary.completedDays)} with a completion</p></div>
+      </div>
+      <p class="muted analytics-note">Active day = a dated completion, a note, or a dated assessment. Pending: ${escapeHtml(summary.pending)} · Overdue: ${escapeHtml(summary.overdue)} · All-time done: ${escapeHtml(summary.totalDone)}/${escapeHtml(summary.totalTasks)}.</p>
+    </section>
+
+    <section class="counter-row" aria-label="Saved counters">
+      <div class="counter-pill"><strong>${escapeHtml(state.streakDays)}</strong><span>day streak</span></div>
+      <div class="counter-pill"><strong>${escapeHtml(state.completedPomodoros)}</strong><span>Pomodoros total</span></div>
+      <div class="counter-pill"><strong>${escapeHtml(state.points)}</strong><span>XP</span></div>
+    </section>
+    <p class="muted home-note">Pomodoro sessions are not saved with dates yet — only this total counter — so INVICTUS does not invent focus time or a focus chart.</p>
+
+    <section class="card" aria-label="${escapeHtml(chartTitle)}">
+      <div class="section-head">
+        <h2 class="section-title">${escapeHtml(chartTitle)}</h2>
+        <span class="muted">Dated completions</span>
+      </div>
+      ${summary.completed || period !== 'day'
+        ? renderAnalyticsBars(buckets, period)
+        : '<p class="muted">Nothing completed with a saved date today yet. Finish a task in Planner and today\'s bars will start here.</p>'}
+    </section>
+
+    <section class="card" aria-label="Completion distribution">
+      <div class="section-head">
+        <h2 class="section-title">Where Completed Work Went</h2>
+        <span class="muted">By subject</span>
+      </div>
+      <p class="muted">This is a completion distribution from your real tasks/homework/deadlines — not focus time, which is not recorded per session yet.</p>
+      ${renderAnalyticsDonut(summary)}
+      <div class="chip-row analytics-kind-row" aria-label="Completions by type">${kindChips}</div>
+    </section>
+
+    <section class="card" aria-label="Insights">
+      <h2 class="section-title">Insights From Your Data</h2>
+      <ul class="assistant-list analytics-insights">
+        ${insights.map((insight) => `
+          <li><strong>${escapeHtml(insight.title)}</strong><small>${escapeHtml(insight.reason)}</small></li>`).join('')}
+      </ul>
+    </section>
+
+    <section class="card" aria-label="Subject progress">
+      <div class="section-head">
+        <h2 class="section-title">Subject Progress</h2>
+        <span class="muted">All time</span>
+      </div>
+      ${subjectRows.length ? subjectRows.map((row) => `
+        <div class="analytics-subject">
+          <div class="row-item analytics-subject-head">
+            <span>${escapeHtml(row.name)}</span>
+            <strong>${row.average === null ? 'No marks yet' : `${escapeHtml(row.average)}% avg`}</strong>
+          </div>
+          <div class="progress-track" role="img" aria-label="${escapeHtml(row.name)} tasks: ${row.taskTotal ? `${escapeHtml(row.taskDone)} of ${escapeHtml(row.taskTotal)} done` : 'no tasks saved'}">
+            <div class="progress-fill" style="width:${row.taskPct ?? 0}%"></div>
+          </div>
+          <p class="muted analytics-subject-meta">${row.taskTotal
+            ? `Tasks ${escapeHtml(row.taskDone)}/${escapeHtml(row.taskTotal)} done (${escapeHtml(row.taskPct)}%)`
+            : 'No tasks saved for this subject'} · Chapters ${escapeHtml(row.chaptersDone)}/${escapeHtml(row.chaptersTotal)} · ${row.attendancePct === null ? 'No attendance yet' : `${escapeHtml(row.attendancePct)}% attendance`}</p>
+        </div>`).join('')
+        : '<p class="muted">No subjects yet. Add your first real subject in Academics and its task, chapter and marks progress will appear here.</p>'}
+      <p class="muted">Overall attendance: ${attendance.total
+        ? `${escapeHtml(attendance.attended)}/${escapeHtml(attendance.total)} (${escapeHtml(attendance.pct)}%)`
+        : 'no attendance saved yet'}.</p>
+    </section>
+
+    <section class="card" aria-label="Academics trend">
+      <div class="section-head">
+        <h2 class="section-title">Academics Trend</h2>
+        <span class="muted">Monthly average</span>
+      </div>
+      ${trendPoints.length ? `
+        ${renderPerformanceGraph(trendPoints)}
+        <details class="analytics-table-wrap">
+          <summary>Trend data as a table</summary>
+          <table class="analytics-table">
+            <thead><tr><th scope="col">Month</th><th scope="col">Average</th><th scope="col">Assessments</th></tr></thead>
+            <tbody>${intervals.map((interval) => `
+              <tr><th scope="row">${escapeHtml(interval.label)}</th><td>${escapeHtml(interval.average)}%</td><td>${escapeHtml(interval.count)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        </details>`
+        : '<p class="muted">No dated marks yet. Add a dated assessment in Academics and your real monthly trend will appear here.</p>'}
+      ${undatedMarks ? `<p class="muted">${escapeHtml(undatedMarks.count)} assessment${undatedMarks.count === 1 ? '' : 's'} without a saved date (average ${escapeHtml(undatedMarks.average)}%) ${undatedMarks.count === 1 ? 'is' : 'are'} left out of the trend rather than placed on a guessed month.</p>` : ''}
+    </section>
   `;
 }
 
@@ -1368,6 +1565,13 @@ function bindEvents() {
   document.querySelectorAll('[data-interval]').forEach((btn) => {
     btn.onclick = () => {
       academicIntervalKey = btn.dataset.interval;
+      renderApp();
+    };
+  });
+
+  document.querySelectorAll('[data-analytics-period]').forEach((btn) => {
+    btn.onclick = () => {
+      progressPeriod = analyticsValidPeriod(btn.dataset.analyticsPeriod);
       renderApp();
     };
   });
