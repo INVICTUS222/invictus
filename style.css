@@ -719,3 +719,64 @@ body.invictus-light .voice-interim { color: var(--accent); }
   color: var(--text-main); font-family: inherit; font-size: 12px; text-align: left; }
 .chat-recent-btn span, .chat-recent-btn small { display: block; overflow-wrap: anywhere; }
 .chat-recent-btn small { color: var(--text-muted); margin-top: 3px; }
+
+/* Step 13 — Accounts (original INVICTUS purple/black glass).
+   Sign up / login / forgot / logout states; blocked honestly until
+   HARI's Firebase config is added. */
+.profile-account .planner-field { margin-bottom: 12px; }
+.profile-account .input { padding: 12px; border-radius: 14px; font-size: 16px; }
+.account-blocked { display: grid; gap: 5px; background: rgba(217,70,239,.12);
+  border: 1px solid rgba(217,70,239,.38); border-radius: 16px;
+  padding: 13px 14px; margin-bottom: 14px; }
+.account-blocked strong { font-size: 13px; }
+.account-blocked span { color: var(--text-muted); font-size: 12px; line-height: 1.55; }
+.account-tabs { display: flex; gap: 6px; padding: 5px; margin-bottom: 14px;
+  border-radius: 999px; border: 1px solid var(--border-subtle);
+  background: rgba(20,12,41,.45); }
+body.invictus-light .account-tabs { background: rgba(255,255,255,.66); }
+.account-tab { flex: 1; border: 0; cursor: pointer; border-radius: 999px;
+  padding: 10px 4px; font-family: inherit; font-size: 12px; font-weight: 800;
+  background: transparent; color: var(--text-muted); }
+.account-tab.is-active { color: #fff;
+  background: linear-gradient(140deg,#c026d3,#7c3aed);
+  box-shadow: 0 8px 20px rgba(168,85,247,.35); }
+.account-tab:disabled { opacity: .5; cursor: not-allowed; }
+.account-password-row { display: flex; gap: 8px; align-items: stretch; }
+.account-password-row .input { flex: 1; min-width: 0; }
+.account-show-btn { flex: 0 0 auto; border-radius: 14px; padding: 0 14px;
+  cursor: pointer; border: 1px solid var(--border-subtle);
+  background: rgba(124,58,237,.20); color: var(--text-main);
+  font-family: inherit; font-size: 12px; font-weight: 800; }
+.account-submit { width: 100%; padding: 14px; border-radius: 999px;
+  font-size: 14px; margin-top: 4px;
+  background: linear-gradient(135deg,#ffffff,#e9d5ff); color: #4c1d95;
+  box-shadow: 0 12px 28px rgba(217,70,239,.30); }
+.account-submit:disabled { opacity: .65; cursor: wait; }
+.account-submit-inline { border-radius: 999px; padding: 11px 18px;
+  background: linear-gradient(135deg,#ffffff,#e9d5ff); color: #4c1d95; }
+.account-spinner { display: inline-block; width: 14px; height: 14px;
+  margin-right: 8px; vertical-align: -2px; border-radius: 50%;
+  border: 2px solid rgba(76,29,149,.30); border-top-color: #4c1d95;
+  animation: accountSpin .8s linear infinite; }
+@keyframes accountSpin { to { transform: rotate(360deg); } }
+.account-message { border-radius: 14px; padding: 11px 13px; margin: 4px 0 12px;
+  font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.account-message.is-error { background: rgba(244,63,94,.14);
+  border: 1px solid rgba(244,63,94,.42); }
+.account-message.is-success { background: rgba(52,211,153,.13);
+  border: 1px solid rgba(52,211,153,.42); }
+.account-forgot-link { display: block; margin: 12px auto 0; padding: 8px;
+  font-size: 13px; }
+.account-identity { display: flex; gap: 13px; align-items: center;
+  background: var(--bg-card); border: 1px solid var(--border-subtle);
+  border-radius: 18px; padding: 13px 14px; margin-bottom: 6px; }
+.account-avatar { flex-basis: 52px; width: 52px; height: 52px;
+  border-radius: 18px; font-size: 18px; }
+.account-identity strong, .account-identity span { display: block;
+  overflow-wrap: anywhere; }
+.account-identity strong { font-size: 14px; margin-bottom: 3px; }
+.account-identity span { color: var(--text-muted); font-size: 12px;
+  line-height: 1.5; }
+.account-confirm { background: rgba(217,70,239,.10);
+  border: 1px solid rgba(217,70,239,.34); border-radius: 16px;
+  padding: 6px 14px 14px; margin-top: 8px; }

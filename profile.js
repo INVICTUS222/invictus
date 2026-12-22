@@ -1,8 +1,9 @@
 /*
  * Step 11 — Profile + onboarding (pure helpers, no DOM, no network).
  *
- * INVICTUS is local-only until Step 13 accounts. Nothing here creates an
- * account, stores a password, or talks to Firebase. Onboarding only saves
+ * INVICTUS data is local-only; Step 13 added the account screen and
+ * Firebase-ready code (auth.js), blocked until HARI's config exists.
+ * Nothing here creates an account or stores a password. Onboarding saves
  * the profile fields HARI types, on this device, in IndexedDB.
  *
  * Safety rules encoded here:

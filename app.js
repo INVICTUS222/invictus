@@ -62,6 +62,21 @@ let startupError = null;
 let onboardingOpen = false;
 let onboardingStep = 0;
 let onboardingDraft = null;
+// Step 13 account UI state. Session-only on purpose: the email/name
+// drafts live in memory for form convenience, but a password is NEVER
+// kept in a variable beyond the submit handler, never saved to
+// IndexedDB/localStorage, and the password fields always render empty.
+// accountUser is only ever a real Firebase user summary (or null) —
+// with the placeholder config it stays null and nothing is faked.
+let accountMode = 'login'; // login | signup | forgot
+let accountUser = null;
+let accountConfigured = false;
+let accountBusy = '';
+let accountMessage = '';
+let accountMessageIsError = false;
+let accountEmailDraft = '';
+let accountNameDraft = '';
+let accountConfirmLogout = false;
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -2328,7 +2343,7 @@ function renderOnboarding() {
       <p class="muted onboarding-text">Your academics, planner, notes, goals, habits and focus timer — in one private place on this phone. Everything you save stays on this device and works offline.</p>
       <ul class="onboarding-points">
         <li><strong>Real data only</strong><span>No sample marks, fake progress or invented people.</span></li>
-        <li><strong>Local-only for now</strong><span>No account is created and no password is asked for. Accounts arrive in a later step.</span></li>
+        <li><strong>Local-only for now</strong><span>No account is created here and no password is asked for. The account screen is in Profile, and it stays not connected until Firebase setup is done.</span></li>
         <li><strong>You are in control</strong><span>Skip now, edit later, export a backup any time from Profile.</span></li>
       </ul>
       <button type="button" class="btn-primary onboarding-cta" id="onboardingStartBtn">Get Started</button>
@@ -2407,7 +2422,7 @@ function renderOnboarding() {
         ${closeBtn}
       </div>
       ${body}
-      <p class="muted onboarding-foot">Saved only on this device (IndexedDB) · Works offline · Account not connected</p>
+      <p class="muted onboarding-foot">Saved only on this device (IndexedDB) · Works offline · ${accountConfigured ? 'Account available in Profile' : 'Account not connected'}</p>
     </section>`;
 }
 
@@ -2438,6 +2453,228 @@ function skipOnboardingUi() {
 
 // ---- Step 11: Profile + settings ----
 
+// ---- Step 13: account card (sign up / login / logout / forgot) ----
+// Real state machine, three honest states:
+// - not-connected: placeholder Firebase config. The full form is shown
+//   so HARI can see/preview it, validation really runs, but submitting
+//   only explains that setup is needed. No account/session is created,
+//   nothing is sent anywhere, and the app stays fully local-only.
+// - signed-out (config present): the form really calls Firebase Auth.
+// - signed-in: shows the real account email and a logout flow with an
+//   inline confirmation. Local IndexedDB data is never moved/deleted
+//   by signing in or out.
+function renderAccountCard() {
+  const ui = InvictusAuth.uiState({
+    configured: accountConfigured,
+    user: accountUser,
+    busy: Boolean(accountBusy),
+  });
+  const busy = Boolean(accountBusy);
+  const message = accountMessage
+    ? `<p class="account-message${accountMessageIsError ? ' is-error' : ' is-success'}"
+        role="${accountMessageIsError ? 'alert' : 'status'}" aria-live="polite">${escapeHtml(accountMessage)}</p>`
+    : '';
+
+  if (ui.status === 'signed-in') {
+    const confirm = accountConfirmLogout
+      ? `<div class="account-confirm" role="group" aria-label="Confirm sign out">
+           <p class="muted profile-note">Sign out of ${escapeHtml(accountUser.email)}? Your subjects, tasks and notes stay saved on this device — signing out deletes nothing.</p>
+           <div class="chip-row">
+             <button type="button" class="btn-secondary" id="accountLogoutCancelBtn" ${busy ? 'disabled' : ''}>Cancel</button>
+             <button type="button" class="btn-primary account-submit-inline" id="accountLogoutConfirmBtn" ${busy ? 'disabled' : ''}>${accountBusy === 'logout' ? 'Signing out…' : 'Yes, sign out'}</button>
+           </div>
+         </div>`
+      : `<button type="button" class="btn-secondary profile-signout" id="signOutBtn" ${busy ? 'disabled' : ''}>Sign out</button>`;
+    return `
+    <section class="card profile-account" aria-label="Account">
+      <div class="section-head">
+        <h2 class="section-title">Account</h2>
+        <span class="type-chip chip-class">${ui.chip}</span>
+      </div>
+      <div class="account-identity">
+        <div class="profile-avatar account-avatar" aria-hidden="true">${escapeHtml(profileInitials(accountUser.displayName || accountUser.email))}</div>
+        <div>
+          <strong>${escapeHtml(accountUser.displayName || accountUser.email)}</strong>
+          <span>${escapeHtml(accountUser.email)}${accountUser.emailVerified ? ' · email verified' : ' · email not verified yet'}</span>
+          <span>Cloud profile: ${escapeHtml(InvictusAuth.userDocPath(accountUser.uid))} (only you can access it)</span>
+        </div>
+      </div>
+      <p class="muted profile-note">Your INVICTUS data still lives on this device. Signing in did not upload or move it — cloud sync needs your separate approval later.</p>
+      ${message}
+      ${confirm}
+    </section>`;
+  }
+
+  const mode = accountMode;
+  const tabs = [
+    ['login', 'Log in'], ['signup', 'Sign up'], ['forgot', 'Forgot password'],
+  ].map(([key, label]) =>
+    `<button type="button" class="account-tab${mode === key ? ' is-active' : ''}"
+       data-account-mode="${key}" aria-pressed="${mode === key}" ${busy ? 'disabled' : ''}>${label}</button>`
+  ).join('');
+  const submitLabel = busy
+    ? 'Please wait…'
+    : mode === 'signup' ? 'Create account'
+    : mode === 'forgot' ? 'Send reset email' : 'Log in';
+
+  return `
+    <section class="card profile-account" aria-label="Account">
+      <div class="section-head">
+        <h2 class="section-title">${ui.heading}</h2>
+        <span class="type-chip chip-event">${ui.chip}</span>
+      </div>
+      ${ui.status === 'not-connected'
+        ? `<div class="account-blocked" role="note">
+             <strong>Firebase setup needed before accounts can work.</strong>
+             <span>This screen is ready, but no Firebase project is connected yet, so signing up or logging in is blocked for now and nothing you type is sent anywhere. INVICTUS remains fully usable local-only. Setup steps are in FIREBASE-SETUP.md — send Muse the Firebase web config only, never your password.</span>
+           </div>`
+        : '<p class="muted profile-note">Use your INVICTUS account email and password. Your data on this device stays here either way.</p>'}
+      <div class="account-tabs" role="group" aria-label="Account actions">${tabs}</div>
+      <form id="accountForm" novalidate>
+        ${mode === 'signup' ? `
+        <label class="planner-field">Your name (optional)
+          <input class="input" id="accountNameInput" maxlength="80" autocomplete="name"
+            value="${escapeHtml(accountNameDraft)}" placeholder="Your name" ${busy ? 'disabled' : ''} />
+        </label>` : ''}
+        <label class="planner-field">Email
+          <input class="input" id="accountEmailInput" type="email" autocomplete="email"
+            inputmode="email" value="${escapeHtml(accountEmailDraft)}"
+            placeholder="name@example.com" ${busy ? 'disabled' : ''} />
+        </label>
+        ${mode !== 'forgot' ? `
+        <label class="planner-field">Password
+          <span class="account-password-row">
+            <input class="input" id="accountPasswordInput" type="password"
+              autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}"
+              placeholder="Password" value="" ${busy ? 'disabled' : ''} />
+            <button type="button" class="account-show-btn" data-toggle-password="accountPasswordInput"
+              aria-label="Show password">Show</button>
+          </span>
+        </label>`
+          : '<p class="muted profile-note">Enter your account email and we will ask Firebase to send a password-reset link. INVICTUS never sees or stores your password.</p>'}
+        ${mode === 'signup' ? `
+        <label class="planner-field">Confirm password
+          <span class="account-password-row">
+            <input class="input" id="accountConfirmInput" type="password"
+              autocomplete="new-password" placeholder="Confirm password"
+              value="" ${busy ? 'disabled' : ''} />
+            <button type="button" class="account-show-btn" data-toggle-password="accountConfirmInput"
+              aria-label="Show confirm password">Show</button>
+          </span>
+        </label>
+        <p class="muted profile-note">Use at least 8 characters with one letter and one number.</p>`
+          : ''}
+        ${message}
+        <button type="submit" class="btn-primary account-submit" id="accountSubmitBtn" ${busy ? 'disabled' : ''}>
+          ${busy ? '<span class="account-spinner" aria-hidden="true"></span>' : ''}${submitLabel}${ui.status === 'not-connected' && !busy ? ' (setup needed)' : ''}
+        </button>
+      </form>
+      ${mode === 'login'
+        ? '<button type="button" class="text-link account-forgot-link" data-account-mode="forgot">Forgot your password?</button>'
+        : mode === 'forgot'
+          ? '<button type="button" class="text-link account-forgot-link" data-account-mode="login">Back to log in</button>'
+          : '<button type="button" class="text-link account-forgot-link" data-account-mode="login">Already have an account? Log in</button>'}
+      <p class="muted profile-note">Your password is never saved on this device, in backups, or in logs. It goes only to Firebase Authentication when accounts are connected.</p>
+    </section>`;
+}
+
+function setAccountMessage(message, isError = false) {
+  accountMessage = message || '';
+  accountMessageIsError = Boolean(isError);
+}
+
+// Capture only the non-secret drafts before a re-render. Password
+// fields are deliberately never read here.
+function captureAccountDrafts() {
+  const email = document.getElementById('accountEmailInput');
+  if (email) accountEmailDraft = email.value;
+  const name = document.getElementById('accountNameInput');
+  if (name) accountNameDraft = name.value;
+}
+
+async function handleAccountSubmit(event) {
+  event.preventDefault();
+  if (accountBusy) return;
+  captureAccountDrafts();
+  const mode = accountMode;
+  // Read the password straight from the field for this one call only.
+  // It is not copied into app state, storage, logs or messages, and
+  // the re-render below clears the field.
+  const password = document.getElementById('accountPasswordInput')?.value || '';
+  const confirmPassword =
+    document.getElementById('accountConfirmInput')?.value || '';
+  const check = InvictusAuth.validateInput({
+    mode,
+    name: accountNameDraft,
+    email: accountEmailDraft,
+    password,
+    confirmPassword,
+  });
+  if (!check.ok) {
+    setAccountMessage(check.errors.join(' '), true);
+    renderApp();
+    return;
+  }
+  accountEmailDraft = check.email;
+  if (!accountConfigured) {
+    setAccountMessage(InvictusAuth.notConnectedMessage, true);
+    renderApp();
+    return;
+  }
+  accountBusy = mode;
+  setAccountMessage('');
+  renderApp();
+  try {
+    if (mode === 'signup') {
+      const result = await InvictusAuth.signUp({
+        name: accountNameDraft, email: check.email, password, confirmPassword,
+      });
+      accountUser = result.user;
+      setAccountMessage(result.warning ||
+        `Account created and signed in as ${result.user.email}. Your local data stays on this device.`,
+        Boolean(result.warning));
+    } else if (mode === 'forgot') {
+      await InvictusAuth.resetPassword({ email: check.email });
+      accountMode = 'login';
+      setAccountMessage(
+        `If an account exists for ${check.email}, Firebase has sent a password-reset email. Check your inbox and spam folder.`
+      );
+    } else {
+      const result = await InvictusAuth.signIn({
+        email: check.email, password,
+      });
+      accountUser = result.user;
+      setAccountMessage(result.warning ||
+        `Welcome back — signed in as ${result.user.email}.`,
+        Boolean(result.warning));
+    }
+  } catch (error) {
+    setAccountMessage(InvictusAuth.errorMessage(error), true);
+  } finally {
+    accountBusy = '';
+    renderApp();
+  }
+}
+
+async function handleAccountLogout() {
+  if (accountBusy || !accountUser) return;
+  accountBusy = 'logout';
+  setAccountMessage('');
+  renderApp();
+  try {
+    await InvictusAuth.signOut();
+    accountUser = null;
+    accountConfirmLogout = false;
+    accountMode = 'login';
+    setAccountMessage('Signed out. Your data stays saved on this device.');
+  } catch (error) {
+    setAccountMessage(InvictusAuth.errorMessage(error), true);
+  } finally {
+    accountBusy = '';
+    renderApp();
+  }
+}
+
 function renderProfile() {
   const profile = state.profile;
   const progress = profileSetupProgress(profile);
@@ -2467,8 +2704,8 @@ function renderProfile() {
           <p class="muted profile-subtitle">${escapeHtml(subtitle)}</p>
           ${profile.focusArea ? `<p class="muted profile-subtitle">Focus: ${escapeHtml(profile.focusArea)}</p>` : ''}
           <div class="chip-row profile-chips">
-            <span class="type-chip">Local only</span>
-            <span class="type-chip chip-event">Account not connected</span>
+            <span class="type-chip">Local data</span>
+            <span class="type-chip chip-event">${accountUser ? `Signed in: ${escapeHtml(accountUser.email)}` : accountConfigured ? 'Account: signed out' : 'Account not connected'}</span>
             <span class="type-chip chip-class">${summary.points} XP</span>
           </div>
         </div>
@@ -2579,15 +2816,7 @@ function renderProfile() {
       </div>
     </section>
 
-    <section class="card profile-account" aria-label="Account">
-      <div class="section-head">
-        <h2 class="section-title">Account</h2>
-        <span class="type-chip chip-event">Not connected</span>
-      </div>
-      <p class="muted profile-note">INVICTUS is local-only right now: there is no account, no sign-in and no password stored anywhere. Sign up, login, logout and forgot password arrive in Step 13, only after a real account system is connected and tested.</p>
-      <button type="button" class="btn-secondary profile-signout" id="signOutBtn">Sign out</button>
-      <p class="muted profile-note">This button is the future sign-out design only. Tapping it changes nothing and deletes nothing — there is no account to sign out of yet.</p>
-    </section>
+    ${renderAccountCard()}
   `;
 }
 
@@ -3796,13 +4025,51 @@ function bindEvents() {
   if (replayWelcomeBtn) {
     replayWelcomeBtn.onclick = () => { openOnboarding(0); renderApp(); };
   }
+  // Step 13 account bindings. Mode switches keep only email/name
+  // drafts; password fields re-render empty, every time.
+  document.querySelectorAll('[data-account-mode]').forEach((btn) => {
+    btn.onclick = () => {
+      captureAccountDrafts();
+      accountMode = btn.dataset.accountMode;
+      setAccountMessage('');
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-toggle-password]').forEach((btn) => {
+    btn.onclick = () => {
+      const field = document.getElementById(btn.dataset.togglePassword);
+      if (!field) return;
+      const showing = field.type === 'text';
+      field.type = showing ? 'password' : 'text';
+      btn.textContent = showing ? 'Show' : 'Hide';
+      btn.setAttribute('aria-label',
+        `${showing ? 'Show' : 'Hide'} password`);
+      field.focus();
+    };
+  });
+  const accountForm = document.getElementById('accountForm');
+  if (accountForm) accountForm.onsubmit = handleAccountSubmit;
   const signOutBtn = document.getElementById('signOutBtn');
   if (signOutBtn) {
     signOutBtn.onclick = () => {
-      // Honest placeholder: no account exists yet, so nothing changes.
-      setAppStatus('No account is connected yet, so there is nothing to sign out of. Your data stays on this device.');
+      // Real confirmation step; only a signed-in user ever sees this.
+      accountConfirmLogout = true;
+      setAccountMessage('');
       renderApp();
     };
+  }
+  const accountLogoutCancelBtn =
+    document.getElementById('accountLogoutCancelBtn');
+  if (accountLogoutCancelBtn) {
+    accountLogoutCancelBtn.onclick = () => {
+      accountConfirmLogout = false;
+      renderApp();
+    };
+  }
+  const accountLogoutConfirmBtn =
+    document.getElementById('accountLogoutConfirmBtn');
+  if (accountLogoutConfirmBtn) {
+    accountLogoutConfirmBtn.onclick = handleAccountLogout;
   }
   const remindersToggleBtn = document.getElementById('remindersToggleBtn');
   if (remindersToggleBtn) {
@@ -4104,6 +4371,19 @@ if (globalThis.InvictusDB?.onExternalChange) {
       setAppStatus(`Data changed in another tab, but reload failed: ${error.message}`, true);
       renderApp();
     }
+  });
+}
+
+// Step 13 session subscription. With the placeholder config this
+// reports { configured: false } immediately, downloads nothing and
+// accountUser stays null. With a real config it tracks the genuine
+// Firebase session; local data is untouched either way.
+if (globalThis.InvictusAuth?.onAuthState) {
+  InvictusAuth.onAuthState((user, info) => {
+    accountConfigured = info?.configured === true;
+    accountUser = user;
+    if (!user) accountConfirmLogout = false;
+    if (state) renderApp();
   });
 }
 

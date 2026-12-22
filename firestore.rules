@@ -1,0 +1,35 @@
+// INVICTUS — Firestore security rules TEMPLATE (Step 13).
+//
+// This file is not deployed automatically. HARI pastes it into the
+// Firebase console: Firestore Database -> Rules -> paste -> Publish.
+// See FIREBASE-SETUP.md for the simple step-by-step instructions.
+//
+// Rule in plain words: a signed-in user can read and write ONLY their
+// own document tree, users/{their-uid}/... Nobody — signed in or not —
+// can read or write anyone else's data, and everything outside
+// users/{uid} is denied by default.
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Per-user root document: users/{uid}
+    match /users/{userId} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == userId;
+
+      // Everything under the user's own document (future synced
+      // records live here, e.g. users/{uid}/records/{recordId}).
+      match /{document=**} {
+        allow read, write: if request.auth != null
+          && request.auth.uid == userId;
+      }
+    }
+
+    // Deny everything else. There is no public or shared collection
+    // in INVICTUS, so nothing outside users/{uid} is ever allowed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
