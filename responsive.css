@@ -97,3 +97,13 @@ html, body { overflow-x: clip; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* Step 14 — chat/voice on small iPhones */
+@media (max-width: 380px) {
+  .chat-head { align-items: flex-start; flex-wrap: wrap; }
+  .voice-row { flex-direction: column; text-align: center; }
+  .voice-orb { flex-basis: 84px; width: 84px; height: 84px; }
+  .chat-bubble { max-width: 88%; }
+  .chat-message-bar { flex-direction: row; }
+  .chat-message-bar .btn-primary { width: auto; }
+}

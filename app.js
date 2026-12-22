@@ -22,6 +22,15 @@ let quickCreateDraft = '';
 let assistantPanel = 'plan';
 let assistantDraft = '';
 let assistantReply = '';
+// Step 14 chat/voice UI state. The thread is session-only on purpose:
+// commands and replies are not saved as fake chat history. Voice state
+// mirrors the real Web Speech API lifecycle; no audio is ever stored.
+let chatThread = [];
+let chatSearchQuery = '';
+let voiceState = 'idle'; // idle | listening | error | unsupported
+let voiceMessage = '';
+let voiceInterim = '';
+let voiceRecognition = null;
 let progressPeriod = 'week';
 let editingGoalId = '';
 let goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
@@ -242,8 +251,12 @@ function renderHome() {
     </section>
 
     <section class="card assistant-card" aria-label="Local assistant entry">
-      <div class="section-head">
-        <h2 class="section-title">Assistant</h2>
+      <div class="chat-head">
+        <span class="chat-orb chat-orb-small" aria-hidden="true"><span>IN</span></span>
+        <div class="chat-head-main">
+          <h2 class="section-title">Assistant chat</h2>
+          <p class="muted chat-head-sub">Plan, organise and capture with local commands.</p>
+        </div>
         <span class="type-chip chip-event">Local only · AI not connected</span>
       </div>
       <div class="chip-row assistant-tabs">
@@ -251,6 +264,7 @@ function renderHome() {
         <button type="button" class="filter-chip" data-assistant-entry="organise">Organise tasks</button>
         <button type="button" class="filter-chip" data-assistant-entry="prioritise">Prioritise</button>
         <button type="button" class="filter-chip" data-assistant-entry="quick-note">Quick note</button>
+        <button type="button" class="filter-chip" data-assistant-entry="open">Open chat + voice</button>
       </div>
       <div class="assistant-bar">
         <input class="input" id="homeAssistantInput" maxlength="500"
@@ -782,7 +796,52 @@ function renderPlanner() {
   `;
 }
 
-// Step 7 — Notes + local assistant entry. Honest labelling everywhere:
+
+// Step 14 — chat home helpers. The thread holds only commands HARI
+// actually sent this session and replies computed from real local data.
+function chatPush(role, text) {
+  const clean = String(text || '').trim().slice(0, 1000);
+  if (!clean) return;
+  chatThread = [...chatThread, { role, text: clean }].slice(-50);
+}
+
+function chatSearchResultsHtml(query) {
+  if (!String(query || '').trim()) {
+    return '<p class="muted chat-search-hint">Search your real notes, tasks and subjects. No trending list, no other people.</p>';
+  }
+  const results = chatSearchAll(state, query, plannerTodayKey());
+  if (!results.length) {
+    return `<p class="muted">Nothing in your saved notes, tasks or subjects matches “${escapeHtml(query.trim())}”.</p>`;
+  }
+  return `<ul class="chat-result-list">${results.map((item) => `
+    <li><button type="button" class="chat-result" data-chat-open="${escapeHtml(item.kind)}:${escapeHtml(item.id)}">
+      <span class="chat-result-badge" aria-hidden="true">${escapeHtml(chatInitials(item.title))}</span>
+      <span class="chat-result-main"><strong>${escapeHtml(item.title)}</strong>
+      <small>${escapeHtml(item.meta)}</small></span>
+    </button></li>`).join('')}</ul>`;
+}
+
+function chatThreadHtml(todayKey) {
+  const messages = chatThread.length ? chatThread
+    : [{ role: 'assistant', text: chatGreeting(state, todayKey) }];
+  return messages.map((message) => `
+    <div class="chat-row ${message.role === 'user' ? 'is-user' : 'is-assistant'}">
+      ${message.role === 'assistant'
+        ? '<span class="chat-orb chat-orb-mini" aria-hidden="true"><span>IN</span></span>' : ''}
+      <p class="chat-bubble">${escapeHtml(message.text)}</p>
+    </div>`).join('');
+}
+
+function voiceStatusText() {
+  if (!chatVoiceSupported(window)) {
+    return 'Voice input is not supported in this browser. Typing below works fully, including offline.';
+  }
+  if (voiceState === 'listening') return 'Listening… speak a command, then check the text before sending.';
+  if (voiceMessage) return voiceMessage;
+  return 'Tap the orb to speak a command. You check the text before anything is sent or saved.';
+}
+
+// Step 7 — Notes + local assistant entry, polished in Step 14. Honest labelling everywhere:
 // this is not connected AI and there are no fake chats or people.
 function renderAssistantPanel() {
   const todayKey = plannerTodayKey();
@@ -841,28 +900,99 @@ function renderAssistantPanel() {
           <small>${escapeHtml(plannerTypeLabel(item.type))} · ${escapeHtml(item.meta)}${item.done ? ' · Done' : ''}</small></li>`).join('')}</ul>`
         : '<p class="muted">Nothing is scheduled with a real date/time today. Legacy items without a date stay in Planner, not guessed into today.</p>'}`;
   }
+  const voiceSupported = chatVoiceSupported(window);
+  const topItems = chatTopItems(state, todayKey);
+  const tags = allNoteTags(state.notes || []).slice(0, 10);
+  const recent = chatRecentActivity(state);
+  const suggestions = ['plan my day', 'organise tasks', 'prioritise',
+    'show today', 'help'];
   return `
-    <section class="card assistant-card" aria-label="Local assistant">
-      <div class="section-head">
-        <h2 class="section-title">Assistant</h2>
+    <section class="card assistant-card chat-home" aria-label="Local assistant chat">
+      <div class="chat-head">
+        <span class="chat-orb" aria-hidden="true"><span>IN</span></span>
+        <div class="chat-head-main">
+          <h2 class="section-title">Assistant chat</h2>
+          <p class="muted chat-head-sub">Your notes, tasks and subjects — on this phone only.</p>
+        </div>
         <span class="type-chip chip-event">Local only · AI not connected</span>
       </div>
-      <p class="muted">These panels are calculated on this phone from your saved tasks, timetable, events and homework. No AI service is connected, nothing is sent anywhere, and INVICTUS will not invent answers.</p>
-      <div class="chip-row assistant-tabs" role="group" aria-label="Assistant panels">
-        ${tabs.map(([key, label]) => `
-          <button type="button" class="filter-chip ${assistantPanel === key ? 'active' : ''}"
-            data-assistant-panel="${key}" aria-pressed="${assistantPanel === key}">${label}</button>`).join('')}
-        <button type="button" class="filter-chip" data-assistant-quick-note="1">Quick note</button>
+
+      <label class="chat-search-label" for="chatSearchInput">Search your data</label>
+      <input class="input chat-search" id="chatSearchInput" maxlength="120"
+        placeholder="Search notes, tasks, subjects…"
+        value="${escapeHtml(chatSearchQuery)}" />
+      <div id="chatSearchResults" aria-live="polite">${chatSearchResultsHtml(chatSearchQuery)}</div>
+
+      <strong class="assistant-subtitle">Pinned, starred &amp; busy subjects</strong>
+      ${topItems.length ? `<div class="chat-top-row">${topItems.map((item) => `
+        <button type="button" class="chat-top-item" data-chat-open="${escapeHtml(item.kind)}:${escapeHtml(item.id)}">
+          <span class="chat-top-ring" aria-hidden="true"><span>${escapeHtml(item.initials)}</span></span>
+          <strong>${escapeHtml(item.title)}</strong>
+          <small>${escapeHtml(item.meta)}</small>
+        </button>`).join('')}</div>`
+        : '<p class="muted">Nothing pinned or starred yet, and no subject has pending work. Pin a note or star a task and it will appear here — INVICTUS does not fill this row with fake people.</p>'}
+
+      ${tags.length ? `<div class="chip-row chat-tags" role="group" aria-label="Your note tags">
+        ${tags.map(({ tag, count }) => `
+          <button type="button" class="filter-chip ${noteTagFilter === tag ? 'active' : ''}"
+            data-chat-tag="${escapeHtml(tag)}" aria-pressed="${noteTagFilter === tag}">#${escapeHtml(tag)} · ${count}</button>`).join('')}
+      </div>` : ''}
+
+      <div class="chat-thread" id="chatThread" aria-label="Assistant conversation, this session only">
+        ${chatThreadHtml(todayKey)}
       </div>
-      ${body}
-      <div class="assistant-bar">
+      <div class="chip-row chat-suggestions" role="group" aria-label="Suggested local commands">
+        ${suggestions.map((command) => `
+          <button type="button" class="filter-chip" data-chat-command="${escapeHtml(command)}">${escapeHtml(command)}</button>`).join('')}
+        <button type="button" class="filter-chip" data-assistant-quick-note="1">quick note</button>
+        ${chatThread.length ? '<button type="button" class="filter-chip" data-chat-clear="1">clear thread</button>' : ''}
+      </div>
+      <p class="muted chat-session-note">This thread is for this session only and is not saved. Saved notes and tasks stay in Notes and Planner.</p>
+
+      <div class="voice-row">
+        <button type="button" id="voiceOrbBtn"
+          class="voice-orb ${voiceState === 'listening' ? 'is-listening' : ''}"
+          aria-label="${voiceState === 'listening' ? 'Stop listening' : 'Start voice input'}"
+          aria-pressed="${voiceState === 'listening'}"
+          ${voiceSupported ? '' : 'disabled'}>
+          <span class="voice-orb-core" aria-hidden="true">${voiceState === 'listening' ? '■' : '●'}</span>
+          <span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        </button>
+        <div class="voice-main">
+          <strong class="assistant-subtitle voice-title">${voiceState === 'listening' ? 'Listening…' : 'Voice command'}</strong>
+          <p class="muted voice-status" id="voiceStatus" role="status">${escapeHtml(voiceStatusText())}</p>
+          ${voiceInterim ? `<p class="voice-interim" id="voiceInterim">“${escapeHtml(voiceInterim)}”</p>` : '<p class="voice-interim hidden" id="voiceInterim"></p>'}
+          <p class="muted voice-privacy">INVICTUS never records or stores audio. If your browser offers speech recognition, the browser's own speech service may process your voice — if you prefer not to use it, type instead.</p>
+        </div>
+      </div>
+
+      <div class="assistant-bar chat-message-bar">
+        <button type="button" class="chat-mic-btn" id="assistantMicBtn"
+          aria-label="${voiceState === 'listening' ? 'Stop listening' : 'Voice input'}"
+          aria-pressed="${voiceState === 'listening'}"
+          ${voiceSupported ? '' : 'disabled'}>Mic</button>
         <input class="input" id="assistantInput" maxlength="500"
           placeholder="Message assistant… try: add task Revise maths tomorrow"
           aria-label="Message local assistant" value="${escapeHtml(assistantDraft)}" />
         <button type="button" class="btn-primary" id="assistantSendBtn">Send</button>
       </div>
       <p class="muted assistant-help">${escapeHtml(ASSISTANT_HELP_TEXT)}</p>
-      ${assistantReply ? `<p class="target-result" role="status">${escapeHtml(assistantReply)}</p>` : ''}
+
+      <strong class="assistant-subtitle">Details from your saved data</strong>
+      <div class="chip-row assistant-tabs" role="group" aria-label="Assistant panels">
+        ${tabs.map(([key, label]) => `
+          <button type="button" class="filter-chip ${assistantPanel === key ? 'active' : ''}"
+            data-assistant-panel="${key}" aria-pressed="${assistantPanel === key}">${label}</button>`).join('')}
+      </div>
+      ${body}
+
+      <strong class="assistant-subtitle">Recent in your data</strong>
+      ${recent.length ? `<ul class="assistant-list chat-recent">${recent.map((entry) => `
+        <li><button type="button" class="chat-recent-btn" data-chat-open="${escapeHtml(entry.kind)}:${escapeHtml(entry.id)}">
+          <span>${escapeHtml(entry.label)}</span>
+          <small>${escapeHtml(plannerFormatDate(entry.at.slice(0, 10)))}</small>
+        </button></li>`).join('')}</ul>`
+        : '<p class="muted">No recent notes, completions or focus sessions with a saved time yet. Your real activity will appear here.</p>'}
     </section>`;
 }
 
@@ -1027,6 +1157,8 @@ function captureNoteDrafts() {
   if (quickInput) quickCreateDraft = quickInput.value;
   const assistantInput = document.getElementById('assistantInput');
   if (assistantInput) assistantDraft = assistantInput.value;
+  const chatSearchInput = document.getElementById('chatSearchInput');
+  if (chatSearchInput) chatSearchQuery = chatSearchInput.value;
   const searchInput = document.getElementById('noteSearchInput');
   if (searchInput) noteSearchQuery = searchInput.value;
 }
@@ -1036,8 +1168,11 @@ function runAssistantCommand(rawText) {
   const command = assistantParseCommand(rawText, todayKey);
   assistantDraft = '';
   if (command.action === 'empty') return;
+  chatPush('user', rawText);
   if (command.action === 'help') {
     assistantReply = ASSISTANT_HELP_TEXT;
+    chatPush('assistant', assistantReply);
+    activeTab = 'notes';
     renderApp();
     return;
   }
@@ -1049,6 +1184,7 @@ function runAssistantCommand(rawText) {
       (plan.focus.length
         ? `Start with “${plan.focus[0].item.title}”.`
         : 'No pending work is saved.');
+    chatPush('assistant', assistantReply);
     activeTab = 'notes';
     renderApp();
     return;
@@ -1056,6 +1192,7 @@ function runAssistantCommand(rawText) {
   if (command.action === 'organise') {
     assistantPanel = 'organise';
     assistantReply = 'Your tasks are grouped below by their real saved due dates.';
+    chatPush('assistant', assistantReply);
     activeTab = 'notes';
     renderApp();
     return;
@@ -1066,6 +1203,7 @@ function runAssistantCommand(rawText) {
     assistantReply = ranked.length
       ? `Suggested first: “${ranked[0].item.title}” (${ranked[0].reasons.join(', ') || 'saved order'}).`
       : 'Nothing pending to prioritise yet.';
+    chatPush('assistant', assistantReply);
     activeTab = 'notes';
     renderApp();
     return;
@@ -1077,12 +1215,14 @@ function runAssistantCommand(rawText) {
     assistantReply = found.length
       ? `Found ${found.length} note(s) matching “${command.query}”. They are filtered below.`
       : `No notes match “${command.query}”.`;
+    chatPush('assistant', assistantReply);
     activeTab = 'notes';
     renderApp();
     return;
   }
   if (command.action === 'add-note') {
     assistantReply = `Saved as a quick note: “${command.text.slice(0, 80)}”.`;
+    chatPush('assistant', assistantReply);
     activeTab = 'notes';
     commit(addNote(state, { title: command.text, body: '', kind: 'quick' }),
       'Quick note saved.');
@@ -1090,6 +1230,7 @@ function runAssistantCommand(rawText) {
   }
   if (command.action === 'add-task') {
     assistantReply = `Saved ${command.kind} “${command.title}” due ${plannerFormatDate(command.dueDate)}.`;
+    chatPush('assistant', assistantReply);
     activeTab = 'notes';
     commit(addPlannerTask(state, {
       kind: command.kind, title: command.title, dueDate: command.dueDate,
@@ -1098,8 +1239,137 @@ function runAssistantCommand(rawText) {
     return;
   }
   assistantReply = `I can't do that — no AI is connected, so I only run local commands. ${ASSISTANT_HELP_TEXT}`;
+  chatPush('assistant', assistantReply);
   activeTab = 'notes';
   renderApp();
+}
+
+// Step 14 voice input. Feature-detected Web Speech API only. The
+// transcript lands in the message box for HARI to check — it is never
+// auto-sent, never saved as audio, and never invented when the browser
+// reports an error or hears nothing.
+function updateVoiceDom() {
+  const status = document.getElementById('voiceStatus');
+  if (status) status.textContent = voiceStatusText();
+  const interim = document.getElementById('voiceInterim');
+  if (interim) {
+    interim.textContent = voiceInterim ? `“${voiceInterim}”` : '';
+    interim.classList.toggle('hidden', !voiceInterim);
+  }
+  const listening = voiceState === 'listening';
+  for (const id of ['voiceOrbBtn', 'assistantMicBtn']) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.classList.toggle('is-listening', listening);
+    btn.setAttribute('aria-pressed', String(listening));
+    btn.setAttribute('aria-label', listening ? 'Stop listening'
+      : id === 'voiceOrbBtn' ? 'Start voice input' : 'Voice input');
+  }
+  const core = document.querySelector('.voice-orb-core');
+  if (core) core.textContent = listening ? '■' : '●';
+  const title = document.querySelector('.voice-title');
+  if (title) title.textContent = listening ? 'Listening…' : 'Voice command';
+}
+
+function stopVoiceInput() {
+  if (voiceRecognition && voiceState === 'listening') {
+    try { voiceRecognition.stop(); } catch (error) { /* already stopped */ }
+  }
+}
+
+function toggleVoiceInput() {
+  const Recognition = chatVoiceConstructor(window);
+  if (!Recognition) {
+    voiceState = 'unsupported';
+    voiceMessage = voiceStatusText();
+    updateVoiceDom();
+    return;
+  }
+  if (voiceState === 'listening') {
+    stopVoiceInput();
+    return;
+  }
+  let recognition;
+  try {
+    recognition = new Recognition();
+  } catch (error) {
+    voiceState = 'error';
+    voiceMessage = 'Voice input could not start in this browser. Typing works as normal.';
+    updateVoiceDom();
+    return;
+  }
+  voiceRecognition = recognition;
+  recognition.lang = navigator.language || 'en';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.maxAlternatives = 1;
+  recognition.onstart = () => {
+    voiceState = 'listening';
+    voiceMessage = '';
+    voiceInterim = '';
+    updateVoiceDom();
+  };
+  recognition.onresult = (event) => {
+    const { finalText, interimText } = chatVoiceTranscript(event);
+    voiceInterim = interimText;
+    if (finalText) {
+      assistantDraft = finalText.slice(0, 500);
+      const input = document.getElementById('assistantInput');
+      if (input) {
+        input.value = assistantDraft;
+        input.focus();
+      }
+      voiceMessage = `Heard: “${finalText.slice(0, 120)}”. Check the message box, then tap Send — nothing has been sent or saved yet.`;
+      voiceInterim = '';
+    }
+    updateVoiceDom();
+  };
+  recognition.onerror = (event) => {
+    voiceState = 'error';
+    voiceInterim = '';
+    voiceMessage = chatVoiceErrorMessage(event?.error);
+    updateVoiceDom();
+  };
+  recognition.onend = () => {
+    if (voiceState === 'listening') voiceState = 'idle';
+    voiceInterim = '';
+    voiceRecognition = null;
+    updateVoiceDom();
+  };
+  try {
+    recognition.start();
+  } catch (error) {
+    voiceState = 'error';
+    voiceRecognition = null;
+    voiceMessage = 'Voice input could not start. It may already be running, or the browser blocked it. Typing works as normal.';
+    updateVoiceDom();
+  }
+}
+
+function openChatItem(value) {
+  const splitAt = String(value || '').indexOf(':');
+  if (splitAt < 0) return;
+  const kind = value.slice(0, splitAt);
+  const id = value.slice(splitAt + 1);
+  captureNoteDrafts();
+  if (kind === 'note') {
+    const note = (state.notes || []).find((item) => item.id === id);
+    noteTagFilter = '';
+    noteSearchQuery = note?.title || '';
+    activeTab = 'notes';
+    renderApp();
+    document.getElementById('noteList')?.scrollIntoView({ behavior: 'smooth' });
+  } else if (kind === 'task') {
+    activeTab = 'planner';
+    renderApp();
+  } else if (kind === 'subject') {
+    selectedSubjectId = id;
+    activeTab = 'academics';
+    renderApp();
+  } else if (kind === 'focus') {
+    activeTab = 'life';
+    renderApp();
+  }
 }
 
 const ANALYTICS_DONUT_COLORS = ['#a855f7', '#e879f9', '#38bdf8', '#facc15', '#34d399', '#fb7185'];
@@ -2386,6 +2656,7 @@ function bindEvents() {
       // Leaving via navigation closes onboarding for this session only;
       // Skip/Finish are what save the completed flag.
       onboardingOpen = false;
+      stopVoiceInput();
       activeTab = btn.dataset.tab;
       renderApp();
     };
@@ -2791,6 +3062,12 @@ function bindEvents() {
 
   document.querySelectorAll('[data-assistant-entry]').forEach((btn) => {
     btn.onclick = () => {
+      if (btn.dataset.assistantEntry === 'open') {
+        activeTab = 'notes';
+        renderApp();
+        document.getElementById('assistantInput')?.focus();
+        return;
+      }
       if (btn.dataset.assistantEntry === 'quick-note') {
         activeTab = 'notes';
         renderApp();
@@ -2822,6 +3099,50 @@ function bindEvents() {
   document.querySelectorAll('[data-assistant-quick-note]').forEach((btn) => {
     btn.onclick = () => document.getElementById('quickCreateInput')?.focus();
   });
+  // Step 14 chat home bindings
+  const chatSearchInput = document.getElementById('chatSearchInput');
+  if (chatSearchInput) {
+    chatSearchInput.oninput = (event) => {
+      chatSearchQuery = event.target.value;
+      const results = document.getElementById('chatSearchResults');
+      if (results) results.innerHTML = chatSearchResultsHtml(chatSearchQuery);
+    };
+  }
+  const chatHome = document.querySelector('.chat-home');
+  if (chatHome) {
+    chatHome.addEventListener('click', (event) => {
+      const opener = event.target.closest('[data-chat-open]');
+      if (opener) openChatItem(opener.dataset.chatOpen);
+    });
+  }
+  document.querySelectorAll('[data-chat-command]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      runAssistantCommand(btn.dataset.chatCommand);
+    };
+  });
+  document.querySelectorAll('[data-chat-clear]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      chatThread = [];
+      assistantReply = '';
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-chat-tag]').forEach((btn) => {
+    btn.onclick = () => {
+      captureNoteDrafts();
+      noteTagFilter = noteTagFilter === btn.dataset.chatTag
+        ? '' : btn.dataset.chatTag;
+      renderApp();
+      document.getElementById('noteList')?.scrollIntoView({ behavior: 'smooth' });
+    };
+  });
+  const voiceOrbBtn = document.getElementById('voiceOrbBtn');
+  if (voiceOrbBtn) voiceOrbBtn.onclick = toggleVoiceInput;
+  const assistantMicBtn = document.getElementById('assistantMicBtn');
+  if (assistantMicBtn) assistantMicBtn.onclick = toggleVoiceInput;
+
   const assistantSendBtn = document.getElementById('assistantSendBtn');
   if (assistantSendBtn) {
     const sendAssistant = () => {
