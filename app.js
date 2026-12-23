@@ -81,6 +81,9 @@ let accountConfirmLogout = false;
 // pendingFocusId deep-links to a real section after navigation.
 let menuOpen = false;
 let pendingFocusId = '';
+// Step 19: which navigation item is current, so sidebar, Menu
+// sheet and bottom bar highlight in sync (deep links included).
+let activeSectionId = 'home';
 let examDraft = { title: '', subjectId: '', date: '', time: '' };
 // Step 17 INVICTUS AI UI state (session-only drafts).
 let aiFeatureId = 'study-assistant';
@@ -94,6 +97,16 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+// Step 19: one calm empty state everywhere (icon dot, title, one
+// honest line). Text is always real-state wording, never sample data.
+function emptyStateHtml(title, text) {
+  return `<div class="empty-state" role="status">
+    <span class="empty-state-dot" aria-hidden="true"></span>
+    <strong>${escapeHtml(title)}</strong>
+    <p>${escapeHtml(text)}</p>
+  </div>`;
 }
 
 function setAppStatus(message, isError = false) {
@@ -461,7 +474,7 @@ function renderAcademics() {
           <button type="button" role="tab" aria-selected="${academicIntervalKey === interval.key}" class="interval-tab ${academicIntervalKey === interval.key ? 'active' : ''}" data-interval="${escapeHtml(interval.key)}">${escapeHtml(interval.label)}</button>`).join('')}
       </div>
       ${intervals.length ? renderPerformanceGraph(graphPoints)
-        : '<p class="muted">No marks yet. Add your first subject and a dated assessment below — your real graph will appear here. INVICTUS does not invent grades.</p>'}
+        : emptyStateHtml('No marks yet', 'Add your first subject and a dated assessment below — your real graph will appear here. INVICTUS does not invent grades.')}
       ${selectedInterval ? `<p class="muted">${escapeHtml(selectedInterval.count)} assessment${selectedInterval.count === 1 ? '' : 's'} · average ${escapeHtml(selectedInterval.average)}%</p>` : ''}
     </section>
 
@@ -2927,24 +2940,51 @@ function menuIcon(id) {
   return `<svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[id] || paths.home}</svg>`;
 }
 
+// Step 19: sidebar + Menu sheet share this row renderer and the
+// NAV_PRIMARY / NAV_MORE model, so labels, order and the current
+// highlight can never drift apart.
+function navRowHtml(section) {
+  const current = section.id === activeSectionId;
+  return `
+    <button type="button" class="nav-row ${current ? 'is-current' : ''}"
+      data-menu-section="${escapeHtml(section.id)}"
+      ${current ? 'aria-current="page"' : ''}>
+      <span class="nav-row-icon">${menuIcon(section.icon || section.id)}</span>
+      <span class="nav-row-main"><strong>${escapeHtml(section.label)}</strong>
+        <small>${escapeHtml(section.caption || '')}</small></span>
+    </button>`;
+}
+
+function renderSidebar() {
+  const el = document.getElementById('sidebarNav');
+  if (!el) return;
+  el.innerHTML = `
+    <div class="sidebar-brand">
+      <div class="brand-badge" aria-hidden="true">IN</div>
+      <div><strong>INVICTUS</strong><small>Personal Life Management</small></div>
+    </div>
+    <nav class="sidebar-nav" aria-label="Main">
+      ${NAV_PRIMARY.map(navRowHtml).join('')}
+    </nav>
+    <p class="sidebar-group-label">More</p>
+    <nav class="sidebar-nav" aria-label="More">
+      ${NAV_MORE.map(navRowHtml).join('')}
+    </nav>`;
+}
+
 function renderMenuSheet() {
   if (!menuOpen) return '';
-  const tile = (section) => `
-    <button type="button" class="menu-tile ${activeTab === section.tab && !section.focusId ? 'is-current' : ''}"
-      data-menu-section="${escapeHtml(section.id)}">
-      ${menuIcon(section.id)}<span>${escapeHtml(section.label)}</span>
-    </button>`;
   return `
   <div class="menu-backdrop" id="menuBackdrop">
     <section class="menu-sheet" role="dialog" aria-modal="true" aria-labelledby="menuSheetTitle">
       <div class="section-head">
-        <h2 class="section-title menu-sheet-title" id="menuSheetTitle">Main sections</h2>
+        <h2 class="section-title menu-sheet-title" id="menuSheetTitle">Menu</h2>
         <button type="button" class="icon-btn" id="menuCloseBtn" aria-label="Close menu">Close</button>
       </div>
-      <div class="menu-grid">${MENU_MAIN_SECTIONS.map(tile).join('')}</div>
-      <h3 class="menu-more-title">More in INVICTUS</h3>
-      <div class="menu-grid menu-grid-more">${MENU_MORE_SECTIONS.map(tile).join('')}</div>
-      <p class="muted menu-sheet-note">Every tile opens your real saved data. Nothing here is sample content.</p>
+      <nav class="menu-nav" aria-label="Main">${NAV_PRIMARY.map(navRowHtml).join('')}</nav>
+      <h3 class="menu-more-title">More</h3>
+      <nav class="menu-nav" aria-label="More">${NAV_MORE.map(navRowHtml).join('')}</nav>
+      <p class="muted menu-sheet-note">Every item opens your real saved data. Nothing here is sample content.</p>
     </section>
   </div>`;
 }
@@ -2955,6 +2995,7 @@ function openMenuSection(section) {
   onboardingOpen = false;
   stopVoiceInput();
   if (section.plannerFilter) plannerFilter = section.plannerFilter;
+  activeSectionId = section.id;
   activeTab = section.tab;
   pendingFocusId = section.focusId || '';
   renderApp();
@@ -2974,7 +3015,7 @@ function renderExams() {
             <div class="muted">${escapeHtml([exam.subject, exam.source].filter(Boolean).join(' · '))}</div></div>
           <span class="type-chip chip-event">${escapeHtml(exam.dateKey ? plannerFormatDate(exam.dateKey) : `Saved date: ${exam.savedDateText || 'none'}`)}${exam.timeLabel ? ` · ${escapeHtml(exam.timeLabel)}` : ''}</span>
         </div>`).join('')
-        : '<p class="muted">No upcoming exams saved yet. Add your first real exam below and it will also appear in Planner and Calendar.</p>'}
+        : emptyStateHtml('No upcoming exams yet', 'Add your first real exam below and it will also appear in Planner and Calendar.')}
     </section>
     <section class="card" aria-label="Add exam">
       <h2 class="section-title">Add exam</h2>
@@ -3016,7 +3057,7 @@ function renderReports() {
             <div class="muted">${row.marksCount ? `${row.scored}/${row.max} · ${row.marksCount} mark${row.marksCount === 1 ? '' : 's'}` : 'No marks yet'}${row.attendancePct === null ? '' : ` · attendance ${row.attendancePct}%`}${row.syllabusPct === null ? '' : ` · syllabus ${row.syllabusPct}%`}</div></div>
           <strong>${row.averagePct === null ? '—' : `${row.averagePct}%`}</strong>
         </div>`).join('')
-        : '<p class="muted">No subjects yet. Add a subject in Study, then your real report will build itself here.</p>'}
+        : emptyStateHtml('No subjects yet', 'Add a subject in Study, then your real report will build itself here.')}
       <div class="chip-row report-actions">
         <button type="button" class="btn-primary" id="downloadReportBtn">Download report</button>
         <button type="button" class="btn-secondary" id="printReportBtn">Print / Save PDF</button>
@@ -3082,6 +3123,7 @@ function openMoreItem(item) {
   menuOpen = false;
   onboardingOpen = false;
   stopVoiceInput();
+  activeSectionId = item.id;
   activeTab = item.tab;
   pendingFocusId = item.focusId || '';
   renderApp();
@@ -3113,7 +3155,7 @@ function renderNotifications() {
             <div class="muted">${escapeHtml(plannerTypeLabel(reminder.kind))}</div></div>
           <span class="type-chip ${reminder.overdue ? 'chip-deadline' : 'chip-event'}">${escapeHtml(reminder.label)}</span>
         </div>`).join('')
-        : '<p class="muted">Nothing overdue or due today, and no event today or tomorrow. New reminders appear here from your real tasks and events.</p>'}
+        : emptyStateHtml('All clear', 'Nothing overdue or due today, and no event today or tomorrow. New reminders appear here from your real tasks and events.')}
       <div class="section-head">
         <h3 class="menu-more-title">Saved notifications</h3>
         ${unread ? '<button type="button" class="btn-secondary" id="markAllReadBtn">Mark all read</button>' : ''}
@@ -3430,9 +3472,11 @@ function renderAiFeature() {
 
 
 function bindEvents() {
+  renderSidebar();
   document.querySelectorAll('.nav-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tab === activeTab);
-    if (btn.dataset.tab === activeTab) btn.setAttribute('aria-current', 'page');
+    const isCurrent = btn.dataset.tab === navBottomTab(activeTab);
+    btn.classList.toggle('active', isCurrent);
+    if (isCurrent) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
     btn.onclick = () => {
       if (!state) return;
@@ -3443,6 +3487,7 @@ function bindEvents() {
       pendingFocusId = '';
       stopVoiceInput();
       activeTab = btn.dataset.tab;
+      activeSectionId = navDefaultSectionId(activeTab);
       renderApp();
     };
   });
@@ -3483,6 +3528,7 @@ function bindEvents() {
       pendingFocusId = '';
       stopVoiceInput();
       activeTab = 'more';
+      activeSectionId = 'more';
       renderApp();
     };
   });
@@ -3496,6 +3542,7 @@ function bindEvents() {
       pendingFocusId = '';
       stopVoiceInput();
       activeTab = 'ai-feature';
+      activeSectionId = 'invictus-ai';
       renderApp();
     };
   });
@@ -3636,12 +3683,14 @@ function bindEvents() {
     onboardingOpen = false;
     pendingFocusId = '';
     activeTab = 'notifications';
+    activeSectionId = 'notifications';
     renderApp();
   };
 
   document.querySelectorAll('[data-home-tab]').forEach((btn) => {
     btn.onclick = () => {
       activeTab = btn.dataset.homeTab;
+      activeSectionId = navDefaultSectionId(activeTab);
       renderApp();
     };
   });
@@ -4901,9 +4950,12 @@ function bindEvents() {
 
 function renderLoading() {
   return `
-    <div class="card">
+    <div class="card loading-state" role="status" aria-label="Loading INVICTUS">
       <h2 class="section-title">Loading INVICTUS</h2>
       <p class="muted">Opening your offline database…</p>
+      <div class="skeleton skeleton-wide" aria-hidden="true"></div>
+      <div class="skeleton" aria-hidden="true"></div>
+      <div class="skeleton skeleton-short" aria-hidden="true"></div>
     </div>`;
 }
 

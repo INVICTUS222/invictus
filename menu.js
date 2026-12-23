@@ -41,8 +41,70 @@ const MENU_BOTTOM_NAV = [
   { id: 'profile', label: 'Profile', tab: 'profile' },
 ];
 
+// Step 19 — ONE navigation model for sidebar (tablet/desktop),
+// the mobile Menu sheet and active-state sync. Primary hierarchy
+// A-J exactly as briefed; every item opens a real screen or a real
+// deep-linked section, and captions say where it lands so Study vs
+// Academics (both on the academics screen) are never confusing:
+// Study = subjects/chapters, Academics = marksheets/target.
+const NAV_PRIMARY = [
+  { id: 'home', label: 'Home', caption: 'Today at a glance', tab: 'home', focusId: '', icon: 'home' },
+  { id: 'study', label: 'Study', caption: 'Subjects & chapters', tab: 'academics', focusId: 'section-subjects', icon: 'subjects' },
+  { id: 'academics', label: 'Academics', caption: 'Marksheets & target', tab: 'academics', focusId: 'section-marksheets', icon: 'marksheets' },
+  { id: 'attendance', label: 'Attendance', caption: 'Classes & threshold', tab: 'academics', focusId: 'section-attendance', icon: 'attendance' },
+  { id: 'timetable-calendar', label: 'Timetable & Calendar', caption: 'Classes, events, month', tab: 'planner', focusId: 'section-calendar', plannerFilter: 'all', icon: 'calendar' },
+  { id: 'invictus-ai', label: 'INVICTUS AI', caption: 'Notes & local AI tools', tab: 'notes', focusId: '', icon: 'ai' },
+  { id: 'progress', label: 'Progress', caption: 'Analytics & trends', tab: 'progress', focusId: '', icon: 'analytics' },
+  { id: 'profile', label: 'Profile', caption: 'You & your account', tab: 'profile', focusId: '', icon: 'profile' },
+  { id: 'notifications', label: 'Notifications', caption: 'Reminders in app', tab: 'notifications', focusId: '', icon: 'notifications' },
+  { id: 'settings', label: 'Settings', caption: 'Theme & preferences', tab: 'profile', focusId: 'section-settings', icon: 'settings' },
+];
+
+// Organised "More": everything else real, grouped once, no repeats
+// of the primary list and no generic duplicate links.
+const NAV_MORE = [
+  { id: 'planner', label: 'Planner', caption: 'Tasks, homework, deadlines', tab: 'planner', focusId: 'section-planner-items', plannerFilter: 'all', icon: 'planner' },
+  { id: 'exams', label: 'Exams', caption: 'Upcoming exams', tab: 'exams', focusId: '', icon: 'exams' },
+  { id: 'goals', label: 'Goals', caption: 'Goals & achievements', tab: 'goals', focusId: '', icon: 'goals' },
+  { id: 'life', label: 'Life + Focus', caption: 'Timer, habits, budget', tab: 'life', focusId: '', icon: 'life' },
+  { id: 'reports', label: 'Reports', caption: 'Your real report', tab: 'reports', focusId: '', icon: 'reports' },
+  { id: 'tasks-deadlines', label: 'Tasks & Deadlines', caption: 'Pending work first', tab: 'tasks-deadlines', focusId: '', icon: 'tasks-deadlines' },
+  { id: 'backup-sync', label: 'Backup & Sync', caption: 'Export, import, rollback', tab: 'backup-sync', focusId: '', icon: 'backup-sync' },
+  { id: 'help-support', label: 'Help & Support', caption: 'Install, offline, backup', tab: 'help-support', focusId: '', icon: 'help-support' },
+  { id: 'more', label: 'More', caption: 'All extra options', tab: 'more', focusId: '', icon: 'more' },
+];
+
+const NAV_ALL = [...NAV_PRIMARY, ...NAV_MORE];
+
+// Which primary/secondary item represents a screen when navigation
+// happened some other way (bottom bar, in-page button, Alerts).
+const NAV_TAB_DEFAULT = {
+  home: 'home', academics: 'study', planner: 'timetable-calendar',
+  notes: 'invictus-ai', 'ai-feature': 'invictus-ai',
+  progress: 'progress', profile: 'profile',
+  notifications: 'notifications', exams: 'exams', goals: 'goals',
+  life: 'life', reports: 'reports', more: 'more',
+  'tasks-deadlines': 'tasks-deadlines', 'backup-sync': 'backup-sync',
+  'help-support': 'help-support',
+};
+
+function navDefaultSectionId(tab) {
+  return NAV_TAB_DEFAULT[tab] || '';
+}
+
+// Mobile bottom bar (Home/Study/AI/Progress/Profile, preserved):
+// which bottom tab lights up for a given screen. Screens with no
+// bottom home return '' so nothing is highlighted incorrectly.
+// AI feature screens light AI (previously nothing lit up).
+function navBottomTab(tab) {
+  return {
+    home: 'home', academics: 'academics', notes: 'notes',
+    'ai-feature': 'notes', progress: 'progress', profile: 'profile',
+  }[tab] || '';
+}
+
 function menuSectionById(id) {
-  return [...MENU_MAIN_SECTIONS, ...MENU_MORE_SECTIONS]
+  return [...NAV_ALL, ...MENU_MAIN_SECTIONS, ...MENU_MORE_SECTIONS]
     .find((section) => section.id === id) || null;
 }
 

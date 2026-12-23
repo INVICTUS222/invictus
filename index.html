@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#090612" />
+    <meta name="theme-color" content="#0b0714" />
     <meta name="description" content="INVICTUS is HARI’s personal life-management and student productivity app for academics, planning, habits and goals." />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -17,6 +17,10 @@
     <link rel="stylesheet" href="responsive.css" />
   </head>
   <body class="invictus-dark">
+    <!-- Step 19: tablet/desktop sidebar. Filled by app.js from the
+         one navigation model in menu.js; hidden on phones, where
+         the bottom bar + Menu sheet carry navigation. -->
+    <aside class="sidebar" id="sidebarNav" aria-label="Sidebar"></aside>
     <div class="app-shell">
       <header class="top-header">
         <button type="button" class="menu-bar-btn" id="menuBtn" aria-label="Open menu — Main sections" aria-haspopup="dialog" aria-expanded="false">
