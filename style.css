@@ -1426,3 +1426,9 @@ body.invictus-light[data-accent="lavender"] { --accent: #7c3aed; }
 .chat-row.is-user .ai-history-main { justify-items: end; }
 .ai-history-main .chat-bubble { margin: 0; }
 .progress-dashboard .stats-grid { margin-bottom: 8px; }
+
+/* Step 23 — dashboard customize + subject details */
+.widget-customize summary, .subject-details-edit summary {
+  cursor: pointer; font-weight: 750; padding: 4px 0; }
+.widget-customize .toggle-row { padding: 8px 0; }
+.subject-details-edit { margin: 10px 0; display: grid; gap: 8px; }

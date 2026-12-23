@@ -41,6 +41,7 @@ const DEFAULT_INVICTUS_DB = {
       exams: true, homework: true, deadlines: true, timetable: true,
       study: true, attendance: true, ai: true,
     },
+    dashboardWidgets: {},
   },
   streakDays: 0,
   completedPomodoros: 0,
@@ -390,6 +391,7 @@ function invictusValidateSettings(snapshot, errors) {
     for (const [field, keys] of [
       ['aiShare', ['subjects', 'marks', 'attendance', 'tasks', 'notes']],
       ['notificationPrefs', ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai']],
+      ['dashboardWidgets', ['focus', 'stats', 'next', 'average', 'counters', 'watch', 'ai', 'homework', 'grades']],
     ]) {
       if (preferences[field] !== undefined &&
           (!invictusIsObject(preferences[field]) ||
@@ -477,6 +479,19 @@ function invictusValidateSnapshot(snapshot) {
         errors.push(`Subject "${name || subject.id}" has an invalid ${field}.`);
       }
     }
+    for (const field of ['code', 'category', 'teacher', 'description']) {
+      if (subject[field] !== undefined &&
+          (typeof subject[field] !== 'string' || subject[field].length > 500)) {
+        errors.push(`Subject "${name || subject.id}" ${field} must be short text.`);
+      }
+    }
+    if (subject.archived !== undefined && typeof subject.archived !== 'boolean') {
+      errors.push(`Subject "${name || subject.id}" archived must be true or false.`);
+    }
+    if (subject.credits !== undefined &&
+        (!Number.isFinite(subject.credits) || subject.credits < 0 || subject.credits > 30)) {
+      errors.push(`Subject "${name || subject.id}" credits must be 0-30.`);
+    }
     if (subject.attendanceBaselineAttended > subject.attendanceBaselineTotal) {
       errors.push(`Subject "${name || subject.id}" attended more baseline classes than were held.`);
     }
@@ -510,12 +525,20 @@ function invictusValidateSnapshot(snapshot) {
         !invictusValidDateString(assessment.date)) {
       errors.push(`Assessment "${assessment.id}" has an invalid date.`);
     }
+    if (assessment.type !== undefined &&
+        !['theory', 'practical', 'internal', 'external', 'assignment', 'custom'].includes(assessment.type)) {
+      errors.push(`Assessment "${assessment.id}" has an invalid type.`);
+    }
+    if (assessment.weight !== undefined &&
+        (!Number.isFinite(assessment.weight) || assessment.weight <= 0 || assessment.weight > 100)) {
+      errors.push(`Assessment "${assessment.id}" weight must be above 0 and at most 100.`);
+    }
   }
 
   const attendanceKeys = new Set();
   for (const record of snapshot.attendanceRecords) {
     requireSubject('attendanceRecords', record);
-    if (!['present', 'absent', 'cancelled'].includes(record.status)) {
+    if (!['present', 'absent', 'cancelled', 'leave'].includes(record.status)) {
       errors.push(`Attendance record "${record.id}" has an invalid status.`);
     }
     if (!invictusValidDateString(record.date)) {
@@ -1011,6 +1034,9 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     notificationPrefs: invictusSanitizeBoolMap(preferencesInput.notificationPrefs,
       ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai'],
       'preferences.notificationPrefs', errors),
+    dashboardWidgets: invictusSanitizeBoolMap(preferencesInput.dashboardWidgets,
+      ['focus', 'stats', 'next', 'average', 'counters', 'watch', 'ai', 'homework', 'grades'],
+      'preferences.dashboardWidgets', errors),
   };
   if (preferences.onboardingCompletedAt !== null &&
       !invictusValidDateTime(preferences.onboardingCompletedAt)) {
@@ -1100,7 +1126,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     const chapters = invictusRequireArray(subject, 'chapters', errors);
     const dated = snapshot.attendanceRecords.filter((record) => record.subjectId === id);
     const datedPresent = dated.filter((record) => record.status === 'present').length;
-    const datedTotal = dated.filter((record) => record.status !== 'cancelled').length;
+    const datedTotal = dated.filter((record) => record.status === 'present' || record.status === 'absent').length;
     const hasBaseline = invictusHasOwn(subject, 'attendanceBaselineAttended') ||
       invictusHasOwn(subject, 'attendanceBaselineTotal');
     let baselineAttended;
@@ -1513,7 +1539,7 @@ function invictusSnapshotToLegacyState(snapshot) {
     const attended = subject.attendanceBaselineAttended +
       records.filter((record) => record.status === 'present').length;
     const total = subject.attendanceBaselineTotal +
-      records.filter((record) => record.status !== 'cancelled').length;
+      records.filter((record) => record.status === 'present' || record.status === 'absent').length;
     const { normalizedName, sortOrder, ...subjectRest } = subject;
     return {
       ...invictusClone(subjectRest),
@@ -1543,6 +1569,7 @@ function invictusSnapshotToLegacyState(snapshot) {
       language: 'en',
       aiShare: { subjects: true, marks: true, attendance: true, tasks: true, notes: true },
       aiHistory: [],
+      dashboardWidgets: {},
       notificationPrefs: {
         exams: true, homework: true, deadlines: true, timetable: true,
         study: true, attendance: true, ai: true,
@@ -2400,7 +2427,7 @@ const InvictusDB = {
       }
     }
     for (const field of ['onboardingCompleted', 'onboardingCompletedAt',
-      'accent', 'language', 'aiShare', 'aiHistory', 'notificationPrefs']) {
+      'accent', 'language', 'aiShare', 'aiHistory', 'notificationPrefs', 'dashboardWidgets']) {
       if (!invictusHasOwn(state.preferences || {}, field) &&
           currentSettings.preferences?.[field] !== undefined) {
         convertedSettings.preferences[field] =

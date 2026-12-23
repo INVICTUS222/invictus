@@ -117,3 +117,24 @@ function settingsNormalizeLanguage(value) {
 function settingsAccentById(value) {
   return SETTINGS_ACCENTS.find((accent) => accent.id === settingsNormalizeAccent(value));
 }
+
+// Step 23 — dashboard widget customisation (saved preference only;
+// hiding a widget never deletes its data).
+const DASHBOARD_WIDGETS = [
+  { id: 'focus', label: "Today's focus" },
+  { id: 'stats', label: 'Today in numbers' },
+  { id: 'next', label: 'Next up' },
+  { id: 'average', label: 'Average & Bring Tomorrow' },
+  { id: 'counters', label: 'Attendance counters' },
+  { id: 'watch', label: 'Exams & reminders' },
+  { id: 'ai', label: 'INVICTUS AI card' },
+  { id: 'homework', label: 'Homework & tasks' },
+  { id: 'grades', label: 'Grades' },
+];
+function dashboardWidgetsNormalize(value) {
+  const out = {};
+  for (const widget of DASHBOARD_WIDGETS) {
+    out[widget.id] = !value || value[widget.id] !== false;
+  }
+  return out;
+}

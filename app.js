@@ -105,6 +105,21 @@ function escapeHtml(value) {
 
 // Step 19: one calm empty state everywhere (icon dot, title, one
 // honest line). Text is always real-state wording, never sample data.
+// Step 23: real share sheet where the browser offers it, honest
+// download fallback otherwise. Nothing is uploaded by INVICTUS.
+async function shareText(title, text, filename) {
+  if (navigator.share) {
+    try { await navigator.share({ title, text }); return 'Shared.'; }
+    catch (error) { if (error?.name === 'AbortError') return ''; }
+  }
+  const blob = new Blob([text], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; link.click();
+  URL.revokeObjectURL(url);
+  return 'Share sheet not available here, so a text file was downloaded instead.';
+}
+
 function emptyStateHtml(title, text) {
   return `<div class="empty-state" role="status">
     <span class="empty-state-dot" aria-hidden="true"></span>
@@ -243,6 +258,7 @@ function renderHome() {
     .map((x) => ({ subject: x, avg: calcSubjectAverage(x),
       last: x.marks[x.marks.length - 1] }))
     .sort((a, b) => b.avg - a.avg).slice(0, 6);
+  const widgets = dashboardWidgetsNormalize(state.preferences.dashboardWidgets);
   const profileBits = [state.profile.classDivision, state.profile.institution,
     state.profile.academicYear].filter(Boolean);
   const focusLine = next
@@ -263,6 +279,14 @@ function renderHome() {
         aria-label="Open profile">${escapeHtml(profileInitials(state.profile.name))}</button>
     </section>
 
+    <details class="card widget-customize">
+      <summary>Customize dashboard</summary>
+      <p class="muted">Show or hide Home widgets. Hiding never deletes data.</p>
+      ${DASHBOARD_WIDGETS.map((widget) => toggleRowHtml(widget.label,
+        widgets[widget.id] ? 'Shown on Home' : 'Hidden on Home',
+        widgets[widget.id], `data-widget="${widget.id}"`)).join('')}
+    </details>
+
     ${state.subjects.length === 0 ? `
     <div class="card home-welcome">
       <h2 class="section-title">Welcome to your INVICTUS</h2>
@@ -274,6 +298,7 @@ function renderHome() {
       </div>
     </div>` : ''}
 
+    ${widgets.focus ? `
     <section class="home-focus-card" aria-label="Today's focus">
       <p class="home-focus-kicker">Today's focus</p>
       <h3 class="home-focus-title">${escapeHtml(focusLine)}</h3>
@@ -285,14 +310,16 @@ function renderHome() {
         <button type="button" class="btn-primary home-focus-btn" data-home-tab="planner">Open Planner</button>
         <button type="button" class="btn-secondary home-focus-btn" data-home-tab="life">Focus timer</button>
       </div>
-    </section>
+    </section>` : ''}
 
+    ${widgets.stats ? `
     <section class="home-stats" aria-label="Today in numbers">
       <div class="home-stat"><strong>${stats.current}</strong><span>Current</span><small>classes/events left today</small></div>
       <div class="home-stat"><strong>${stats.inProgress}</strong><span>In progress</span><small>due, overdue or starred</small></div>
       <div class="home-stat"><strong>${stats.completed}</strong><span>Completed</span><small>tasks done today</small></div>
-    </section>
+    </section>` : ''}
 
+    ${widgets.next ? `
     <section class="card home-next" aria-label="Next up">
       <div class="section-head">
         <h2 class="section-title">Next up</h2>
@@ -307,8 +334,9 @@ function renderHome() {
           <div class="muted">${escapeHtml(item.timeLabel || 'Time not set')} · ${escapeHtml(item.meta || '')}</div></div>
           <span class="type-chip chip-${escapeHtml(item.type)}">${escapeHtml(plannerTypeLabel(item.type))}</span></div>`).join('')
         : '<p class="muted">No classes or events in today\'s timetable.</p>'}
-    </section>
+    </section>` : ''}
 
+    ${widgets.average ? `
     <section class="home-hero" aria-label="Average and tomorrow">
       <div class="average-card">
         <p class="stat-label">Average</p>
@@ -327,16 +355,17 @@ function renderHome() {
           </li>`).join('')}</ul>`
           : '<p class="muted">Nothing scheduled tomorrow yet. Add a class, homework or event in Planner and it will appear here on its real date.</p>'}
       </div>
-    </section>
+    </section>` : ''}
 
+    ${widgets.counters ? `
     <section class="counter-row" aria-label="Attendance and homework counters">
       <div class="counter-pill"><strong>${absentCount}</strong><span>absent</span></div>
       <div class="counter-pill"><strong>${att.attended}</strong><span>present</span></div>
       <div class="counter-pill"><strong>${pendingHomework.length}</strong><span>homework pending</span></div>
     </section>
-    <p class="muted home-note">Late and exits are not stored, so INVICTUS does not invent those numbers. Focus today: ${focusToday.todayCount ? escapeHtml(lifeFormatDuration(focusToday.todaySeconds)) : 'no session yet'}.</p>
+    <p class="muted home-note">Late and exits are not stored, so INVICTUS does not invent those numbers. Focus today: ${focusToday.todayCount ? escapeHtml(lifeFormatDuration(focusToday.todaySeconds)) : 'no session yet'}.</p>` : ''}
 
-    ${exams.length || reminders.length ? `
+    ${widgets.watch && (exams.length || reminders.length) ? `
     <section class="card" aria-label="Exams and reminders">
       <div class="section-head"><h2 class="section-title">Watch out</h2>
         <button type="button" class="text-link" data-home-tab="exams">Exams</button></div>
@@ -346,8 +375,9 @@ function renderHome() {
         <div class="muted">${escapeHtml(r.label)}</div></div></div>`).join('')}
     </section>` : ''}
 
-    ${renderInvictusAiCard()}
+    ${widgets.ai ? renderInvictusAiCard() : ''}
 
+    ${widgets.homework ? `
     <section class="card" aria-label="Homework and quick add">
       <div class="section-head">
         <h2 class="section-title">Homework & tasks</h2>
@@ -368,8 +398,9 @@ function renderHome() {
         <button type="button" class="chip-btn" data-home-tab="goals">Goals</button>
         <button type="button" class="chip-btn" data-home-tab="reports">Report / PDF</button>
       </div>
-    </section>
+    </section>` : ''}
 
+    ${widgets.grades ? `
     <section class="card" aria-label="Grades">
       <div class="section-head">
         <h2 class="section-title">Grades</h2>
@@ -383,7 +414,7 @@ function renderHome() {
             <p>Last: ${escapeHtml(last.exam)} · ${escapeHtml(last.score)}/${escapeHtml(last.max)}</p>
           </button>`).join('')}
       </div>` : '<p class="muted">No grades yet. Add marks in Academics and your real subject cards will appear here.</p>'}
-    </section>
+    </section>` : ''}
   `;
 }
 
@@ -555,7 +586,9 @@ function renderAcademics() {
           <button type="button" class="subject-score-row ${sub && subject.id === sub.id ? 'selected' : ''}" data-select-sub="${escapeHtml(subject.id)}" aria-pressed="${sub && subject.id === sub.id}">
             <span class="score-circle" style="--score:${avg === null ? 0 : Math.max(0, Math.min(100, avg))}"><span>${avg === null ? '—' : `${escapeHtml(avg)}%`}</span></span>
             <span class="subject-score-main">
-              <strong>${escapeHtml(subject.name)}</strong>
+              <strong>${escapeHtml(subject.name)}${subject.archived ? ' · Archived' : ''}</strong>
+              ${[subject.code, subject.category, subject.teacher].filter(Boolean).length
+                ? `<small>${escapeHtml([subject.code, subject.category, subject.teacher].filter(Boolean).join(' · '))}</small>` : ''}
               <small>${last ? `Last: ${escapeHtml(last.mark.exam)} · ${escapeHtml(last.mark.score)}/${escapeHtml(last.mark.max)}${last.dateKey ? ` · ${escapeHtml(last.dateKey)}` : ''}`
                 : (selectedInterval ? 'No marks in this interval' : 'No marks yet')}</small>
             </span>
@@ -587,7 +620,8 @@ function renderAcademics() {
     <section class="card" id="section-grading" tabindex="-1" aria-label="Your grading rule">
       <h2 class="section-title">Grades & GPA — your rule only</h2>
       <p class="muted">INVICTUS does not assume any college grading, GPA or CGPA formula. Type your own bands, one per line as <strong>minimum% grade points</strong> (points optional), for example <strong>90 A+ 4</strong>. Until you save a rule, only plain percentages are shown.</p>
-      ${savedGrading.bands.length ? `<p class="target-result">Overall: <strong>${state.subjects.some((x) => x.marks.length) ? `${escapeHtml(overallAvg)}%` : 'no marks yet'}</strong>${overallGrade ? ` · Grade <strong>${escapeHtml(overallGrade.grade)}</strong> by your rule` : ''}${gpa !== null ? ` · GPA/CGPA (unweighted, your points): <strong>${escapeHtml(gpa)}</strong>` : ' · GPA not shown until every graded subject maps to a band with points'}.</p>` : '<p class="muted">No grading rule saved yet — no grade or GPA is invented.</p>'}
+      ${savedGrading.bands.length ? `<p class="target-result">Overall: <strong>${state.subjects.some((x) => x.marks.length) ? `${escapeHtml(overallAvg)}%` : 'no marks yet'}</strong>${overallGrade ? ` · Grade <strong>${escapeHtml(overallGrade.grade)}</strong> by your rule` : ''}${gpa !== null ? ` · GPA (unweighted, your points): <strong>${escapeHtml(gpa)}</strong>` : ' · GPA not shown until every graded subject maps to a band with points'}${calcCreditCgpa(state.subjects, savedGrading.bands) !== null ? ` · CGPA (credit-weighted): <strong>${escapeHtml(calcCreditCgpa(state.subjects, savedGrading.bands))}</strong>` : ' · CGPA needs credits on every graded subject'}.</p>
+      ${marksByType(state.subjects).length ? `<p class="muted">By type: ${marksByType(state.subjects).map((g) => `${escapeHtml(g.label)} ${escapeHtml(g.averagePct)}% (${g.count})`).join(' · ')}</p>` : ''}` : '<p class="muted">No grading rule saved yet — no grade or GPA is invented.</p>'}
       <textarea class="textarea" id="gradingBandsInput" rows="4" placeholder="90 A+ 4&#10;80 A 3.7&#10;70 B 3&#10;0 F 0" aria-label="Your grading bands, one per line">${escapeHtml(gradingText)}</textarea>
       ${grading.errors.length && gradingDraft !== null ? `<p class="muted" role="alert">${escapeHtml(grading.errors.join(' '))}</p>` : ''}
       <div class="chip-row">
@@ -609,6 +643,7 @@ function renderAcademics() {
           <span class="chip-row att-actions">
             <button type="button" class="chip-btn" data-att-sub="${escapeHtml(subject.id)}">+ Present today</button>
             <button type="button" class="chip-btn" data-abs-sub="${escapeHtml(subject.id)}">+ Absent today</button>
+            <button type="button" class="chip-btn" data-leave-sub="${escapeHtml(subject.id)}">+ Leave today</button>
           </span>
         </div>`).join('')
         : emptyStateHtml('No subjects yet', 'Add a subject above, then mark Present/Absent here. Each mark is saved with today\'s real date.')}
@@ -622,12 +657,12 @@ function renderAcademics() {
       </div>
       <p class="muted">${attMonth.pct === null
         ? 'No dated attendance records this month.'
-        : `Dated records this month: ${escapeHtml(attMonth.present)} present · ${escapeHtml(attMonth.absent)} absent · ${escapeHtml(attMonth.pct)}%${attMonth.cancelled ? ` · ${escapeHtml(attMonth.cancelled)} cancelled (not counted)` : ''}.`} Older baseline counts stay in subject totals and are not placed on a day.</p>
+        : `Dated records this month: ${escapeHtml(attMonth.present)} present · ${escapeHtml(attMonth.absent)} absent · ${escapeHtml(attMonth.pct)}%${attMonth.cancelled ? ` · ${escapeHtml(attMonth.cancelled)} cancelled (not counted)` : ''}${attMonth.leave ? ` · ${escapeHtml(attMonth.leave)} leave (not counted)` : ''}.`} Older baseline counts stay in subject totals and are not placed on a day.</p>
       <div class="calendar-weekdays" aria-hidden="true">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d) => `<span>${d}</span>`).join('')}</div>
       <div class="calendar-grid att-calendar">
-        ${attMonthCells.map((cell) => `<div class="calendar-day att-day ${cell.inMonth ? '' : 'other-month'} ${cell.isToday ? 'is-today' : ''} ${cell.summary && cell.summary.absent ? 'has-absent' : ''} ${cell.summary && cell.summary.present && !cell.summary.absent ? 'has-present' : ''}" aria-label="${escapeHtml(plannerFormatDate(cell.dateKey))}${cell.summary ? `, ${cell.summary.present} present, ${cell.summary.absent} absent` : ''}">
+        ${attMonthCells.map((cell) => `<div class="calendar-day att-day ${cell.inMonth ? '' : 'other-month'} ${cell.isToday ? 'is-today' : ''} ${cell.summary && cell.summary.absent ? 'has-absent' : ''} ${cell.summary && cell.summary.present && !cell.summary.absent ? 'has-present' : ''}" aria-label="${escapeHtml(plannerFormatDate(cell.dateKey))}${cell.summary ? `, ${cell.summary.present} present, ${cell.summary.absent} absent${cell.summary.leave ? `, ${cell.summary.leave} leave` : ''}` : ''}">
           <span>${cell.day}</span>
-          ${cell.summary ? `<span class="att-day-meta">${cell.summary.present ? `P${cell.summary.present}` : ''}${cell.summary.absent ? ` A${cell.summary.absent}` : ''}</span>` : '<span class="att-day-meta"></span>'}
+          ${cell.summary ? `<span class="att-day-meta">${cell.summary.present ? `P${cell.summary.present}` : ''}${cell.summary.absent ? ` A${cell.summary.absent}` : ''}${cell.summary.leave ? ` L${cell.summary.leave}` : ''}</span>` : '<span class="att-day-meta"></span>'}
         </div>`).join('')}
       </div>
       <h3 class="section-title att-subtitle">Recent history</h3>
@@ -655,11 +690,28 @@ function renderAcademics() {
         ? `
       <div class="card" id="section-marksheets" tabindex="-1">
         <h2 class="section-title">${escapeHtml(sub.name)} · Marksheets</h2>
-        <p class="muted">Avg: <strong>${sub.marks.length ? `${subAvg}%` : 'No marks yet'}</strong> · Syllabus: <strong>${syllPct}%</strong> · Attendance: <strong>${sub.total ? `${attPct}%` : 'No classes yet'}</strong></p>
+        <p class="muted">Avg: <strong>${sub.marks.length ? `${subAvg}%` : 'No marks yet'}</strong>${calcWeightedSubjectAverage(sub) !== null ? ` · Weighted: <strong>${escapeHtml(calcWeightedSubjectAverage(sub))}%</strong>` : ''} · Syllabus: <strong>${syllPct}%</strong> · Attendance: <strong>${sub.total ? `${attPct}%` : 'No classes yet'}</strong>${sub.archived ? ' · <strong>Archived (history preserved)</strong>' : ''}</p>
+        ${sub.description ? `<p class="muted">${escapeHtml(sub.description)}</p>` : ''}
+        <details class="subject-details-edit">
+          <summary>Subject details (code, category, teacher, credits)</summary>
+          <div class="form-row">
+            <input class="input" id="subCodeInput" placeholder="Code" aria-label="Subject code" value="${escapeHtml(sub.code || '')}" />
+            <input class="input" id="subCategoryInput" placeholder="Category" aria-label="Subject category" value="${escapeHtml(sub.category || '')}" />
+          </div>
+          <div class="form-row">
+            <input class="input" id="subTeacherInput" placeholder="Teacher" aria-label="Teacher" value="${escapeHtml(sub.teacher || '')}" />
+            <input class="input" id="subCreditsInput" type="number" min="0" max="30" step="any" placeholder="Credits" aria-label="Subject credits" value="${Number(sub.credits) > 0 ? escapeHtml(sub.credits) : ''}" />
+          </div>
+          <textarea class="textarea" id="subDescriptionInput" rows="2" placeholder="Description" aria-label="Subject description">${escapeHtml(sub.description || '')}</textarea>
+          <div class="chip-row">
+            <button type="button" class="btn-primary" id="saveSubjectDetailsBtn">Save details</button>
+            <button type="button" class="btn-secondary" id="shareMarksBtn">Share marks</button>
+          </div>
+        </details>
         <div class="form-row">
           <input class="input" id="renameSubjectInput" value="${escapeHtml(sub.name)}" aria-label="Subject name" />
           <button type="button" class="btn-secondary" id="renameSubjectBtn">Rename</button>
-          <button type="button" class="btn-secondary" id="deleteSubjectBtn">Delete</button>
+          <button type="button" class="btn-secondary" id="deleteSubjectBtn">${sub.archived ? 'Restore' : 'Archive'}</button>
         </div>
 
         <div class="form-row">
@@ -669,10 +721,14 @@ function renderAcademics() {
         </div>
         <div class="form-row">
           <input class="input" id="examDateInput" type="date" value="${escapeHtml(todayDateString())}" aria-label="Assessment date" />
+          <select class="input select" id="examTypeSelect" aria-label="Assessment type">
+            ${MARK_TYPES.map((type) => `<option value="${type}">${markTypeLabel(type)}</option>`).join('')}
+          </select>
+          <input class="input" id="examWeightInput" type="number" min="0.1" max="100" step="any" value="1" aria-label="Assessment weight" />
           <button type="button" class="btn-primary" id="saveMarkBtn">Save mark</button>
         </div>
         ${sub.marks.length ? [...sub.marks].reverse()
-          .map((m) => `<div class="row-item"><span>${escapeHtml(m.exam)}${getAssessmentDateKey(m) ? `<small class="mark-date">${escapeHtml(getAssessmentDateKey(m))}</small>` : ''}</span><strong>${escapeHtml(m.score)}/${escapeHtml(m.max)} · ${escapeHtml(calcAssessmentPercentage(m))}%</strong></div>`)
+          .map((m) => `<div class="row-item"><span>${escapeHtml(m.exam)} <small class="mark-date">${escapeHtml(markTypeLabel(m.type))} · weight ${escapeHtml(Number(m.weight) > 0 ? m.weight : 1)}</small>${getAssessmentDateKey(m) ? `<small class="mark-date">${escapeHtml(getAssessmentDateKey(m))}</small>` : ''}</span><strong>${escapeHtml(m.score)}/${escapeHtml(m.max)} · ${escapeHtml(calcAssessmentPercentage(m))}%</strong></div>`)
           .join('') : '<p class="muted">No marks for this subject yet.</p>'}
 
         <div class="form-row">
@@ -2823,7 +2879,8 @@ function renderAccountCard() {
              <button type="button" class="btn-primary account-submit-inline" id="accountLogoutConfirmBtn" ${busy ? 'disabled' : ''}>${accountBusy === 'logout' ? 'Signing out…' : 'Yes, sign out'}</button>
            </div>
          </div>`
-      : `<button type="button" class="btn-secondary profile-signout" id="signOutBtn" ${busy ? 'disabled' : ''}>Sign out</button>`;
+      : `<span class="chip-row"><button type="button" class="btn-secondary" id="changePasswordBtn" ${busy ? 'disabled' : ''}>Change password</button>
+         <button type="button" class="btn-secondary profile-signout" id="signOutBtn" ${busy ? 'disabled' : ''}>Sign out</button></span>`;
     return `
     <section class="card profile-account" id="section-account" tabindex="-1" aria-label="Account">
       <div class="section-head">
@@ -2838,7 +2895,7 @@ function renderAccountCard() {
           <span>Cloud profile: ${escapeHtml(InvictusAuth.userDocPath(accountUser.uid))} (only you can access it)</span>
         </div>
       </div>
-      <p class="muted profile-note">Your INVICTUS data still lives on this device. Signing in did not upload or move it — cloud sync needs your separate approval later.</p>
+      <p class="muted profile-note">Your INVICTUS data still lives on this device. Signing in did not upload or move it — cloud sync needs your separate approval later. Change password sends a secure Firebase reset link to your email; INVICTUS never sees or stores your password.</p>
       ${message}
       ${confirm}
     </section>`;
@@ -4463,6 +4520,21 @@ function bindEvents() {
     btn.onclick = () => commit(toggleHomeworkTask(state, btn.dataset.toggleHw));
   });
 
+  document.querySelectorAll('[data-widget]').forEach((btn) => {
+    btn.onclick = () => {
+      const widgets = dashboardWidgetsNormalize(state.preferences.dashboardWidgets);
+      const key = btn.dataset.widget;
+      commit({ ...state, preferences: { ...state.preferences,
+        dashboardWidgets: { ...widgets, [key]: !widgets[key] } } },
+        'Dashboard updated. Hidden widgets keep their data.');
+    };
+  });
+  document.querySelectorAll('[data-leave-sub]').forEach((btn) => {
+    btn.onclick = () => performDbOperation(
+      () => InvictusDB.attendance.create({
+        subjectId: btn.dataset.leaveSub, date: todayDateString(), status: 'leave',
+      }), 'Leave recorded. It does not count in your attendance percentage.');
+  });
   const subjectSearchInput = document.getElementById('subjectSearchInput');
   if (subjectSearchInput) {
     subjectSearchInput.oninput = (event) => {
@@ -4517,25 +4589,41 @@ function bindEvents() {
     deleteSubjectBtn.onclick = () => {
       const subject = state.subjects.find((item) => item.id === selectedSubjectId);
       if (!subject) return;
-      const assessmentCount = subject.marks.length;
-      const chapterCount = subject.chapters.length;
-      const attendanceCount = state.attendanceRecords
-        .filter((record) => record.subjectId === subject.id).length;
-      const taskCount = state.homework
-        .filter((task) => task.subjectId === subject.id).length;
-      const timetableCount = state.timetable
-        .filter((entry) => entry.subjectId === subject.id).length;
+      if (subject.archived) {
+        commit(setSubjectArchived(state, subject.id, false),
+          `${subject.name} restored with its full history.`);
+        return;
+      }
       const confirmed = window.confirm(
-        `Delete ${subject.name}?\n\n` +
-        `${assessmentCount} marks, ${attendanceCount} dated attendance records and ` +
-        `${chapterCount} chapters will be deleted. ${taskCount} tasks and ` +
-        `${timetableCount} timetable entries will be kept but unlinked.`
-      );
+        `Archive ${subject.name}?\n\nNothing is deleted: ` +
+        `${subject.marks.length} marks, ${subject.chapters.length} chapters, ` +
+        `attendance, tasks and timetable links all stay saved. ` +
+        `You can restore the subject any time.`);
       if (!confirmed) return;
-      performDbOperation(
-        () => InvictusDB.subjects.remove(subject.id),
-        'Subject deleted.'
-      );
+      commit(setSubjectArchived(state, subject.id, true),
+        `${subject.name} archived. Its history is preserved.`);
+    };
+  }
+  const saveSubjectDetailsBtn = document.getElementById('saveSubjectDetailsBtn');
+  if (saveSubjectDetailsBtn) {
+    saveSubjectDetailsBtn.onclick = () => commit(updateSubjectDetails(state, selectedSubjectId, {
+      code: document.getElementById('subCodeInput').value,
+      category: document.getElementById('subCategoryInput').value,
+      teacher: document.getElementById('subTeacherInput').value,
+      credits: document.getElementById('subCreditsInput').value,
+      description: document.getElementById('subDescriptionInput').value,
+    }), 'Subject details saved.');
+  }
+  const shareMarksBtn = document.getElementById('shareMarksBtn');
+  if (shareMarksBtn) {
+    shareMarksBtn.onclick = async () => {
+      const subject = state.subjects.find((item) => item.id === selectedSubjectId);
+      if (!subject) return;
+      const bands = parseGradingBands(state.preferences.gradingBands || '').bands;
+      const message = await shareText(`INVICTUS marks — ${subject.name}`,
+        subjectShareText(subject, bands),
+        `invictus-marks-${subject.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.txt`);
+      if (message) { setAppStatus(message); renderApp(); }
     };
   }
 
@@ -4635,7 +4723,10 @@ function bindEvents() {
         return;
       }
       targetCalc.touched = false;
-      commit(addExamScore(state, selectedSubjectId, exam, score, max, date || null), 'Mark saved.');
+      commit(addExamScore(state, selectedSubjectId, exam, score, max, date || null, {
+        type: document.getElementById('examTypeSelect')?.value,
+        weight: document.getElementById('examWeightInput')?.value,
+      }), 'Mark saved.');
     };
   }
 
@@ -5564,6 +5655,22 @@ function bindEvents() {
   });
   const accountForm = document.getElementById('accountForm');
   if (accountForm) accountForm.onsubmit = handleAccountSubmit;
+  const changePasswordBtn = document.getElementById('changePasswordBtn');
+  if (changePasswordBtn) {
+    changePasswordBtn.onclick = async () => {
+      if (!accountConfigured || !accountUser) {
+        setAccountMessage('Password change needs a connected Firebase account. Nothing was sent.', true);
+        renderApp(); return;
+      }
+      try {
+        await InvictusAuth.resetPassword({ email: accountUser.email });
+        setAccountMessage(`Password reset link sent to ${accountUser.email}. Open it to choose a new password.`);
+      } catch (error) {
+        setAccountMessage(InvictusAuth.errorMessage(error), true);
+      }
+      renderApp();
+    };
+  }
   const signOutBtn = document.getElementById('signOutBtn');
   if (signOutBtn) {
     signOutBtn.onclick = () => {

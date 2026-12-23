@@ -13,9 +13,8 @@ function calcOverallPercentage(subjects) {
   return Number((sum / graded.length).toFixed(1));
 }
 
-function calcCgpaFromPercentage(pct) {
-  return Number(Math.min(10, pct / 10).toFixed(2));
-}
+// Step 23: no assumed CGPA formula. GPA/CGPA come only from HARI's
+// own grading bands (calcGradePointAverage / calcCreditCgpa below).
 
 function calcSyllabusCompletion(subject) {
   if (!subject.chapters || !subject.chapters.length) return 0;
@@ -160,19 +159,20 @@ function calcGradePointAverage(subjects, bands) {
 // on any day/month; they stay in the overall subject totals.
 function attendanceMonthlySummary(records, monthKey) {
   const days = {};
-  let present = 0; let absent = 0; let cancelled = 0;
+  let present = 0; let absent = 0; let cancelled = 0; let leave = 0;
   (records || []).forEach((record) => {
     if (!record || typeof record.date !== 'string' ||
         record.date.slice(0, 7) !== monthKey) return;
     const day = record.date;
-    days[day] = days[day] || { present: 0, absent: 0, cancelled: 0 };
+    days[day] = days[day] || { present: 0, absent: 0, cancelled: 0, leave: 0 };
     if (record.status === 'present') { days[day].present += 1; present += 1; }
     else if (record.status === 'absent') { days[day].absent += 1; absent += 1; }
     else if (record.status === 'cancelled') { days[day].cancelled += 1; cancelled += 1; }
+    else if (record.status === 'leave') { days[day].leave += 1; leave += 1; }
   });
   const counted = present + absent;
   return {
-    monthKey, days, present, absent, cancelled,
+    monthKey, days, present, absent, cancelled, leave,
     pct: counted ? Number(((present / counted) * 100).toFixed(1)) : null,
   };
 }
@@ -190,4 +190,52 @@ function attendanceHistory(records, subjects, limit = 14) {
       status: record.status,
       subjectName: nameById.get(record.subjectId) || 'Subject removed',
     }));
+}
+
+// Step 23 — typed/weighted marks. Weight is HARI's own number
+// (default 1 = equal weight, exactly the old behaviour).
+const MARK_TYPES = ['theory', 'practical', 'internal', 'external', 'assignment', 'custom'];
+function markTypeLabel(type) {
+  return { theory: 'Theory', practical: 'Practical', internal: 'Internal',
+    external: 'External', assignment: 'Assignment', custom: 'Custom' }[type] || 'Assessment';
+}
+function calcWeightedSubjectAverage(subject) {
+  const marks = (subject?.marks || []).filter((m) => calcAssessmentPercentage(m) !== null);
+  if (!marks.length) return null;
+  let weighted = 0; let weights = 0;
+  for (const mark of marks) {
+    const weight = Number(mark.weight) > 0 ? Number(mark.weight) : 1;
+    weighted += calcAssessmentPercentage(mark) * weight;
+    weights += weight;
+  }
+  return Number((weighted / weights).toFixed(1));
+}
+function marksByType(subjects) {
+  const groups = new Map();
+  for (const subject of subjects || []) {
+    for (const mark of subject.marks || []) {
+      const pct = calcAssessmentPercentage(mark);
+      if (pct === null) continue;
+      const type = MARK_TYPES.includes(mark.type) ? mark.type : 'custom';
+      const group = groups.get(type) || { type, label: markTypeLabel(type), count: 0, totalPct: 0 };
+      group.count += 1; group.totalPct += pct; groups.set(type, group);
+    }
+  }
+  return [...groups.values()].map((g) => ({
+    ...g, averagePct: Number((g.totalPct / g.count).toFixed(1)),
+  })).sort((a, b) => a.label.localeCompare(b.label));
+}
+// Credit-weighted CGPA using ONLY HARI's bands + subject credits.
+// Null unless every graded subject has credits > 0 and maps to points.
+function calcCreditCgpa(subjects, bands) {
+  const graded = (subjects || []).filter((s) => s.marks && s.marks.length);
+  if (!graded.length || !bands?.length) return null;
+  let points = 0; let credits = 0;
+  for (const subject of graded) {
+    const credit = Number(subject.credits);
+    const band = gradeForPercentage(calcWeightedSubjectAverage(subject), bands);
+    if (!(credit > 0) || !band || band.points === null) return null;
+    points += band.points * credit; credits += credit;
+  }
+  return Number((points / credits).toFixed(2));
 }
