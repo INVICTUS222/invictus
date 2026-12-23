@@ -492,3 +492,151 @@ function aiStudyAssistant(state, todayKey) {
     ].filter(Boolean).slice(0, 5),
   };
 }
+
+// ---- Step 21: share toggles, scoped data, conversation history ----
+// Toggles control which of HARI's saved data the LOCAL generators may
+// read. Nothing leaves the device either way; turning a category off
+// removes it from every generator input (verified in tests).
+const AI_SHARE_KEYS = ['subjects', 'marks', 'attendance', 'tasks', 'notes'];
+const AI_SHARE_LABELS = {
+  subjects: 'Subjects & chapters',
+  marks: 'Marks',
+  attendance: 'Attendance',
+  tasks: 'Tasks & homework',
+  notes: 'Notes',
+};
+const AI_DEPENDENCY_TEXT =
+  'Dependency for real cloud AI: an approved AI provider account/API ' +
+  'key (or a server proxy that keeps the key secret) plus your ' +
+  'explicit consent to send chosen data. None is connected, no key ' +
+  'is stored, and INVICTUS will not invent cloud answers.';
+
+function aiShareNormalize(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  return Object.fromEntries(AI_SHARE_KEYS.map((key) =>
+    [key, typeof source[key] === 'boolean' ? source[key] : true]));
+}
+
+function aiScopedState(state) {
+  const share = aiShareNormalize(state?.preferences?.aiShare);
+  const subjects = !share.subjects ? [] : (state?.subjects || []).map((subject) => ({
+    ...subject,
+    marks: share.marks ? (subject.marks || []) : [],
+    attended: share.attendance ? subject.attended : 0,
+    total: share.attendance ? subject.total : 0,
+  }));
+  return {
+    ...state,
+    subjects,
+    homework: share.tasks ? (state?.homework || []) : [],
+    notes: share.notes ? (state?.notes || []) : [],
+    attendanceRecords: share.attendance ? (state?.attendanceRecords || []) : [],
+  };
+}
+
+const AI_HISTORY_MAX = 30;
+const AI_HISTORY_TEXT_MAX = 400;
+
+function aiHistoryNormalize(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry) => entry && typeof entry === 'object' &&
+      ['user', 'assistant'].includes(entry.role) &&
+      typeof entry.text === 'string' && entry.text.trim())
+    .map((entry) => ({
+      id: typeof entry.id === 'string' && entry.id ? entry.id.slice(0, 100) : '',
+      at: typeof entry.at === 'string' ? entry.at.slice(0, 40) : '',
+      featureId: typeof entry.featureId === 'string' ? entry.featureId.slice(0, 60) : '',
+      role: entry.role,
+      text: entry.text.trim().slice(0, AI_HISTORY_TEXT_MAX),
+    }))
+    .slice(-AI_HISTORY_MAX);
+}
+
+// Append one real exchange (user prompt + local reply) to the saved
+// history inside preferences. Capped, so the settings record and
+// backups stay small. Clearing is a separate explicit action.
+function aiHistoryAppend(state, entries, atIso) {
+  const history = aiHistoryNormalize(state?.preferences?.aiHistory);
+  const stamp = typeof atIso === 'string' && atIso ? atIso : new Date().toISOString();
+  (entries || []).forEach((entry, index) => {
+    const text = String(entry?.text || '').trim().slice(0, AI_HISTORY_TEXT_MAX);
+    if (!text || !['user', 'assistant'].includes(entry?.role)) return;
+    history.push({
+      id: `ai-${stamp}-${index}-${history.length}`,
+      at: stamp,
+      featureId: String(entry.featureId || '').slice(0, 60),
+      role: entry.role,
+      text,
+    });
+  });
+  return {
+    ...state,
+    preferences: {
+      ...state.preferences,
+      aiHistory: history.slice(-AI_HISTORY_MAX),
+    },
+  };
+}
+
+function aiHistoryClear(state) {
+  return { ...state, preferences: { ...state.preferences, aiHistory: [] } };
+}
+
+// Local prompt router: recognises what HARI asked for and replies
+// with a real local summary + the feature to open. Unknown questions
+// get an honest template reply — never a fabricated explanation.
+function aiLocalReply(state, todayKey, query) {
+  const scoped = aiScopedState(state);
+  const text = String(query || '').trim().slice(0, 500);
+  const lower = text.toLocaleLowerCase();
+  const has = (...words) => words.some((word) => lower.includes(word));
+  if (!text) return { featureId: '', text: 'Type a question or tap a feature below.' };
+  if (has('weak', 'focus subject', 'improve')) {
+    const weak = aiWeakSubjects(scoped).weakest[0];
+    return { featureId: 'weak-subject-detector', text: weak
+      ? `Focus first: ${weak.name} at ${weak.averagePct}% (${weak.reasons.join('; ')}). Opening Weak Subject Detector.`
+      : 'No marks are shared/saved yet, so no weak subject can be detected honestly. Opening Weak Subject Detector.' };
+  }
+  if (has('plan', 'today', 'schedule my study')) {
+    const plan = aiStudyPlan(scoped, todayKey);
+    return { featureId: 'study-planner', text: plan.sessions.length
+      ? `Local plan: ${plan.sessions.length} block(s), ${plan.totalMinutes} minutes. First: ${plan.sessions[0].title}. Opening Study Planner.`
+      : 'Nothing to plan from the shared data yet — add subjects, chapters or tasks. Opening Study Planner.' };
+  }
+  if (has('revision', 'revise')) {
+    const schedule = aiRevisionSchedule(scoped, todayKey);
+    return { featureId: 'revision-assistant', text: schedule.length
+      ? `${schedule.length} revision block(s) over 7 days from your incomplete/tough chapters. Opening Revision Assistant.`
+      : 'No revision blocks yet from shared data. Opening Revision Assistant.' };
+  }
+  if (has('flashcard')) {
+    return { featureId: 'flashcards', text: `${aiFlashcards(scoped).length} flashcard(s) from your shared notes/chapters. Opening Flashcards.` };
+  }
+  if (has('quiz', 'test me')) {
+    return { featureId: 'quiz-generator', text: `${aiQuiz(scoped).length} quiz question(s) from your shared material. Opening Quiz Generator.` };
+  }
+  if (has('exam')) {
+    const prep = aiExamPrep(scoped, todayKey);
+    return { featureId: 'exam-preparation', text: prep.length
+      ? `Next exam: ${prep[0].title}${prep[0].daysLeft !== null ? ` in ${prep[0].daysLeft} day(s)` : ''}. Opening Exam Preparation.`
+      : 'No upcoming exams in shared data yet. Opening Exam Preparation.' };
+  }
+  if (has('homework', 'task')) {
+    const helper = aiHomeworkHelper(scoped, todayKey);
+    return { featureId: 'homework-helper', text: helper.length
+      ? `${helper.length} pending item(s) prioritised. First: ${helper[0].item.title}. Opening Homework Helper.`
+      : 'No pending homework/tasks in shared data. Opening Homework Helper.' };
+  }
+  if (has('performance', 'progress', 'average', 'attendance')) {
+    const perf = aiPerformance(scoped, todayKey);
+    return { featureId: 'performance-analysis', text:
+      `Overall ${perf.overallPct === null ? 'no marks shared/saved' : `${perf.overallPct}%`} · attendance ${perf.attendancePct === null ? 'no data' : `${perf.attendancePct}%`} · ${perf.tasksDone}/${perf.tasksTotal} work done. Opening Performance Analysis.` };
+  }
+  if (has('note')) {
+    const organised = aiNotesOrganiser(scoped);
+    return { featureId: 'notes-generator', text: `${organised.total} note(s) shared, ${organised.unlinked} without a subject. Opening Notes Generator.` };
+  }
+  const template = aiExplainTemplate(scoped, text);
+  return { featureId: 'explain-topic', text:
+    `AI not connected, so I will not invent an explanation for “${template.topic}”. I built a study template${template.related.notes.length ? ` and found ${template.related.notes.length} related saved note(s)` : ''} — opening Explain Any Topic.` };
+}

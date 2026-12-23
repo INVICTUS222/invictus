@@ -186,3 +186,136 @@ const MORE_HELP_TOPICS = [
     body: 'INVICTUS is your personal app, so there is no public support desk, email or phone number to invent here. For help, message INVICTUS (your Muse assistant) in the usual chat and describe what you see on screen.',
   },
 ];
+
+// ---- Step 21: categorised in-app notifications + preferences ----
+// Every item is computed from real records at open time; preferences
+// only filter categories. These are in-app reminders — background
+// push is not switched on (see morePermissionLabel).
+const NOTIFICATION_CATEGORIES = [
+  { id: 'exams', label: 'Exams' },
+  { id: 'homework', label: 'Homework' },
+  { id: 'deadlines', label: 'Deadlines & tasks' },
+  { id: 'timetable', label: 'Timetable' },
+  { id: 'study', label: 'Study reminders' },
+  { id: 'attendance', label: 'Attendance' },
+  { id: 'ai', label: 'AI recommendations (local)' },
+];
+
+function notificationPrefsNormalize(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  return Object.fromEntries(NOTIFICATION_CATEGORIES.map(({ id }) =>
+    [id, typeof source[id] === 'boolean' ? source[id] : true]));
+}
+
+function moreNotificationFeed(state, todayKey) {
+  const prefs = notificationPrefsNormalize(state?.preferences?.notificationPrefs);
+  const items = [];
+  const push = (category, item) => { if (prefs[category]) items.push({ category, ...item }); };
+  const soonKey = plannerAddDays(todayKey, 3);
+  const examSoonKey = plannerAddDays(todayKey, 14);
+
+  if (typeof menuUpcomingExams === 'function') {
+    menuUpcomingExams(state, todayKey)
+      .filter((exam) => exam.dateKey && exam.dateKey <= examSoonKey)
+      .forEach((exam) => push('exams', {
+        id: `exam:${exam.id}`, title: exam.title,
+        detail: `${exam.subject ? `${exam.subject} · ` : ''}${plannerFormatDate(exam.dateKey)}${exam.timeLabel ? ` · ${exam.timeLabel}` : ''}`,
+        dateKey: exam.dateKey, tab: 'exams', actionLabel: 'Open Exams',
+      }));
+  }
+  (state?.homework || []).forEach((task) => {
+    if (task.done) return;
+    const dateKey = plannerTaskDateKey(task);
+    if (!dateKey || dateKey > soonKey) return;
+    const kind = plannerTaskKind(task);
+    const category = kind === 'homework' ? 'homework' : 'deadlines';
+    push(category, {
+      id: `task:${task.id}`, title: task.title,
+      detail: `${plannerTypeLabelSafe(kind)}${task.subject ? ` · ${task.subject}` : ''} · ${dateKey < todayKey ? `overdue, was due ${plannerFormatShortDate(dateKey)}` : dateKey === todayKey ? 'due today' : `due ${plannerFormatShortDate(dateKey)}`}`,
+      dateKey, tab: 'planner', actionLabel: 'Open Planner',
+      overdue: dateKey < todayKey,
+    });
+  });
+  const tomorrowKey = plannerAddDays(todayKey, 1);
+  [todayKey, tomorrowKey].forEach((dateKey) => {
+    (state?.timetable || [])
+      .filter((entry) => plannerValidDateKey(entry.date)
+        ? entry.date === dateKey
+        : entry.dayOfWeek === plannerWeekday(dateKey))
+      .forEach((entry) => push('timetable', {
+        id: `class:${entry.id}:${dateKey}`,
+        title: entry.title || entry.subject || 'Class',
+        detail: `${dateKey === todayKey ? 'Today' : 'Tomorrow'}${entry.startTime ? ` · ${entry.startTime}` : ''}${entry.endTime ? ` – ${entry.endTime}` : ''}`,
+        dateKey, tab: 'planner', actionLabel: 'Open Timetable',
+      }));
+  });
+  const focusToday = (state?.focusSessions || []).filter((session) =>
+    session.mode === 'focus' && session.date === todayKey);
+  const pending = (state?.homework || []).filter((task) => !task.done);
+  if (focusToday.length) {
+    const minutes = Math.round(focusToday.reduce((sum, session) =>
+      sum + (Number(session.durationSeconds) || 0), 0) / 60);
+    push('study', {
+      id: 'study:focus-done', title: 'Study session recorded today',
+      detail: `${minutes} focus minute(s) saved today. Keep the streak going.`,
+      dateKey: todayKey, tab: 'life', actionLabel: 'Open Focus',
+    });
+  } else if (pending.length) {
+    push('study', {
+      id: 'study:no-focus', title: 'No focus session recorded today',
+      detail: `${pending.length} pending item(s). Start with “${pending[0].title}” in a 25-minute block.`,
+      dateKey: todayKey, tab: 'life', actionLabel: 'Start Focus',
+    });
+  }
+  const savedThreshold = Number(state?.preferences?.attendanceThresholdPct);
+  const threshold = savedThreshold > 0 ? savedThreshold : 75;
+  (state?.subjects || []).forEach((subject) => {
+    if (!subject.total) return;
+    const pct = Number(((subject.attended / subject.total) * 100).toFixed(1));
+    if (pct < threshold) push('attendance', {
+      id: `att:${subject.id}`, title: `${subject.name} attendance ${pct}%`,
+      detail: `${subject.attended}/${subject.total} classes · below ${threshold}%${savedThreshold > 0 ? ' (your saved threshold)' : ' (general check — set your own threshold in Study)'}`,
+      dateKey: todayKey, tab: 'academics', focusId: 'section-attendance',
+      actionLabel: 'Open Attendance',
+    });
+  });
+  const classesToday = (state?.timetable || [])
+    .filter((entry) => entry.subjectId && (plannerValidDateKey(entry.date)
+      ? entry.date === todayKey
+      : entry.dayOfWeek === plannerWeekday(todayKey)));
+  const recordedToday = new Set((state?.attendanceRecords || [])
+    .filter((record) => record.date === todayKey).map((record) => record.subjectId));
+  classesToday.filter((entry) => !recordedToday.has(entry.subjectId))
+    .forEach((entry) => push('attendance', {
+      id: `att-today:${entry.id}`,
+      title: `Mark attendance: ${entry.title || entry.subject || 'Class'}`,
+      detail: 'Class is on today\'s timetable and no attendance is recorded for it yet.',
+      dateKey: todayKey, tab: 'academics', focusId: 'section-attendance',
+      actionLabel: 'Mark attendance',
+    }));
+  if (typeof aiWeakSubjects === 'function' && typeof aiScopedState === 'function') {
+    const weak = aiWeakSubjects(aiScopedState(state)).weakest[0];
+    if (weak) push('ai', {
+      id: 'ai:weak', title: `Local recommendation: focus ${weak.name}`,
+      detail: weak.reasons.join(' · '),
+      dateKey: todayKey, tab: 'ai-feature', featureId: 'weak-subject-detector',
+      actionLabel: 'Open AI',
+    });
+    const overdue = pending.filter((task) => {
+      const dateKey = plannerTaskDateKey(task);
+      return dateKey && dateKey < todayKey;
+    }).length;
+    if (overdue) push('ai', {
+      id: 'ai:overdue', title: 'Local recommendation: clear overdue work first',
+      detail: `${overdue} overdue item(s) in your shared tasks.`,
+      dateKey: todayKey, tab: 'ai-feature', featureId: 'study-planner',
+      actionLabel: 'Open AI plan',
+    });
+  }
+  const order = Object.fromEntries(NOTIFICATION_CATEGORIES.map(({ id }, i) => [id, i]));
+  return items.sort((a, b) =>
+    Number(Boolean(b.overdue)) - Number(Boolean(a.overdue)) ||
+    String(a.dateKey).localeCompare(String(b.dateKey)) ||
+    order[a.category] - order[b.category] ||
+    String(a.title).localeCompare(String(b.title)));
+}

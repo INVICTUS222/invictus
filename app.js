@@ -92,6 +92,7 @@ let examDraft = { title: '', subjectId: '', date: '', time: '' };
 let aiFeatureId = 'study-assistant';
 let aiTopicDraft = '';
 let aiDoubtDraft = '';
+let aiPromptDraft = ''; // Step 21 AI prompt box (history itself is saved)
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -193,6 +194,9 @@ function performDbOperation(operation, successMessage = '') {
 function applyTheme() {
   if (!state) return;
   document.body.classList.toggle('invictus-light', !state.preferences.darkMode);
+  // Step 21: purple accent customisation + saved language preference.
+  document.body.dataset.accent = settingsNormalizeAccent(state.preferences.accent);
+  document.documentElement.lang = settingsNormalizeLanguage(state.preferences.language);
   document.getElementById('boardLabel').textContent =
     state.profile.educationSystem || state.profile.institution ||
     'Personal Life Management';
@@ -1264,6 +1268,8 @@ function renderNotes() {
 
     ${renderInvictusAiCard()}
 
+    ${renderAiPanel()}
+
     ${renderAssistantPanel()}
 
     <section class="card planner-quick" aria-label="Quick create">
@@ -1687,8 +1693,51 @@ function renderProgress() {
     .map(([kind, count]) =>
       `<span class="type-chip">${escapeHtml(ANALYTICS_KIND_LABELS[kind])}: ${escapeHtml(count)}</span>`)
     .join('');
+  // Step 21 Progress dashboard extras (real records only).
+  const subjectChart = progressSubjectChart(state);
+  const improvement = progressImprovement(state);
+  const consistency = progressStudyConsistency(state, todayKey);
+  const attendanceTrend = progressAttendanceTrend(state);
+  const goalRows = progressGoalRows(state, todayKey);
+  const monthlyReports = progressPeriodReports(state, todayKey, 'monthly');
+  const yearlyReports = progressPeriodReports(state, todayKey, 'yearly');
+  const gradedRows = subjectChart.filter((row) => row.average !== null);
+  const overallAvg = gradedRows.length ? calcOverallPercentage(state.subjects) : null;
+  const strongestRow = [...gradedRows].sort((a, b) => b.average - a.average)[0] || null;
+  const weakestRow = [...gradedRows].sort((a, b) => a.average - b.average)[0] || null;
+  const chaptersTotalAll = subjectChart.reduce((sum, row) => sum + row.chaptersTotal, 0);
+  const chaptersDoneAll = subjectChart.reduce((sum, row) => sum + row.chaptersDone, 0);
+  const reportTable = (rows) => `
+      <div class="analytics-table-wrap"><table class="analytics-table">
+        <thead><tr><th scope="col">Period</th><th scope="col">Done</th><th scope="col">Marks</th><th scope="col">Attendance</th><th scope="col">Focus</th><th scope="col">Notes</th></tr></thead>
+        <tbody>${rows.map((row) => `
+          <tr><th scope="row">${escapeHtml(row.label)}${row.isCurrent ? ' (current)' : ''}</th>
+          <td>${escapeHtml(row.completions)}</td>
+          <td>${row.marksAverage === null ? '—' : `${escapeHtml(row.marksAverage)}% (${escapeHtml(row.marksCount)})`}</td>
+          <td>${row.attendancePct === null ? '—' : `${escapeHtml(row.attendancePct)}%`}</td>
+          <td>${escapeHtml(row.focusMinutes)} min</td>
+          <td>${escapeHtml(row.notes)}</td></tr>`).join('')}
+        </tbody></table></div>`;
 
   return `
+    <section class="card progress-dashboard" aria-label="Academic dashboard">
+      <div class="section-head">
+        <h2 class="section-title">Academic Dashboard</h2>
+        <span class="muted">Real saved data</span>
+      </div>
+      <div class="stats-grid analytics-stats">
+        <div class="stat-box"><p class="stat-label">Overall average</p><p class="stat-value">${overallAvg === null ? '—' : `${escapeHtml(overallAvg)}%`}</p><p class="stat-sub">${state.profile.targetPercentage > 0 ? `Target ${escapeHtml(state.profile.targetPercentage)}%` : 'No target saved'}</p></div>
+        <div class="stat-box"><p class="stat-label">Attendance</p><p class="stat-value">${attendance.total ? `${escapeHtml(attendance.pct)}%` : '—'}</p><p class="stat-sub">${attendance.total ? `${escapeHtml(attendance.attended)}/${escapeHtml(attendance.total)} classes` : 'No classes yet'}</p></div>
+        <div class="stat-box highlight"><p class="stat-label">Syllabus</p><p class="stat-value">${chaptersTotalAll ? `${Math.round((chaptersDoneAll / chaptersTotalAll) * 100)}%` : '—'}</p><p class="stat-sub">${escapeHtml(chaptersDoneAll)}/${escapeHtml(chaptersTotalAll)} chapters</p></div>
+      </div>
+      <p class="muted">${strongestRow ? `Strongest: <strong>${escapeHtml(strongestRow.name)} ${escapeHtml(strongestRow.average)}%</strong>` : 'Add marks in Study to see your strongest subject.'}${weakestRow && weakestRow.id !== strongestRow?.id ? ` · Needs attention: <strong>${escapeHtml(weakestRow.name)} ${escapeHtml(weakestRow.average)}%</strong>` : ''} · Completed tasks all-time: <strong>${escapeHtml(summary.totalDone)}/${escapeHtml(summary.totalTasks)}</strong>${summary.undatedDone ? ` (${escapeHtml(summary.undatedDone)} without a completion date, counted all-time only)` : ''}.</p>
+      <div class="chip-row">
+        <button type="button" class="btn-secondary" data-home-tab="academics">Open Study</button>
+        <button type="button" class="btn-secondary" data-home-tab="goals">Goals & badges</button>
+        <button type="button" class="btn-secondary" id="downloadProgressReportBtn">Download monthly/yearly report</button>
+      </div>
+    </section>
+
     <section class="card analytics-hero" aria-label="Progress analytics">
       <div class="section-head">
         <h2 class="section-title">Progress Analytics</h2>
@@ -1806,6 +1855,94 @@ function renderProgress() {
         </details>`
         : '<p class="muted">No dated marks yet. Add a dated assessment in Academics and your real monthly trend will appear here.</p>'}
       ${undatedMarks ? `<p class="muted">${escapeHtml(undatedMarks.count)} assessment${undatedMarks.count === 1 ? '' : 's'} without a saved date (average ${escapeHtml(undatedMarks.average)}%) ${undatedMarks.count === 1 ? 'is' : 'are'} left out of the trend rather than placed on a guessed month.</p>` : ''}
+    </section>
+
+    <section class="card" aria-label="Subject charts">
+      <h2 class="section-title">Subject Charts</h2>
+      ${subjectChart.length ? subjectChart.map((row) => `
+        <div class="analytics-subject">
+          <div class="row-item analytics-subject-head">
+            <span>${escapeHtml(row.name)}</span>
+            <strong>${row.average === null ? 'No marks yet' : `${escapeHtml(row.average)}%`}${row.delta === null ? '' : ` · ${row.delta > 0 ? '▲' : row.delta < 0 ? '▼' : '■'} ${escapeHtml(Math.abs(row.delta))} pts`}</strong>
+          </div>
+          <div class="progress-track" role="img" aria-label="${escapeHtml(row.name)} average ${row.average === null ? 'no marks' : `${escapeHtml(row.average)} percent`}">
+            <div class="progress-fill" style="width:${row.average ?? 0}%"></div>
+          </div>
+          <p class="muted analytics-subject-meta">${row.months.length
+            ? row.months.map((month) => `${escapeHtml(plannerMonthLabel(month.month))} ${escapeHtml(month.average)}%`).join(' · ')
+            : 'No dated marks for a monthly trend yet'} · Tasks ${escapeHtml(row.taskDone)}/${escapeHtml(row.taskTotal)} · Chapters ${escapeHtml(row.chaptersDone)}/${escapeHtml(row.chaptersTotal)}</p>
+        </div>`).join('')
+        : '<p class="muted">No subjects yet. Add subjects and marks in Study and subject charts will appear here.</p>'}
+    </section>
+
+    <section class="card" aria-label="Improvement trends">
+      <h2 class="section-title">Improvement Trends</h2>
+      ${improvement.overallDelta === null
+        ? '<p class="muted">Needs dated marks in at least two different months. Add dated assessments in Study — INVICTUS will not guess a trend from one month.</p>'
+        : `<p class="muted">Overall monthly average moved from <strong>${escapeHtml(improvement.first.average)}%</strong> (${escapeHtml(improvement.first.label)}) to <strong>${escapeHtml(improvement.last.average)}%</strong> (${escapeHtml(improvement.last.label)}): <strong>${improvement.overallDelta > 0 ? '+' : ''}${escapeHtml(improvement.overallDelta)} points</strong>.</p>
+           ${improvement.biggestGain ? `<p class="muted">Biggest subject gain: <strong>${escapeHtml(improvement.biggestGain.name)}</strong> ${improvement.biggestGain.delta > 0 ? '+' : ''}${escapeHtml(improvement.biggestGain.delta)} points across its dated months.</p>` : ''}
+           ${improvement.biggestDrop && improvement.biggestDrop.delta < 0 ? `<p class="muted">Biggest drop to watch: <strong>${escapeHtml(improvement.biggestDrop.name)}</strong> ${escapeHtml(improvement.biggestDrop.delta)} points.</p>` : ''}`}
+    </section>
+
+    <section class="card" aria-label="Study consistency">
+      <div class="section-head">
+        <h2 class="section-title">Study Consistency</h2>
+        <span class="muted">Last 28 days</span>
+      </div>
+      <div class="stats-grid analytics-stats">
+        <div class="stat-box"><p class="stat-label">Focus days</p><p class="stat-value">${escapeHtml(consistency.focusDays)}/28</p><p class="stat-sub">${escapeHtml(consistency.consistencyPct)}% of days</p></div>
+        <div class="stat-box"><p class="stat-label">Focus time</p><p class="stat-value">${escapeHtml(consistency.focusMinutes)}m</p><p class="stat-sub">${escapeHtml(consistency.focusSessions)} sessions</p></div>
+        <div class="stat-box highlight"><p class="stat-label">Focus streak</p><p class="stat-value">${escapeHtml(consistency.focusStreak)}d</p><p class="stat-sub">${escapeHtml(consistency.activeDays)} active days · ${escapeHtml(consistency.habitDays)} habit days</p></div>
+      </div>
+      <p class="muted">From dated focus sessions, completions, notes, assessments and habit check-ins in the last 28 days. Finish a Pomodoro in Life + Focus to build consistency.</p>
+      <button type="button" class="btn-secondary" data-home-tab="life">Open Life + Focus</button>
+    </section>
+
+    <section class="card" aria-label="Attendance trends">
+      <h2 class="section-title">Attendance Trends</h2>
+      ${attendanceTrend.length ? attendanceTrend.map((row) => `
+        <div class="analytics-subject">
+          <div class="row-item analytics-subject-head">
+            <span>${escapeHtml(row.label)}</span>
+            <strong>${row.pct === null ? '—' : `${escapeHtml(row.pct)}%`}</strong>
+          </div>
+          <div class="progress-track" role="img" aria-label="${escapeHtml(row.label)} attendance ${row.pct === null ? 'no counted classes' : `${escapeHtml(row.pct)} percent`}">
+            <div class="progress-fill" style="width:${row.pct ?? 0}%"></div>
+          </div>
+          <p class="muted analytics-subject-meta">${escapeHtml(row.present)} present · ${escapeHtml(row.absent)} absent · ${escapeHtml(row.cancelled)} cancelled (dated records)</p>
+        </div>`).join('')
+        : '<p class="muted">No dated attendance records yet. Mark attendance in Study and monthly trends will appear here. Older baseline totals stay in the overall percentage above and are not spread across months.</p>'}
+    </section>
+
+    <section class="card" aria-label="Goal progress">
+      <div class="section-head">
+        <h2 class="section-title">Goal Progress</h2>
+        <button type="button" class="text-link" data-home-tab="goals">Open Goals</button>
+      </div>
+      ${goalRows.length ? goalRows.map((goal) => `
+        <div class="analytics-subject">
+          <div class="row-item analytics-subject-head">
+            <span>${escapeHtml(goal.title)}${goal.complete ? ' ✓' : ''}</span>
+            <strong>${escapeHtml(goal.pct)}%</strong>
+          </div>
+          <div class="progress-track" role="img" aria-label="${escapeHtml(goal.title)} ${escapeHtml(goal.pct)} percent">
+            <div class="progress-fill" style="width:${goal.pct}%"></div>
+          </div>
+          <p class="muted analytics-subject-meta">${escapeHtml(goal.current)} / ${escapeHtml(goal.target)}${goal.unit ? ` ${escapeHtml(goal.unit)}` : ''}${goal.dateLabel ? ` · ${escapeHtml(goal.dateLabel)}` : ''}</p>
+        </div>`).join('')
+        : '<p class="muted">No goals yet. Add your first real goal in Goals and its progress will appear here.</p>'}
+    </section>
+
+    <section class="card" aria-label="Monthly and yearly reports">
+      <h2 class="section-title">Monthly Report</h2>
+      <p class="muted">Dated records only — undated completions/marks are never placed on a guessed month.</p>
+      ${reportTable(monthlyReports)}
+      <h2 class="section-title">Yearly Report</h2>
+      ${reportTable(yearlyReports)}
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="downloadProgressReportBtn2">Download report (.txt)</button>
+        <button type="button" class="btn-secondary" data-home-section="reports">Open Reports</button>
+      </div>
     </section>
   `;
 }
@@ -2577,6 +2714,20 @@ function renderOnboarding() {
         <input class="input" id="obFocusInput" maxlength="120"
           value="${escapeHtml(draft.focusArea || '')}" placeholder="e.g. Commerce, exams, fitness" />
       </label>
+      <label class="planner-field">Your goal (optional)
+        <input class="input" id="profGoalInput" maxlength="200"
+          value="${escapeHtml(profile.profileGoal || '')}" placeholder="e.g. Score 85% this year" />
+      </label>
+      <fieldset class="profile-subjects-field">
+        <legend>Selected subjects</legend>
+        ${state.subjects.length ? state.subjects.map((subject) => `
+        <label class="note-pin-row">
+          <input type="checkbox" data-prof-subject="${escapeHtml(subject.id)}"
+            ${selectedSubjects.some((item) => item.id === subject.id) ? 'checked' : ''} />
+          ${escapeHtml(subject.name)}
+        </label>`).join('')
+          : '<p class="muted">No subjects saved yet. Add your real subjects in Study first, then select them here.</p>'}
+      </fieldset>
       <label class="planner-field">About you (optional)
         <textarea class="textarea" id="obBioInput" maxlength="300" rows="3"
           placeholder="One or two lines about your goal">${escapeHtml(draft.bio || '')}</textarea>
@@ -2882,8 +3033,22 @@ function renderProfile() {
   const progress = profileSetupProgress(profile);
   const summary = profileDataSummary(state);
   const report = goalDailyReport(state, plannerTodayKey());
-  const subtitle = [profile.classDivision, profile.institution]
+  const subtitle = [profileClassDivisionLabel(profile), profile.institution]
     .filter(Boolean).join(' · ') || 'Profile details not set yet';
+  const selectedSubjects = profileSelectedSubjects(state);
+  const detailRows = [
+    ['Student ID', profile.studentId],
+    ['School / college', profile.institution],
+    ['Class', profile.className || profile.classDivision],
+    ['Division', profile.division],
+    ['Roll number', profile.rollNumber],
+    ['Academic year', profile.academicYear],
+    ['Education', profile.educationSystem],
+    ['Grading system', profile.gradingSystem],
+    ['Focus area', profile.focusArea],
+    ['Profile goal', profile.profileGoal],
+    ['Target', profile.targetPercentage > 0 ? `${profile.targetPercentage}%` : ''],
+  ].filter(([, value]) => value);
   const completedAt = state.preferences.onboardingCompletedAt
     ? String(state.preferences.onboardingCompletedAt).slice(0, 10) : '';
 
@@ -2900,7 +3065,9 @@ function renderProfile() {
   return `
     <section class="card profile-hero" aria-label="Your profile">
       <div class="profile-hero-row">
-        <div class="profile-avatar" aria-hidden="true">${escapeHtml(profileInitials(profile.name))}</div>
+        ${profilePhotoDataUrlValid(profile.photoDataUrl)
+          ? `<img class="profile-avatar profile-photo" src="${escapeHtml(profile.photoDataUrl)}" alt="Profile picture of ${escapeHtml(profile.name)}" />`
+          : `<div class="profile-avatar" aria-hidden="true">${escapeHtml(profileInitials(profile.name))}</div>`}
         <div class="profile-hero-main">
           <h2 class="profile-name">${escapeHtml(profile.name)}</h2>
           <p class="muted profile-subtitle">${escapeHtml(subtitle)}</p>
@@ -2917,6 +3084,22 @@ function renderProfile() {
         </div>
       </div>
       ${profile.bio ? `<p class="profile-bio">${escapeHtml(profile.bio)}</p>` : ''}
+      ${detailRows.length ? `<div class="profile-detail-grid">${detailRows.map(([label, value]) => `
+        <div class="profile-detail"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join('')}</div>`
+        : '<p class="muted profile-note">No student details saved yet — add your student ID, class, division and roll number below. INVICTUS never invents them.</p>'}
+      <p class="muted profile-note">Selected subjects: ${selectedSubjects.length
+        ? selectedSubjects.map((subject) => escapeHtml(subject.name)).join(', ')
+        : 'none selected yet (choose from your real saved subjects below)'}.
+        Goals: ${state.goals.length
+          ? `${state.goals.filter((goal) => Number(goal.target) > 0 && Number(goal.current) >= Number(goal.target)).length}/${state.goals.length} reached — ${state.goals.slice(0, 3).map((goal) => escapeHtml(goal.title)).join(', ')}`
+          : 'no goals saved yet'}.</p>
+      <div class="chip-row">
+        <label class="btn-secondary" for="profilePhotoInput">${profilePhotoDataUrlValid(profile.photoDataUrl) ? 'Change picture' : 'Add profile picture'}</label>
+        <input class="input" id="profilePhotoInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+        ${profilePhotoDataUrlValid(profile.photoDataUrl)
+          ? '<button type="button" class="btn-secondary" id="removeProfilePhotoBtn">Remove picture</button>' : ''}
+      </div>
+      <p class="muted profile-note">Picture is checked (PNG/JPEG/WebP, max 2 MB), shrunk to a small thumbnail and stored only on this device (included in backup export).</p>
       <p class="muted profile-note">Profile setup ${progress.done} of ${progress.total} details saved${progress.missingLabels.length ? ` — still blank: ${escapeHtml(progress.missingLabels.join(', '))}` : ' — complete'}.</p>
       <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:${progress.percent}%"></div></div>
       <div class="chip-row">
@@ -2942,7 +3125,7 @@ function renderProfile() {
       <p class="muted profile-note">From your real saved records today. Full daily report, badges and XP rules are in Goals.</p>
     </section>
 
-    <section class="card" aria-label="Edit profile">
+    <section class="card" id="section-edit-profile" tabindex="-1" aria-label="Edit profile">
       <h2 class="section-title">Edit profile</h2>
       <p class="muted profile-note">Saved only on this device. Blank fields stay blank — INVICTUS does not invent your details.</p>
       <label class="planner-field">Your name
@@ -2950,9 +3133,23 @@ function renderProfile() {
           value="${escapeHtml(profile.name)}" placeholder="Your name" />
       </label>
       <div class="form-row">
-        <label class="planner-field">Class / division
-          <input class="input" id="profClassInput" maxlength="80"
-            value="${escapeHtml(profile.classDivision)}" placeholder="Class / Division" />
+        <label class="planner-field">Student ID
+          <input class="input" id="profStudentIdInput" maxlength="40"
+            value="${escapeHtml(profile.studentId || '')}" placeholder="Your student ID" />
+        </label>
+        <label class="planner-field">Roll number
+          <input class="input" id="profRollInput" maxlength="20"
+            value="${escapeHtml(profile.rollNumber || '')}" placeholder="Roll number" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="planner-field">Class
+          <input class="input" id="profClassNameInput" maxlength="40"
+            value="${escapeHtml(profile.className || '')}" placeholder="e.g. FY B.Com" />
+        </label>
+        <label class="planner-field">Division
+          <input class="input" id="profDivisionInput" maxlength="20"
+            value="${escapeHtml(profile.division || '')}" placeholder="e.g. A" />
         </label>
         <label class="planner-field">Academic year
           <input class="input" id="profYearInput" maxlength="40"
@@ -2992,16 +3189,99 @@ function renderProfile() {
 
     <section class="card" id="section-settings" tabindex="-1" aria-label="Settings">
       <h2 class="section-title">Settings</h2>
+
+      <h3 class="menu-more-title">Account & profile</h3>
+      <div class="profile-setting-row">
+        <div><strong>Account</strong><span>${accountUser ? `Signed in as ${escapeHtml(accountUser.email)}` : accountConfigured ? 'Signed out' : 'Not connected — Firebase setup needed (see Account below)'}</span></div>
+        <button type="button" class="btn-secondary" data-scroll-to="section-account">Open account</button>
+      </div>
+      <div class="profile-setting-row">
+        <div><strong>Profile</strong><span>${escapeHtml(profile.name)}${profile.studentId ? ` · ID ${escapeHtml(profile.studentId)}` : ''} — name, picture, class, subjects and goals</span></div>
+        <button type="button" class="btn-secondary" data-scroll-to="section-edit-profile">Edit profile</button>
+      </div>
+
+      <h3 class="menu-more-title">Appearance</h3>
       <div class="profile-setting-row">
         <div><strong>Theme</strong><span>${state.preferences.darkMode ? 'Dark purple (on)' : 'Light (on)'}</span></div>
         <button type="button" class="btn-secondary" id="themeToggleBtn">Switch to ${state.preferences.darkMode ? 'light' : 'dark'}</button>
       </div>
+      <p class="muted profile-note">Purple accent: <strong>${escapeHtml(settingsAccentById(state.preferences.accent).label)}</strong></p>
+      <div class="chip-row accent-row" role="group" aria-label="Purple accent colour">
+        ${SETTINGS_ACCENTS.map((accent) => `
+        <button type="button" class="accent-swatch ${settingsNormalizeAccent(state.preferences.accent) === accent.id ? 'is-current' : ''}"
+          data-accent="${accent.id}" aria-pressed="${settingsNormalizeAccent(state.preferences.accent) === accent.id}"
+          aria-label="Accent ${escapeHtml(accent.label)}">
+          <span style="background:${accent.color}" aria-hidden="true"></span>${escapeHtml(accent.label)}
+        </button>`).join('')}
+      </div>
+
+      <h3 class="menu-more-title">Notifications</h3>
+      ${toggleRowHtml('In-app reminders', state.preferences.remindersEnabled
+        ? 'On — categories below show in Notifications'
+        : 'Off — category choices are saved but reminders are paused',
+        state.preferences.remindersEnabled, 'id="remindersToggleBtn"')}
+      ${NOTIFICATION_CATEGORIES.map(({ id, label }) =>
+        toggleRowHtml(label, notificationPrefsNormalize(state.preferences.notificationPrefs)[id]
+          ? 'Shown in Notifications' : 'Hidden in Notifications',
+          notificationPrefsNormalize(state.preferences.notificationPrefs)[id],
+          `data-notif-pref="${id}"`)).join('')}
+      <p class="muted profile-note">Background push notifications are not switched on yet, so INVICTUS will not claim to push reminders to your phone. Reminders appear inside the app from your real records.</p>
+      <button type="button" class="btn-secondary" data-home-tab="notifications">Open Notifications</button>
+
+      <h3 class="menu-more-title">Language</h3>
+      <label class="planner-field">Preferred language
+        <select class="select" id="languageSelect">
+          ${SETTINGS_LANGUAGES.map((language) => `
+          <option value="${language.id}" ${settingsNormalizeLanguage(state.preferences.language) === language.id ? 'selected' : ''}>${escapeHtml(language.label)}</option>`).join('')}
+        </select>
+      </label>
+      <p class="muted profile-note">${escapeHtml(SETTINGS_LANGUAGE_NOTE)}</p>
+
+      <h3 class="menu-more-title">Grading system</h3>
       <div class="profile-setting-row">
-        <div><strong>Reminders preference</strong><span>${state.preferences.remindersEnabled ? 'On' : 'Off'} — saved on this device. Background notifications are not switched on yet, so INVICTUS will not claim to remind you.</span></div>
-        <button type="button" class="btn-secondary" id="remindersToggleBtn">${state.preferences.remindersEnabled ? 'Turn off' : 'Turn on'}</button>
+        <div><strong>Your grading rule</strong><span>${parseGradingBands(state.preferences.gradingBands || '').bands.length
+          ? `${parseGradingBands(state.preferences.gradingBands || '').bands.length} band(s) saved by you — grades/GPA use only your rule`
+          : 'Not set — only plain percentages are shown, no grade is invented'}</span></div>
+        <button type="button" class="btn-secondary" data-open-grading="1">Open grading</button>
+      </div>
+
+      <h3 class="menu-more-title">Backup & export</h3>
+      <div class="profile-setting-row">
+        <div><strong>Local backup</strong><span>One JSON file with all data, profile picture and AI history. Import previews first and saves a rollback copy.</span></div>
+        <button type="button" class="btn-secondary" data-scroll-to="section-backup">Backup options</button>
+      </div>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" data-export-backup="1">Export backup</button>
+        <button type="button" class="btn-secondary" data-home-tab="backup-sync">Backup & Sync</button>
+      </div>
+
+      <h3 class="menu-more-title">Privacy</h3>
+      <p class="muted profile-note">Data lives in IndexedDB on this device. AI tools are local generators; shared categories: ${escapeHtml(AI_SHARE_KEYS.filter((key) => aiShareNormalize(state.preferences.aiShare)[key]).map((key) => AI_SHARE_LABELS[key]).join(', ') || 'none')}. AI history: ${aiHistoryNormalize(state.preferences.aiHistory).length} saved message(s).</p>
+      <div class="chip-row">
+        <button type="button" class="btn-secondary" data-home-tab="notes">AI privacy toggles</button>
+        ${aiHistoryNormalize(state.preferences.aiHistory).length
+          ? '<button type="button" class="btn-secondary" data-ai-history-clear="1">Clear AI history</button>' : ''}
+      </div>
+
+      <h3 class="menu-more-title">Security</h3>
+      <p class="muted profile-note">Your account password is never saved on this phone or in backups. ${accountUser ? 'Sign out from the Account section below.' : accountConfigured ? 'Sign in from the Account section below.' : 'Accounts switch on only after Firebase is connected with your config — never send your password.'} Do not clear Safari site data without exporting a backup first.</p>
+      <div class="chip-row">
+        <button type="button" class="btn-secondary" data-scroll-to="section-account">Account security</button>
+        <button type="button" class="btn-secondary" data-scroll-to="section-backup">Reset / restore</button>
+      </div>
+
+      <h3 class="menu-more-title">Help & about</h3>
+      <div class="profile-setting-row">
+        <div><strong>Help & Support</strong><span>Install, daily use, backup, offline, accounts and troubleshooting</span></div>
+        <button type="button" class="btn-secondary" data-home-tab="help-support">Open help</button>
+      </div>
+      <p class="muted profile-note"><strong>About INVICTUS:</strong> your personal life-management app — premium black/purple, local-first and offline-capable, built for your academics and daily life. AI is local-only until a provider is connected with your approval. ${state.preferences.onboardingCompleted ? 'Welcome setup completed.' : 'Welcome setup not marked complete.'}</p>
+      <div class="chip-row">
+        <button type="button" class="btn-secondary" id="replayWelcomeBtn2">Replay welcome</button>
+        <button type="button" class="btn-secondary" data-open-more="true">More options</button>
       </div>
       <div class="profile-setting-row">
-        <div><strong>Offline mode</strong><span>Your saved data is in IndexedDB on this device and the app shell is cached for offline use after it has loaded once.</span></div>
+        <div><strong>Offline mode</strong><span>Saved data is in IndexedDB on this device and the app shell is cached for offline use after it has loaded once.</span></div>
         <span class="type-chip chip-class">On device</span>
       </div>
     </section>
@@ -3011,7 +3291,7 @@ function renderProfile() {
       <div class="profile-data-grid">${dataRows}</div>
       <p class="muted profile-note">Export a JSON backup before changing phones or resetting. Import shows a preview and asks for confirmation before replacing data, and a rollback copy is saved first.</p>
       <div class="chip-row">
-        <button type="button" class="btn-primary" id="exportJsonBtn">Export backup</button>
+        <button type="button" class="btn-primary" data-export-backup="1">Export backup</button>
         <label class="btn-secondary" for="importJsonInput">Import backup</label>
         <input class="input" id="importJsonInput" type="file" accept="application/json,.json" hidden />
         <button type="button" class="btn-secondary" id="restoreRollbackBtn">Restore rollback</button>
@@ -3249,8 +3529,11 @@ function moreSubtitle(id) {
   const todayKey = plannerTodayKey();
   if (id === 'notifications') {
     const unread = moreUnreadCount(state);
-    const due = moreDueReminders(state, todayKey).length;
-    return `${unread} unread · ${due} due reminder${due === 1 ? '' : 's'} in app`;
+    const due = state.preferences.remindersEnabled
+      ? moreNotificationFeed(state, todayKey).length : 0;
+    return state.preferences.remindersEnabled
+      ? `${unread} unread · ${due} reminder${due === 1 ? '' : 's'} in app`
+      : `${unread} unread · reminders off`;
   }
   if (id === 'tasks-deadlines') {
     const sum = moreTaskDeadlineSummary(state, todayKey);
@@ -3272,7 +3555,7 @@ function moreSubtitle(id) {
     return moreSyncStatus(accountConfigured, accountUser).label;
   }
   if (id === 'settings') {
-    return `${state.preferences.darkMode ? 'Dark purple' : 'Light'} theme · reminders ${state.preferences.remindersEnabled ? 'on' : 'off'}`;
+    return `${state.preferences.darkMode ? 'Dark' : 'Light'} · ${settingsAccentById(state.preferences.accent).label} accent · reminders ${state.preferences.remindersEnabled ? 'on' : 'off'}`;
   }
   return 'Install, backup, offline and troubleshooting';
 }
@@ -3316,30 +3599,54 @@ function renderNotifications() {
   const todayKey = plannerTodayKey();
   const saved = moreSavedNotifications(state);
   const unread = moreUnreadCount(state);
-  const reminders = moreDueReminders(state, todayKey);
+  const feed = state.preferences.remindersEnabled
+    ? moreNotificationFeed(state, todayKey) : [];
+  const prefs = notificationPrefsNormalize(state.preferences.notificationPrefs);
   const supported = typeof window !== 'undefined' && 'Notification' in window;
   const permission = supported ? window.Notification.permission : '';
+  const categoryLabel = (id) =>
+    NOTIFICATION_CATEGORIES.find((item) => item.id === id)?.label || id;
   return `
     <section class="card" aria-label="Notifications">
       ${renderMoreBack('Notifications')}
       <p class="muted">${escapeHtml(morePermissionLabel(supported, permission))}</p>
-      <p class="muted">Reminders preference: <strong>${state.preferences.remindersEnabled ? 'On' : 'Off'}</strong> (change it in Settings). Background notifications are not switched on yet, so INVICTUS will not claim to push reminders to your phone.</p>
-      <h3 class="menu-more-title">Due reminders from your real records</h3>
-      ${reminders.length ? reminders.map((reminder) => `
-        <div class="row-item">
-          <div><strong>${escapeHtml(reminder.title)}</strong>
-            <div class="muted">${escapeHtml(plannerTypeLabel(reminder.kind))}</div></div>
-          <span class="type-chip ${reminder.overdue ? 'chip-deadline' : 'chip-event'}">${escapeHtml(reminder.label)}</span>
+      <p class="muted">Honest limit: background push is not switched on yet (it needs a push service + your permission). These reminders are computed inside INVICTUS from your real records when you open the app — nothing is sent to your phone in the background.</p>
+      ${supported && permission === 'default'
+        ? '<button type="button" class="btn-secondary" id="requestNotifPermissionBtn">Ask browser notification permission</button>' : ''}
+      ${toggleRowHtml('In-app reminders', state.preferences.remindersEnabled
+        ? 'On — categories below are shown'
+        : 'Off — turn on to see exam/homework/deadline/timetable/study/attendance/AI reminders',
+        state.preferences.remindersEnabled, 'id="remindersToggleBtn"')}
+      <h3 class="menu-more-title">Reminder categories</h3>
+      ${NOTIFICATION_CATEGORIES.map(({ id, label }) =>
+        toggleRowHtml(label, prefs[id] ? 'Shown below' : 'Hidden below',
+          prefs[id], `data-notif-pref="${id}"`)).join('')}
+      <h3 class="menu-more-title">Reminders from your real records (${feed.length})</h3>
+      ${!state.preferences.remindersEnabled
+        ? emptyStateHtml('Reminders are off', 'Turn on In-app reminders above and reminders from your real exams, homework, deadlines, timetable, study, attendance and local AI recommendations will appear here.')
+        : feed.length ? feed.map((item) => `
+        <div class="row-item ${item.overdue ? 'more-unread' : ''}">
+          <div>
+            <strong>${escapeHtml(item.title)}</strong>
+            <div class="muted">${escapeHtml(categoryLabel(item.category))} · ${escapeHtml(item.detail)}</div>
+          </div>
+          <button type="button" class="chip-btn" data-notif-open="${escapeHtml(item.id)}">${escapeHtml(item.actionLabel || 'Open')}</button>
         </div>`).join('')
-        : emptyStateHtml('All clear', 'Nothing overdue or due today, and no event today or tomorrow. New reminders appear here from your real tasks and events.')}
+        : emptyStateHtml('All clear', 'Nothing needs attention in the switched-on categories. New reminders appear here from your real records — exams within 14 days, work due within 3 days, today/tomorrow classes, study and attendance checks.')}
       <div class="section-head">
         <h3 class="menu-more-title">Saved notifications</h3>
-        ${unread ? '<button type="button" class="btn-secondary" id="markAllReadBtn">Mark all read</button>' : ''}
+        <span class="chip-row">
+          ${unread ? '<button type="button" class="btn-secondary" id="markAllReadBtn">Mark all read</button>' : ''}
+          ${saved.length ? '<button type="button" class="btn-secondary" id="clearSavedNotifBtn">Clear saved</button>' : ''}
+        </span>
       </div>
       ${saved.length ? saved.map((note) => `
         <div class="row-item ${note.read ? '' : 'more-unread'}">
           <span>${escapeHtml(note.text)}</span>
-          <span class="type-chip">${note.read ? 'Read' : 'Unread'}</span>
+          <span class="chip-row">
+            <span class="type-chip">${note.read ? 'Read' : 'Unread'}</span>
+            ${note.read ? '' : `<button type="button" class="chip-btn" data-mark-read="${escapeHtml(note.id)}">Mark read</button>`}
+          </span>
         </div>`).join('')
         : '<p class="muted">No saved notifications yet.</p>'}
     </section>`;
@@ -3393,7 +3700,7 @@ function renderBackupSync() {
       <div class="profile-data-grid">${dataRows}</div>
       <p class="muted profile-note">Export a JSON backup before changing phones or resetting. Import shows a preview and asks for confirmation before replacing data, and a rollback copy is saved first. Your password is never included in a backup.</p>
       <div class="chip-row">
-        <button type="button" class="btn-primary" id="exportJsonBtn">Export backup</button>
+        <button type="button" class="btn-primary" data-export-backup="1">Export backup</button>
         <label class="btn-secondary" for="importJsonInput">Import backup</label>
         <input class="input" id="importJsonInput" type="file" accept="application/json,.json" hidden />
         <button type="button" class="btn-secondary" id="restoreRollbackBtn">Restore rollback</button>
@@ -3418,6 +3725,75 @@ function renderHelpSupport() {
 }
 
 
+// Step 21 shared toggle row (real switch button, saved preference).
+function toggleRowHtml(label, detail, on, dataAttr) {
+  return `
+    <div class="profile-setting-row toggle-row">
+      <div><strong>${escapeHtml(label)}</strong><span>${escapeHtml(detail)}</span></div>
+      <button type="button" class="toggle-switch ${on ? 'is-on' : ''}" ${dataAttr}
+        role="switch" aria-checked="${Boolean(on)}"
+        aria-label="${escapeHtml(label)}: ${on ? 'on' : 'off'}"><span></span></button>
+    </div>`;
+}
+
+function aiShareHtml() {
+  const share = aiShareNormalize(state.preferences.aiShare);
+  return `
+    <strong class="assistant-subtitle">Data the local AI tools may use</strong>
+    <p class="muted">Only switched-on categories are read by the 12 local generators. Everything stays on this phone either way — turning a category off removes it from generator inputs completely.</p>
+    ${AI_SHARE_KEYS.map((key) => toggleRowHtml(AI_SHARE_LABELS[key],
+      share[key] ? 'Used by local AI tools' : 'Not used by local AI tools',
+      share[key], `data-ai-share="${key}"`)).join('')}`;
+}
+
+function aiHistoryHtml() {
+  const history = aiHistoryNormalize(state.preferences.aiHistory);
+  return `
+    <div class="section-head">
+      <strong class="assistant-subtitle">Conversation history</strong>
+      ${history.length ? '<button type="button" class="btn-secondary" data-ai-history-clear="1">Clear history</button>' : ''}
+    </div>
+    <p class="muted">Saved on this phone only (last ${AI_HISTORY_MAX} messages, included in your backup export). Clear it any time.</p>
+    ${history.length ? `<div class="ai-history">${history.map((entry) => `
+      <div class="chat-row ${entry.role === 'user' ? 'is-user' : 'is-assistant'}">
+        ${entry.role === 'assistant' ? '<span class="chat-orb chat-orb-mini" aria-hidden="true"><span>IN</span></span>' : ''}
+        <div class="ai-history-main">
+          <p class="chat-bubble">${escapeHtml(entry.text)}</p>
+          <small class="muted">${escapeHtml(entry.at ? entry.at.slice(0, 10) : '')}${entry.featureId ? ` · ${escapeHtml(aiFeatureById(entry.featureId)?.label || entry.featureId)}` : ''}</small>
+          ${entry.role === 'assistant' ? `<button type="button" class="chip-btn" data-ai-history-save="${escapeHtml(entry.id)}">Save to Notes</button>` : ''}
+        </div>
+      </div>`).join('')}</div>`
+      : '<p class="muted">No AI conversation yet. Ask below — for example “plan my day”, “weak subject” or a topic name — and the real local reply will be saved here.</p>'}`;
+}
+
+function renderAiPanel() {
+  return `
+    <section class="card ai-panel" aria-label="INVICTUS AI assistant">
+      <div class="chat-head">
+        <span class="chat-orb" aria-hidden="true"><span>IN</span></span>
+        <div class="chat-head-main">
+          <h2 class="section-title">INVICTUS AI</h2>
+          <p class="muted chat-head-sub">Local study tools from your shared data. No cloud AI connected.</p>
+        </div>
+        <span class="type-chip chip-event">Local only</span>
+      </div>
+      <p class="muted ai-local-note">${escapeHtml(AI_NOT_CONNECTED_TEXT)}</p>
+      <p class="muted">${escapeHtml(AI_DEPENDENCY_TEXT)}</p>
+      <div class="assistant-bar">
+        <input class="input" id="aiPromptInput" maxlength="500"
+          placeholder="Ask INVICTUS… plan my day, weak subject, exam, a topic…"
+          aria-label="Ask INVICTUS AI (local)" value="${escapeHtml(aiPromptDraft)}" />
+        <button type="button" class="btn-primary" id="aiPromptSendBtn">Send</button>
+      </div>
+      <div class="chip-row" role="group" aria-label="Suggested AI prompts">
+        ${['Plan my day', 'Weak subject', 'Revision schedule', 'Exam preparation', 'My performance']
+          .map((prompt) => `<button type="button" class="filter-chip" data-ai-prompt="${escapeHtml(prompt)}">${escapeHtml(prompt)}</button>`).join('')}
+      </div>
+      ${aiHistoryHtml()}
+      ${aiShareHtml()}
+    </section>`;
+}
+
 // Step 17 — INVICTUS AI card + feature screens. Purple card from
 // HARI's photo; every feature is a labelled LOCAL generator over
 // HARI's saved data. No cloud AI is connected and no answer is faked.
@@ -3439,6 +3815,10 @@ function renderInvictusAiCard() {
         </button>`).join('')}
       </div>
       <p class="ai-card-note">${escapeHtml(AI_NOT_CONNECTED_TEXT)}</p>
+      <p class="ai-card-note">Using shared data: ${escapeHtml(AI_SHARE_KEYS
+        .filter((key) => aiShareNormalize(state.preferences.aiShare)[key])
+        .map((key) => AI_SHARE_LABELS[key]).join(', ') || 'none — switch categories on in AI')}.
+        Conversation history is saved on this phone; clear it in AI.</p>
     </section>`;
 }
 
@@ -3451,12 +3831,14 @@ function aiListHtml(items, emptyText) {
 function renderAiFeature() {
   const feature = aiFeatureById(aiFeatureId) || AI_FEATURES[0];
   const todayKey = plannerTodayKey();
+  // Step 21: generators only ever see shared categories.
+  const aiState = aiScopedState(state);
   let body = '';
   const saveBtn = (kind, label) =>
     `<button type="button" class="btn-primary" data-ai-save="${kind}">${label}</button>`;
 
   if (feature.id === 'study-assistant') {
-    const summary = aiStudyAssistant(state, todayKey);
+    const summary = aiStudyAssistant(aiState, todayKey);
     body = `
       <p class="muted">Your study overview from real saved data: ${summary.performance.overallPct === null ? 'no marks yet' : `${summary.performance.overallPct}% overall`} · ${summary.performance.tasksPending} pending · ${summary.performance.overdue} overdue · ${summary.performance.upcomingExams} upcoming exam${summary.performance.upcomingExams === 1 ? '' : 's'}.</p>
       ${summary.weakest ? `<p class="target-result">Focus first: <strong>${escapeHtml(summary.weakest.name)}</strong> — ${escapeHtml(summary.weakest.reasons.join(' · '))}</p>` : '<p class="muted">Add subjects and marks in Study and your focus subject will appear here.</p>'}
@@ -3464,7 +3846,7 @@ function renderAiFeature() {
       ${aiListHtml(summary.nextActions.map((title) => ({ title })), 'Nothing pending. Add a task, chapter or exam and your next actions will appear here.')}
       <div class="chip-row">${saveBtn('plan', 'Save study plan as note')}</div>`;
   } else if (feature.id === 'explain-topic') {
-    const template = aiExplainTemplate(state, aiTopicDraft);
+    const template = aiExplainTemplate(aiState, aiTopicDraft);
     body = `
       <p class="muted"><strong>AI not connected.</strong> INVICTUS will not invent an explanation. Type a topic and get a structured study template plus your related saved material; fill it from your textbook/class notes, or save it for a future connected AI.</p>
       <div class="form-row">
@@ -3485,7 +3867,7 @@ function renderAiFeature() {
         <div class="chip-row">${saveBtn('explain', 'Save template to Notes')}</div>`
         : '<p class="muted">Your template will appear here.</p>'}`;
   } else if (feature.id === 'notes-generator') {
-    const organised = aiNotesOrganiser(state);
+    const organised = aiNotesOrganiser(aiState);
     body = `
       <p class="muted">Local notes organiser: ${organised.total} notes · ${organised.pinned} pinned · ${organised.daily} daily · ${organised.unlinked} without a subject. It organises your own notes — it does not write fake notes for you.</p>
       ${aiListHtml(organised.bySubject.map((row) => ({
@@ -3500,7 +3882,7 @@ function renderAiFeature() {
       <div class="chip-row">${saveBtn('notes-index', 'Save notes index as note')}
         <button type="button" class="btn-secondary" data-home-tab="notes">Open Notes</button></div>`;
   } else if (feature.id === 'quiz-generator') {
-    const quiz = aiQuiz(state);
+    const quiz = aiQuiz(aiState);
     body = `
       <p class="muted">Local quiz generator from your own notes/chapters (${quiz.length} question${quiz.length === 1 ? '' : 's'}). Try each question before revealing the answer.</p>
       ${quiz.length ? quiz.map((question, index) => `
@@ -3518,7 +3900,7 @@ function renderAiFeature() {
         : '<p class="muted">No quiz material yet. Add notes like “Term: definition” or add subject chapters, then your quiz will generate from them.</p>'}
       ${quiz.length ? `<div class="chip-row">${saveBtn('quiz', 'Save quiz as note')}</div>` : ''}`;
   } else if (feature.id === 'homework-helper') {
-    const helper = aiHomeworkHelper(state, todayKey);
+    const helper = aiHomeworkHelper(aiState, todayKey);
     body = `
       <p class="muted">Local homework prioritiser + break-down steps. It helps you start and organise — it does not write your homework answers.</p>
       ${helper.length ? helper.map(({ item, reasons, steps }) => `
@@ -3530,7 +3912,7 @@ function renderAiFeature() {
         </article>`).join('')
         : '<p class="muted">No pending homework/tasks. Add real homework in Planner and it will be prioritised here.</p>'}`;
   } else if (feature.id === 'study-planner') {
-    const plan = aiStudyPlan(state, todayKey);
+    const plan = aiStudyPlan(aiState, todayKey);
     body = `
       <p class="muted">Local study plan for ${escapeHtml(plannerFormatDate(todayKey))}: ${plan.sessions.length} focus block${plan.sessions.length === 1 ? '' : 's'} · ${plan.totalMinutes} minutes total. Built from due work, weak subjects and exams.</p>
       ${aiListHtml(plan.sessions.map((session) => ({
@@ -3541,7 +3923,7 @@ function renderAiFeature() {
         <button type="button" class="btn-secondary" id="aiPlanTaskBtn">Add first block as task today</button>
         <button type="button" class="btn-secondary" data-home-tab="life">Open Focus timer</button></div>` : ''}`;
   } else if (feature.id === 'exam-preparation') {
-    const prep = aiExamPrep(state, todayKey);
+    const prep = aiExamPrep(aiState, todayKey);
     body = `
       <p class="muted">Exam checklists from your real saved exams, subject averages, chapters and pending work.</p>
       ${prep.length ? prep.map((exam) => `
@@ -3555,7 +3937,7 @@ function renderAiFeature() {
       <div class="chip-row"><button type="button" class="btn-secondary" data-ai-feature="flashcards">Make flashcards</button>
         <button type="button" class="btn-secondary" data-ai-feature="revision-assistant">Revision schedule</button></div>`;
   } else if (feature.id === 'performance-analysis') {
-    const perf = aiPerformance(state, todayKey);
+    const perf = aiPerformance(aiState, todayKey);
     body = `
       <div class="stats-grid profile-stats">
         <div class="stat-box"><p class="stat-label">Overall</p><p class="stat-value">${perf.overallPct === null ? '—' : `${perf.overallPct}%`}</p><p class="stat-sub">${perf.targetPct ? `Target ${perf.targetPct}%` : 'No target saved'}</p></div>
@@ -3572,7 +3954,7 @@ function renderAiFeature() {
       ${aiListHtml(perf.insights.map((title) => ({ title })), 'Add marks/tasks and insights will appear.')}
       <div class="chip-row"><button type="button" class="btn-secondary" data-home-tab="progress">Open Progress analytics</button></div>`;
   } else if (feature.id === 'weak-subject-detector') {
-    const weak = aiWeakSubjects(state);
+    const weak = aiWeakSubjects(aiState);
     body = `
       <p class="muted">Ranked by your real subject averages${weak.overallPct === null ? '' : ` against your ${weak.overallPct}% overall`}. Subjects with no marks are listed separately — never treated as 0%.</p>
       ${weak.weakest.length ? weak.weakest.map((row, index) => `
@@ -3584,7 +3966,7 @@ function renderAiFeature() {
       <div class="chip-row"><button type="button" class="btn-secondary" data-ai-feature="study-planner">Build study plan</button>
         <button type="button" class="btn-secondary" data-home-tab="academics">Open Study</button></div>`;
   } else if (feature.id === 'flashcards') {
-    const cards = aiFlashcards(state);
+    const cards = aiFlashcards(aiState);
     body = `
       <p class="muted">Local flashcards from your own notes (“Term: definition”), chapters and subject notes — ${cards.length} card${cards.length === 1 ? '' : 's'}. Guess first, then reveal.</p>
       ${cards.length ? cards.map((card) => `
@@ -3595,7 +3977,7 @@ function renderAiFeature() {
         : '<p class="muted">No flashcard material yet. Add a note with lines like “Mitochondria: powerhouse of the cell”, or add subject chapters.</p>'}
       ${cards.length ? `<div class="chip-row">${saveBtn('flashcards', 'Save flashcards as note')}</div>` : ''}`;
   } else if (feature.id === 'doubt-solver') {
-    const template = aiDoubtTemplate(state, aiDoubtDraft);
+    const template = aiDoubtTemplate(aiState, aiDoubtDraft);
     body = `
       <p class="muted"><strong>AI not connected.</strong> INVICTUS will not invent a solution. Write your doubt, work the steps, check related saved material, and save it to Notes to ask your teacher/friend — or a future connected AI — with your attempt.</p>
       <div class="form-row">
@@ -3615,7 +3997,7 @@ function renderAiFeature() {
         <div class="chip-row">${saveBtn('doubt', 'Save doubt to Notes')}</div>`
         : '<p class="muted">Your step-by-step doubt sheet will appear here.</p>'}`;
   } else if (feature.id === 'revision-assistant') {
-    const schedule = aiRevisionSchedule(state, todayKey);
+    const schedule = aiRevisionSchedule(aiState, todayKey);
     body = `
       <p class="muted">7-day local revision schedule from incomplete/tough chapters in your weakest subjects first — two 25-minute blocks a day.</p>
       ${aiListHtml(schedule.map((item) => ({
@@ -3634,7 +4016,10 @@ function renderAiFeature() {
         <button type="button" class="btn-secondary" data-home-tab="notes">‹ AI</button>
       </div>
       <p class="muted ai-local-note">${escapeHtml(AI_NOT_CONNECTED_TEXT)}</p>
+      <p class="muted">${escapeHtml(AI_DEPENDENCY_TEXT)}</p>
       ${body}
+      ${aiShareHtml()}
+      ${aiHistoryHtml()}
       <strong class="assistant-subtitle">All INVICTUS AI features</strong>
       <div class="ai-feature-grid ai-feature-grid-light">
         ${AI_FEATURES.map((item) => `
@@ -3752,9 +4137,65 @@ function bindEvents() {
     aiDoubtDraft = document.getElementById('aiDoubtInput')?.value || '';
     renderApp();
   };
+  // Step 21 AI prompt/history/share bindings.
+  const sendAiPrompt = (raw) => {
+    const query = String(raw || '').trim();
+    if (!query) { setAppStatus('Type a question first.', true); renderApp(); return; }
+    const reply = aiLocalReply(state, plannerTodayKey(), query);
+    aiPromptDraft = '';
+    if (reply.featureId) {
+      aiFeatureId = reply.featureId;
+      if (reply.featureId === 'explain-topic') aiTopicDraft = query;
+      activeTab = 'ai-feature';
+      activeSectionId = 'invictus-ai';
+    }
+    commit(aiHistoryAppend(state, [
+      { role: 'user', featureId: reply.featureId, text: query },
+      { role: 'assistant', featureId: reply.featureId, text: reply.text },
+    ]));
+  };
+  const aiPromptSendBtn = document.getElementById('aiPromptSendBtn');
+  if (aiPromptSendBtn) aiPromptSendBtn.onclick = () =>
+    sendAiPrompt(document.getElementById('aiPromptInput')?.value || '');
+  const aiPromptInput = document.getElementById('aiPromptInput');
+  if (aiPromptInput) {
+    aiPromptInput.oninput = () => { aiPromptDraft = aiPromptInput.value; };
+    aiPromptInput.onkeydown = (event) => {
+      if (event.key === 'Enter') sendAiPrompt(aiPromptInput.value);
+    };
+  }
+  document.querySelectorAll('[data-ai-prompt]').forEach((btn) => {
+    btn.onclick = () => sendAiPrompt(btn.dataset.aiPrompt);
+  });
+  document.querySelectorAll('[data-ai-share]').forEach((btn) => {
+    btn.onclick = () => {
+      const share = aiShareNormalize(state.preferences.aiShare);
+      const key = btn.dataset.aiShare;
+      commit({ ...state, preferences: { ...state.preferences,
+        aiShare: { ...share, [key]: !share[key] } } },
+        `${AI_SHARE_LABELS[key]} ${share[key] ? 'will no longer be used' : 'will now be used'} by local AI tools.`);
+    };
+  });
+  document.querySelectorAll('[data-ai-history-clear]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Clear the saved AI conversation history on this phone? Notes and other data stay.')) return;
+      commit(aiHistoryClear(state), 'AI conversation history cleared.');
+    };
+  });
+  document.querySelectorAll('[data-ai-history-save]').forEach((btn) => {
+    btn.onclick = () => {
+      const entry = aiHistoryNormalize(state.preferences.aiHistory)
+        .find((item) => item.id === btn.dataset.aiHistorySave);
+      if (!entry) return;
+      commit(addNote(state, {
+        title: `INVICTUS AI reply · ${entry.at ? entry.at.slice(0, 10) : 'saved'}`,
+        body: entry.text, tags: ['invictus-ai', 'local'],
+      }), 'AI reply saved to Notes.');
+    };
+  });
   const aiPlanTaskBtn = document.getElementById('aiPlanTaskBtn');
   if (aiPlanTaskBtn) aiPlanTaskBtn.onclick = () => {
-    const plan = aiStudyPlan(state, plannerTodayKey());
+    const plan = aiStudyPlan(aiScopedState(state), plannerTodayKey());
     if (!plan.sessions.length) return;
     commit(addPlannerTask(state, {
       title: plan.sessions[0].title, kind: 'task',
@@ -3769,31 +4210,31 @@ function bindEvents() {
       let title = ''; let bodyText = ''; let tags = ['invictus-ai', 'local'];
       if (kind === 'plan') {
         title = `Study plan · ${plannerFormatShortDate(todayKey)}`;
-        bodyText = aiStudyPlanText(aiStudyPlan(state, todayKey));
+        bodyText = aiStudyPlanText(aiStudyPlan(aiScopedState(state), todayKey));
       } else if (kind === 'notes-index') {
         title = `Notes index · ${plannerFormatShortDate(todayKey)}`;
-        bodyText = aiNotesIndexText(state, todayKey);
+        bodyText = aiNotesIndexText(aiScopedState(state), todayKey);
       } else if (kind === 'flashcards') {
         title = `Flashcards · ${plannerFormatShortDate(todayKey)}`;
-        bodyText = aiFlashcards(state)
+        bodyText = aiFlashcards(aiScopedState(state))
           .map((card) => `${card.front}: ${card.back}`).join('\n');
       } else if (kind === 'quiz') {
         title = `Quiz · ${plannerFormatShortDate(todayKey)}`;
-        bodyText = aiQuiz(state).map((question, index) =>
+        bodyText = aiQuiz(aiScopedState(state)).map((question, index) =>
           `Q${index + 1}. ${question.front}\nAnswer: ${question.back}`).join('\n\n');
       } else if (kind === 'revision') {
         title = `Revision schedule · ${plannerFormatShortDate(todayKey)}`;
-        bodyText = aiRevisionSchedule(state, todayKey)
+        bodyText = aiRevisionSchedule(aiScopedState(state), todayKey)
           .map((item) => `${item.dateKey} · ${item.minutes} min: ${item.title} (${item.reason})`)
           .join('\n');
       } else if (kind === 'explain') {
-        const template = aiExplainTemplate(state, aiTopicDraft);
+        const template = aiExplainTemplate(aiScopedState(state), aiTopicDraft);
         if (!template.topic) { setAppStatus('Type a topic first.', true); renderApp(); return; }
         title = `Explain: ${template.topic}`;
         bodyText = aiExplainNoteText(template);
         tags = ['doubt', 'explain'];
       } else if (kind === 'doubt') {
-        const template = aiDoubtTemplate(state, aiDoubtDraft);
+        const template = aiDoubtTemplate(aiScopedState(state), aiDoubtDraft);
         if (!template.question) { setAppStatus('Type your doubt first.', true); renderApp(); return; }
         title = `Doubt: ${template.question.slice(0, 80)}`;
         bodyText = aiDoubtNoteText(template);
@@ -3804,15 +4245,72 @@ function bindEvents() {
         renderApp();
         return;
       }
-      commit(addNote(state, { title, body: bodyText, tags }),
+      commit(aiHistoryAppend(addNote(state, { title, body: bodyText, tags }),
+        [{ role: 'assistant', featureId: aiFeatureId, text: `Saved to Notes: ${title}` }]),
         'Saved to Notes on this phone.');
     };
   });
+  document.querySelectorAll('#downloadProgressReportBtn, #downloadProgressReportBtn2')
+    .forEach((btn) => {
+      btn.onclick = () => {
+        const blob = new Blob([progressReportText(state, plannerTodayKey())],
+          { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `invictus-progress-report-${plannerTodayKey()}.txt`;
+        link.click();
+        URL.revokeObjectURL(url);
+      };
+    });
   const markAllReadBtn = document.getElementById('markAllReadBtn');
   if (markAllReadBtn) markAllReadBtn.onclick = () => commit({
     ...state,
     notifications: state.notifications.map((note) => ({ ...note, read: true })),
   }, 'All notifications marked read.');
+  document.querySelectorAll('[data-mark-read]').forEach((btn) => {
+    btn.onclick = () => commit({
+      ...state,
+      notifications: state.notifications.map((note) =>
+        note.id === btn.dataset.markRead ? { ...note, read: true } : note),
+    }, 'Notification marked read.');
+  });
+  const clearSavedNotifBtn = document.getElementById('clearSavedNotifBtn');
+  if (clearSavedNotifBtn) {
+    clearSavedNotifBtn.onclick = () => {
+      if (!window.confirm('Clear all saved notifications? Reminders from your records will still be computed.')) return;
+      commit({ ...state, notifications: [] }, 'Saved notifications cleared.');
+    };
+  }
+  document.querySelectorAll('[data-notif-open]').forEach((btn) => {
+    btn.onclick = () => {
+      const item = moreNotificationFeed(state, plannerTodayKey())
+        .find((entry) => entry.id === btn.dataset.notifOpen);
+      if (!item) { renderApp(); return; }
+      if (item.featureId) aiFeatureId = item.featureId;
+      activeTab = item.tab;
+      activeSectionId = navDefaultSectionId(item.tab);
+      pendingFocusId = item.focusId || '';
+      menuOpen = false;
+      onboardingOpen = false;
+      renderApp();
+    };
+  });
+  const requestNotifPermissionBtn =
+    document.getElementById('requestNotifPermissionBtn');
+  if (requestNotifPermissionBtn) {
+    requestNotifPermissionBtn.onclick = async () => {
+      try {
+        const result = await window.Notification.requestPermission();
+        setAppStatus(result === 'granted'
+          ? 'Browser permission granted. Background push is still not switched on — reminders show inside INVICTUS.'
+          : 'Browser permission was not granted. Reminders still show inside INVICTUS.');
+      } catch (error) {
+        setAppStatus(`Notification permission could not be asked: ${error.message}`, true);
+      }
+      renderApp();
+    };
+  }
   document.onkeydown = (event) => {
     if (event.key === 'Escape' && menuOpen) {
       menuOpen = false;
@@ -5120,7 +5618,13 @@ function bindEvents() {
       try {
         const nextState = updateProfileSettings(state, {
           name: document.getElementById('profNameInput').value,
-          classDivision: document.getElementById('profClassInput').value,
+          studentId: document.getElementById('profStudentIdInput').value,
+          rollNumber: document.getElementById('profRollInput').value,
+          className: document.getElementById('profClassNameInput').value,
+          division: document.getElementById('profDivisionInput').value,
+          profileGoal: document.getElementById('profGoalInput').value,
+          selectedSubjectIds: [...document.querySelectorAll('[data-prof-subject]:checked')]
+            .map((input) => input.dataset.profSubject),
           academicYear: document.getElementById('profYearInput').value,
           institution: document.getElementById('profInstitutionInput').value,
           educationSystem: document.getElementById('profBoardSelect').value,
@@ -5137,11 +5641,102 @@ function bindEvents() {
     };
   }
 
+  // Step 21 profile picture: validate, downscale to a tiny local
+  // thumbnail that fits the existing settings limit, then save.
+  const profilePhotoInput = document.getElementById('profilePhotoInput');
+  if (profilePhotoInput) {
+    profilePhotoInput.onchange = async (event) => {
+      const [file] = event.target.files || [];
+      event.target.value = '';
+      if (!file) return;
+      const fileError = profilePhotoFileError(file);
+      if (fileError) { setAppStatus(fileError, true); renderApp(); return; }
+      try {
+        const bitmap = typeof createImageBitmap === 'function'
+          ? await createImageBitmap(file)
+          : await new Promise((resolve, reject) => {
+              const img = new Image();
+              img.onload = () => resolve(img);
+              img.onerror = reject;
+              img.src = URL.createObjectURL(file);
+            });
+        const sourceW = bitmap.width; const sourceH = bitmap.height;
+        if (!sourceW || !sourceH) throw new Error('That image could not be read.');
+        let dataUrl = '';
+        for (const size of [256, 192, 160, 128, 96, 72]) {
+          const scale = Math.min(1, size / Math.max(sourceW, sourceH));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(sourceW * scale));
+          canvas.height = Math.max(1, Math.round(sourceH * scale));
+          canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          for (const quality of [0.82, 0.7, 0.58, 0.45]) {
+            dataUrl = canvas.toDataURL('image/jpeg', quality);
+            if (dataUrl.length <= PROFILE_PHOTO_MAX_DATA_URL_LENGTH) break;
+          }
+          if (dataUrl.length <= PROFILE_PHOTO_MAX_DATA_URL_LENGTH) break;
+        }
+        if (bitmap.close) bitmap.close();
+        if (!profilePhotoDataUrlValid(dataUrl)) {
+          throw new Error('That picture is too detailed to store safely as a thumbnail. Choose a simpler/smaller image.');
+        }
+        commit(updateProfileSettings(state, { photoDataUrl: dataUrl }),
+          'Profile picture saved on this device.');
+      } catch (error) {
+        setAppStatus(`Profile picture not saved: ${error.message}`, true);
+        renderApp();
+      }
+    };
+  }
+  const removeProfilePhotoBtn = document.getElementById('removeProfilePhotoBtn');
+  if (removeProfilePhotoBtn) {
+    removeProfilePhotoBtn.onclick = () => commit(
+      updateProfileSettings(state, { photoDataUrl: '' }),
+      'Profile picture removed.');
+  }
+  // Step 21 settings bindings.
+  document.querySelectorAll('[data-accent]').forEach((btn) => {
+    btn.onclick = () => commit({ ...state, preferences: {
+      ...state.preferences, accent: settingsNormalizeAccent(btn.dataset.accent),
+    } }, `Accent set to ${settingsAccentById(btn.dataset.accent).label}.`);
+  });
+  const languageSelect = document.getElementById('languageSelect');
+  if (languageSelect) {
+    languageSelect.onchange = () => commit({ ...state, preferences: {
+      ...state.preferences, language: settingsNormalizeLanguage(languageSelect.value),
+    } }, 'Language preference saved. Screens stay in English until translations are added.');
+  }
+  document.querySelectorAll('[data-notif-pref]').forEach((btn) => {
+    btn.onclick = () => {
+      const prefs = notificationPrefsNormalize(state.preferences.notificationPrefs);
+      const key = btn.dataset.notifPref;
+      const label = NOTIFICATION_CATEGORIES.find((item) => item.id === key)?.label || key;
+      commit({ ...state, preferences: { ...state.preferences,
+        notificationPrefs: { ...prefs, [key]: !prefs[key] } } },
+        `${label} reminders ${prefs[key] ? 'hidden' : 'shown'} in Notifications.`);
+    };
+  });
+  document.querySelectorAll('[data-scroll-to]').forEach((btn) => {
+    btn.onclick = () => {
+      const target = document.getElementById(btn.dataset.scrollTo);
+      if (target) { target.scrollIntoView({ block: 'start' }); target.focus({ preventScroll: true }); }
+    };
+  });
+  document.querySelectorAll('[data-open-grading]').forEach((btn) => {
+    btn.onclick = () => {
+      activeTab = 'academics';
+      activeSectionId = 'academics';
+      pendingFocusId = 'section-grading';
+      renderApp();
+    };
+  });
+  const replayWelcomeBtn2 = document.getElementById('replayWelcomeBtn2');
+  if (replayWelcomeBtn2) {
+    replayWelcomeBtn2.onclick = () => { openOnboarding(0); renderApp(); };
+  }
   const themeToggleBtn = document.getElementById('themeToggleBtn');
   if (themeToggleBtn) themeToggleBtn.onclick = () => commit(toggleDarkTheme(state));
 
-  const exportJsonBtn = document.getElementById('exportJsonBtn');
-  if (exportJsonBtn) {
+  document.querySelectorAll('[data-export-backup]').forEach((exportJsonBtn) => {
     exportJsonBtn.onclick = async () => {
       try {
         await exportBackupJson();
@@ -5151,7 +5746,7 @@ function bindEvents() {
       }
       renderApp();
     };
-  }
+  });
 
   const importJsonInput = document.getElementById('importJsonInput');
   if (importJsonInput) {

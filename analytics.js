@@ -418,3 +418,195 @@ function analyticsInsights(state, period, todayKey) {
   }
   return insights;
 }
+
+// ---- Step 21: Progress dashboard extras (real dated data only) ----
+
+// Per-subject chart rows + improvement delta between the first and
+// last month that has dated marks for that subject.
+function progressSubjectChart(state) {
+  return analyticsSubjectRows(state).map((row) => {
+    const subject = (state?.subjects || []).find((item) => item.id === row.id);
+    const byMonth = new Map();
+    (subject?.marks || []).forEach((mark) => {
+      const pct = calcAssessmentPercentage(mark);
+      const dateKey = getAssessmentDateKey(mark);
+      if (pct === null || !dateKey) return;
+      const month = dateKey.slice(0, 7);
+      if (!byMonth.has(month)) byMonth.set(month, []);
+      byMonth.get(month).push(pct);
+    });
+    const months = [...byMonth.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, values]) => ({
+        month,
+        average: Number((values.reduce((sum, v) => sum + v, 0) / values.length).toFixed(1)),
+        count: values.length,
+      }));
+    const delta = months.length >= 2
+      ? Number((months[months.length - 1].average - months[0].average).toFixed(1)) : null;
+    return { ...row, months, delta };
+  });
+}
+
+function progressImprovement(state) {
+  const intervals = buildAcademicIntervals(state?.subjects || [])
+    .filter((interval) => interval.key !== 'undated');
+  const overallDelta = intervals.length >= 2
+    ? Number((intervals[intervals.length - 1].average - intervals[0].average).toFixed(1))
+    : null;
+  const subjectDeltas = progressSubjectChart(state)
+    .filter((row) => row.delta !== null)
+    .sort((a, b) => b.delta - a.delta);
+  return {
+    intervals,
+    overallDelta,
+    first: intervals[0] || null,
+    last: intervals[intervals.length - 1] || null,
+    biggestGain: subjectDeltas[0] || null,
+    biggestDrop: subjectDeltas.length > 1
+      ? subjectDeltas[subjectDeltas.length - 1] : null,
+  };
+}
+
+// Study consistency over the last 28 days from dated focus sessions
+// and dated activity (same active-day definition as analytics).
+function progressStudyConsistency(state, todayKey) {
+  const start = plannerAddDays(todayKey, -27);
+  const range = { start, end: todayKey, elapsedEnd: todayKey };
+  const sessions = (state?.focusSessions || []).filter((session) =>
+    session.mode === 'focus' && plannerValidDateKey(session.date) &&
+    session.date >= start && session.date <= todayKey);
+  const focusDays = new Set(sessions
+    .filter((session) => Number(session.durationSeconds) >= 60)
+    .map((session) => session.date));
+  const minutes = Math.round(sessions.reduce((sum, session) =>
+    sum + (Number(session.durationSeconds) || 0), 0) / 60);
+  let streak = 0;
+  let cursor = focusDays.has(todayKey) ? todayKey : plannerAddDays(todayKey, -1);
+  while (focusDays.has(cursor)) { streak += 1; cursor = plannerAddDays(cursor, -1); }
+  const habitDays = new Set();
+  (state?.habits || []).forEach((habit) => (habit.checkIns || []).forEach((dateKey) => {
+    if (dateKey >= start && dateKey <= todayKey) habitDays.add(dateKey);
+  }));
+  return {
+    start, end: todayKey, days: 28,
+    focusDays: focusDays.size,
+    focusSessions: sessions.length,
+    focusMinutes: minutes,
+    focusStreak: streak,
+    activeDays: analyticsActivityDateKeys(state, range).size,
+    habitDays: habitDays.size,
+    consistencyPct: Math.round((focusDays.size / 28) * 100),
+  };
+}
+
+// Monthly attendance trend from dated records only. Baseline counters
+// (pre-dated-record totals) are never spread across months.
+function progressAttendanceTrend(state, limit = 12) {
+  const byMonth = new Map();
+  (state?.attendanceRecords || []).forEach((record) => {
+    if (!plannerValidDateKey(record?.date)) return;
+    const month = record.date.slice(0, 7);
+    if (!byMonth.has(month)) byMonth.set(month, { month, present: 0, absent: 0, cancelled: 0 });
+    const row = byMonth.get(month);
+    if (record.status === 'present') row.present += 1;
+    else if (record.status === 'absent') row.absent += 1;
+    else if (record.status === 'cancelled') row.cancelled += 1;
+  });
+  return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month))
+    .slice(-limit)
+    .map((row) => ({
+      ...row,
+      label: plannerMonthLabel(row.month),
+      pct: (row.present + row.absent)
+        ? Number(((row.present / (row.present + row.absent)) * 100).toFixed(1)) : null,
+    }));
+}
+
+function progressGoalRows(state, todayKey) {
+  return (state?.goals || []).map((goal) => {
+    const progress = typeof goalProgress === 'function'
+      ? goalProgress(goal, todayKey)
+      : { pct: Number(goal.target) > 0
+          ? Math.min(100, Math.round((Number(goal.current) || 0) / Number(goal.target) * 100)) : 0,
+          complete: Number(goal.target) > 0 && Number(goal.current) >= Number(goal.target),
+          dateLabel: '' };
+    return {
+      id: goal.id, title: goal.title,
+      current: Number(goal.current) || 0, target: Number(goal.target) || 0,
+      unit: goal.unit || '', pct: progress.pct,
+      complete: progress.complete, dateLabel: progress.dateLabel || '',
+    };
+  }).sort((a, b) => Number(a.complete) - Number(b.complete) || b.pct - a.pct);
+}
+
+// Monthly / yearly report rows from dated records only: completions,
+// marks average, attendance, focus minutes, notes. Periods with no
+// dated data are not invented — only real periods appear, plus the
+// current period so HARI can see it building.
+function progressPeriodReports(state, todayKey, kind = 'monthly') {
+  const keyOf = (dateKey) => kind === 'yearly' ? dateKey.slice(0, 4) : dateKey.slice(0, 7);
+  const rows = new Map();
+  const ensure = (key) => {
+    if (!rows.has(key)) rows.set(key, {
+      key, completions: 0, markPcts: [], present: 0, absent: 0,
+      focusMinutes: 0, notes: 0,
+    });
+    return rows.get(key);
+  };
+  ensure(keyOf(todayKey));
+  analyticsTasks(state).forEach((task) => {
+    const dateKey = analyticsCompletionDateKey(task);
+    if (dateKey) ensure(keyOf(dateKey)).completions += 1;
+  });
+  (state?.subjects || []).forEach((subject) => (subject.marks || []).forEach((mark) => {
+    const pct = calcAssessmentPercentage(mark);
+    const dateKey = getAssessmentDateKey(mark);
+    if (pct !== null && dateKey) ensure(keyOf(dateKey)).markPcts.push(pct);
+  }));
+  (state?.attendanceRecords || []).forEach((record) => {
+    if (!plannerValidDateKey(record?.date)) return;
+    if (record.status === 'present') ensure(keyOf(record.date)).present += 1;
+    else if (record.status === 'absent') ensure(keyOf(record.date)).absent += 1;
+  });
+  (state?.focusSessions || []).forEach((session) => {
+    if (session.mode === 'focus' && plannerValidDateKey(session.date)) {
+      ensure(keyOf(session.date)).focusMinutes +=
+        Math.round((Number(session.durationSeconds) || 0) / 60);
+    }
+  });
+  (state?.notes || []).forEach((note) => {
+    const dateKey = plannerValidDateKey(note?.date) ? note.date
+      : analyticsDateKeyFromDateTime(note?.createdAt);
+    if (dateKey) ensure(keyOf(dateKey)).notes += 1;
+  });
+  return [...rows.values()].sort((a, b) => b.key.localeCompare(a.key))
+    .slice(0, kind === 'yearly' ? 6 : 12)
+    .map((row) => ({
+      key: row.key,
+      label: kind === 'yearly' ? row.key : plannerMonthLabel(row.key),
+      completions: row.completions,
+      marksCount: row.markPcts.length,
+      marksAverage: row.markPcts.length
+        ? Number((row.markPcts.reduce((sum, v) => sum + v, 0) / row.markPcts.length).toFixed(1))
+        : null,
+      attendancePct: (row.present + row.absent)
+        ? Number(((row.present / (row.present + row.absent)) * 100).toFixed(1)) : null,
+      present: row.present, absent: row.absent,
+      focusMinutes: row.focusMinutes,
+      notes: row.notes,
+      isCurrent: row.key === keyOf(todayKey),
+    }));
+}
+
+function progressReportText(state, todayKey) {
+  const lines = [`INVICTUS Progress Report — ${todayKey}`,
+    'From dated saved records only. Undated items are not placed on guessed dates.', ''];
+  [['monthly', 'Monthly'], ['yearly', 'Yearly']].forEach(([kind, label]) => {
+    lines.push(`${label}:`);
+    progressPeriodReports(state, todayKey, kind).forEach((row) => {
+      lines.push(`- ${row.label}: ${row.completions} completed · marks ${row.marksAverage === null ? 'none dated' : `${row.marksAverage}% (${row.marksCount})`} · attendance ${row.attendancePct === null ? 'no dated records' : `${row.attendancePct}% (${row.present}/${row.present + row.absent})`} · focus ${row.focusMinutes} min · ${row.notes} notes`);
+    });
+    lines.push('');
+  });
+  return lines.join('\n');
+}

@@ -14,6 +14,14 @@ const DEFAULT_INVICTUS_DB = {
     // Step 11 profile fields. Empty on a clean setup; never invented.
     focusArea: '',
     bio: '',
+    // Step 21 extended profile (optional, migration-safe).
+    studentId: '',
+    className: '',
+    division: '',
+    rollNumber: '',
+    profileGoal: '',
+    selectedSubjectIds: [],
+    photoDataUrl: '',
     targetPercentage: 0,
   },
   preferences: {
@@ -23,6 +31,16 @@ const DEFAULT_INVICTUS_DB = {
     // real data are never forced into onboarding (see profile.js).
     onboardingCompleted: false,
     onboardingCompletedAt: null,
+    // Step 21 settings/AI/notification preferences (optional fields
+    // in the existing preferences record; no new store/version).
+    accent: 'violet',
+    language: 'en',
+    aiShare: { subjects: true, marks: true, attendance: true, tasks: true, notes: true },
+    aiHistory: [],
+    notificationPrefs: {
+      exams: true, homework: true, deadlines: true, timetable: true,
+      study: true, attendance: true, ai: true,
+    },
   },
   streakDays: 0,
   completedPomodoros: 0,
@@ -64,6 +82,11 @@ const INVICTUS_DB_NAME = 'invictus-db';
 // preferences onboardingCompleted/onboardingCompletedAt are optional
 // fields inside the existing settings records, normalised on
 // load/import so Step 1-10 data and schema 2/3/4 backups keep working.
+// Step 21 follows the same rule: extended profile fields, a small
+// profile-photo thumbnail, accent/language, AI share toggles, capped
+// AI history and notification category preferences are optional
+// fields in the existing profile/preferences records. Older data and
+// backups load with honest defaults; nothing is invented.
 const INVICTUS_DB_VERSION = 4;
 const INVICTUS_SCHEMA_VERSION = 4;
 const INVICTUS_DATA_STORES = [
@@ -137,6 +160,54 @@ function invictusValidDateString(value) {
 function invictusValidDateTime(value) {
   return typeof value === 'string' && value.length <= 100 &&
     !Number.isNaN(Date.parse(value));
+}
+
+// Step 21 optional-field sanitisers. Invalid optional values in an
+// import are rejected (errors), missing values default — so a corrupt
+// photo/history can never silently replace good data.
+function invictusSanitizeBoolMap(value, keys, path, errors) {
+  if (value === undefined) return Object.fromEntries(keys.map((key) => [key, true]));
+  if (!invictusIsObject(value)) {
+    errors.push(`${path} must be an object of on/off choices.`);
+    return Object.fromEntries(keys.map((key) => [key, true]));
+  }
+  const out = {};
+  for (const key of keys) {
+    if (value[key] === undefined) out[key] = true;
+    else if (typeof value[key] === 'boolean') out[key] = value[key];
+    else { errors.push(`${path}.${key} must be true or false.`); out[key] = true; }
+  }
+  return out;
+}
+
+function invictusSanitizeAiHistory(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    errors.push('preferences.aiHistory must be a list.');
+    return [];
+  }
+  const out = [];
+  value.forEach((entry, index) => {
+    if (!invictusIsObject(entry) || !['user', 'assistant'].includes(entry.role) ||
+        typeof entry.text !== 'string' || !entry.text.trim() ||
+        entry.text.length > 400) {
+      errors.push(`preferences.aiHistory[${index}] is not a valid saved message.`);
+      return;
+    }
+    out.push({
+      id: typeof entry.id === 'string' ? entry.id.slice(0, 100) : '',
+      at: typeof entry.at === 'string' ? entry.at.slice(0, 40) : '',
+      featureId: typeof entry.featureId === 'string' ? entry.featureId.slice(0, 60) : '',
+      role: entry.role,
+      text: entry.text.trim().slice(0, 400),
+    });
+  });
+  return out.slice(-30);
+}
+
+function invictusPhotoDataUrlValid(value) {
+  return typeof value === 'string' && value.length <= 9500 &&
+    /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
 }
 
 function invictusError(message, code = 'INVICTUS_DB_ERROR', details) {
@@ -260,6 +331,23 @@ function invictusValidateSettings(snapshot, errors) {
         errors.push(`Profile ${field} must be short text.`);
       }
     }
+    for (const field of ['studentId', 'className', 'division', 'rollNumber', 'profileGoal']) {
+      if (profile[field] !== undefined &&
+          (typeof profile[field] !== 'string' || profile[field].length > 300)) {
+        errors.push(`Profile ${field} must be short text.`);
+      }
+    }
+    if (profile.selectedSubjectIds !== undefined &&
+        (!Array.isArray(profile.selectedSubjectIds) ||
+         profile.selectedSubjectIds.length > 100 ||
+         profile.selectedSubjectIds.some((id) =>
+           typeof id !== 'string' || id.length > 100))) {
+      errors.push('Profile selectedSubjectIds must be a list of subject ids.');
+    }
+    if (profile.photoDataUrl !== undefined && profile.photoDataUrl !== '' &&
+        !invictusPhotoDataUrlValid(profile.photoDataUrl)) {
+      errors.push('Profile photoDataUrl must be a small PNG/JPEG/WebP thumbnail.');
+    }
     if (!invictusCleanString(profile.name)) errors.push('Profile name must not be empty.');
     if (!Number.isFinite(profile.targetPercentage) ||
         profile.targetPercentage < 0 || profile.targetPercentage > 100) {
@@ -290,6 +378,32 @@ function invictusValidateSettings(snapshot, errors) {
         preferences.onboardingCompletedAt !== null &&
         !invictusValidDateTime(preferences.onboardingCompletedAt)) {
       errors.push('Preference onboardingCompletedAt must be a date/time or not set.');
+    }
+    if (preferences.accent !== undefined &&
+        !['violet', 'royal', 'lavender', 'magenta', 'deep'].includes(preferences.accent)) {
+      errors.push('Preference accent is not a known purple accent.');
+    }
+    if (preferences.language !== undefined &&
+        !['en', 'hi', 'mr'].includes(preferences.language)) {
+      errors.push('Preference language is not a known language preference.');
+    }
+    for (const [field, keys] of [
+      ['aiShare', ['subjects', 'marks', 'attendance', 'tasks', 'notes']],
+      ['notificationPrefs', ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai']],
+    ]) {
+      if (preferences[field] !== undefined &&
+          (!invictusIsObject(preferences[field]) ||
+           keys.some((key) => preferences[field][key] !== undefined &&
+             typeof preferences[field][key] !== 'boolean'))) {
+        errors.push(`Preference ${field} must be on/off choices.`);
+      }
+    }
+    if (preferences.aiHistory !== undefined &&
+        (!Array.isArray(preferences.aiHistory) || preferences.aiHistory.length > 30 ||
+         preferences.aiHistory.some((entry) => !invictusIsObject(entry) ||
+           !['user', 'assistant'].includes(entry.role) ||
+           typeof entry.text !== 'string' || entry.text.length > 400))) {
+      errors.push('Preference aiHistory must be at most 30 short saved messages.');
     }
   }
 
@@ -844,6 +958,30 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     gradingSystem: invictusStrictString(profileInput, 'gradingSystem', 'profile', errors, { fallback: '' }),
     focusArea: invictusStrictString(profileInput, 'focusArea', 'profile', errors, { fallback: '' }),
     bio: invictusStrictString(profileInput, 'bio', 'profile', errors, { fallback: '' }),
+    studentId: invictusStrictString(profileInput, 'studentId', 'profile', errors, { fallback: '' }),
+    className: invictusStrictString(profileInput, 'className', 'profile', errors, { fallback: '' }),
+    division: invictusStrictString(profileInput, 'division', 'profile', errors, { fallback: '' }),
+    rollNumber: invictusStrictString(profileInput, 'rollNumber', 'profile', errors, { fallback: '' }),
+    profileGoal: invictusStrictString(profileInput, 'profileGoal', 'profile', errors, { fallback: '' }),
+    selectedSubjectIds: (() => {
+      const value = profileInput.selectedSubjectIds;
+      if (value === undefined) return [];
+      if (!Array.isArray(value) || value.length > 100 ||
+          value.some((id) => typeof id !== 'string' || id.length > 100)) {
+        errors.push('profile.selectedSubjectIds must be a list of subject ids.');
+        return [];
+      }
+      return [...new Set(value)];
+    })(),
+    photoDataUrl: (() => {
+      const value = profileInput.photoDataUrl;
+      if (value === undefined || value === '') return '';
+      if (!invictusPhotoDataUrlValid(value)) {
+        errors.push('profile.photoDataUrl must be a small PNG/JPEG/WebP thumbnail.');
+        return '';
+      }
+      return value;
+    })(),
     targetPercentage: invictusStrictNumber(profileInput, 'targetPercentage', 'profile', errors, {
       required: true, fallback: 0, min: 0, max: 100,
     }),
@@ -858,6 +996,21 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     onboardingCompleted: invictusStrictBoolean(
       preferencesInput, 'onboardingCompleted', 'preferences', errors, { fallback: false }),
     onboardingCompletedAt: preferencesInput.onboardingCompletedAt ?? null,
+    accent: ['violet', 'royal', 'lavender', 'magenta', 'deep']
+      .includes(preferencesInput.accent) ? preferencesInput.accent
+      : (preferencesInput.accent === undefined ? 'violet'
+        : (errors.push('preferences.accent is not a known purple accent.'), 'violet')),
+    language: ['en', 'hi', 'mr'].includes(preferencesInput.language)
+      ? preferencesInput.language
+      : (preferencesInput.language === undefined ? 'en'
+        : (errors.push('preferences.language is not a known language preference.'), 'en')),
+    aiShare: invictusSanitizeBoolMap(preferencesInput.aiShare,
+      ['subjects', 'marks', 'attendance', 'tasks', 'notes'],
+      'preferences.aiShare', errors),
+    aiHistory: invictusSanitizeAiHistory(preferencesInput.aiHistory, errors),
+    notificationPrefs: invictusSanitizeBoolMap(preferencesInput.notificationPrefs,
+      ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai'],
+      'preferences.notificationPrefs', errors),
   };
   if (preferences.onboardingCompletedAt !== null &&
       !invictusValidDateTime(preferences.onboardingCompletedAt)) {
@@ -1378,10 +1531,22 @@ function invictusSnapshotToLegacyState(snapshot) {
   });
 
   const state = {
-    profile: { focusArea: '', bio: '', ...invictusClone(settings.profile) },
+    profile: {
+      focusArea: '', bio: '', studentId: '', className: '', division: '',
+      rollNumber: '', profileGoal: '', selectedSubjectIds: [], photoDataUrl: '',
+      ...invictusClone(settings.profile),
+    },
     preferences: {
       onboardingCompleted: false,
       onboardingCompletedAt: null,
+      accent: 'violet',
+      language: 'en',
+      aiShare: { subjects: true, marks: true, attendance: true, tasks: true, notes: true },
+      aiHistory: [],
+      notificationPrefs: {
+        exams: true, homework: true, deadlines: true, timetable: true,
+        study: true, attendance: true, ai: true,
+      },
       ...invictusClone(settings.preferences),
     },
     streakDays: settings.progress.streakDays,
@@ -2225,13 +2390,17 @@ const InvictusDB = {
       current.snapshot.settings.map((setting) => [setting.id, setting.value]));
     const convertedSettings = Object.fromEntries(
       converted.snapshot.settings.map((setting) => [setting.id, setting.value]));
-    for (const field of ['focusArea', 'bio']) {
+    for (const field of ['focusArea', 'bio', 'studentId', 'className',
+      'division', 'rollNumber', 'profileGoal', 'selectedSubjectIds',
+      'photoDataUrl']) {
       if (!invictusHasOwn(state.profile || {}, field) &&
-          typeof currentSettings.profile?.[field] === 'string') {
-        convertedSettings.profile[field] = currentSettings.profile[field];
+          currentSettings.profile?.[field] !== undefined) {
+        convertedSettings.profile[field] =
+          invictusClone(currentSettings.profile[field]);
       }
     }
-    for (const field of ['onboardingCompleted', 'onboardingCompletedAt']) {
+    for (const field of ['onboardingCompleted', 'onboardingCompletedAt',
+      'accent', 'language', 'aiShare', 'aiHistory', 'notificationPrefs']) {
       if (!invictusHasOwn(state.preferences || {}, field) &&
           currentSettings.preferences?.[field] !== undefined) {
         convertedSettings.preferences[field] =

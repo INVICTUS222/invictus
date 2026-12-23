@@ -24,7 +24,39 @@ const PROFILE_TEXT_LIMITS = {
   gradingSystem: 120,
   focusArea: 120,
   bio: 300,
+  // Step 21 extended profile. All optional, empty until HARI types
+  // them; classDivision above stays as the legacy combined field.
+  studentId: 40,
+  className: 40,
+  division: 20,
+  rollNumber: 20,
+  profileGoal: 200,
 };
+
+// Step 21 profile picture: a small local thumbnail only. The input
+// file is type/size checked, then downscaled in the browser until
+// the stored data URL fits the existing 10,000-char settings limit,
+// so no schema/store change is needed and backups stay small.
+const PROFILE_PHOTO_MAX_INPUT_BYTES = 2 * 1024 * 1024;
+const PROFILE_PHOTO_MAX_DATA_URL_LENGTH = 9500;
+const PROFILE_PHOTO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+
+function profilePhotoDataUrlValid(value) {
+  return typeof value === 'string' && value.length <= PROFILE_PHOTO_MAX_DATA_URL_LENGTH &&
+    /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
+}
+
+function profilePhotoFileError(file) {
+  if (!file) return 'Choose a profile picture first.';
+  if (!PROFILE_PHOTO_TYPES.includes(file.type)) {
+    return 'Profile picture must be a PNG, JPEG or WebP image.';
+  }
+  if (!Number.isFinite(file.size) || file.size <= 0) return 'That image file looks empty.';
+  if (file.size > PROFILE_PHOTO_MAX_INPUT_BYTES) {
+    return 'Profile picture must be 2 MB or smaller. Choose a smaller image.';
+  }
+  return '';
+}
 
 // Fields that count toward the "profile setup" progress ring. Name is
 // always present on a clean setup, so it is not counted as progress.
@@ -78,6 +110,36 @@ function validateProfilePatch(currentProfile, patch) {
   // Fields added in Step 11 default to empty for older saved profiles.
   if (typeof profile.focusArea !== 'string') profile.focusArea = '';
   if (typeof profile.bio !== 'string') profile.bio = '';
+  // Step 21 fields default the same migration-safe way.
+  for (const key of ['studentId', 'className', 'division', 'rollNumber', 'profileGoal']) {
+    if (typeof profile[key] !== 'string') profile[key] = '';
+  }
+  if (!Array.isArray(profile.selectedSubjectIds)) profile.selectedSubjectIds = [];
+  if (typeof profile.photoDataUrl !== 'string') profile.photoDataUrl = '';
+  if (Object.prototype.hasOwnProperty.call(input, 'selectedSubjectIds')) {
+    if (!Array.isArray(input.selectedSubjectIds) ||
+        input.selectedSubjectIds.some((id) => typeof id !== 'string' || id.length > 100)) {
+      errors.push('Selected subjects must be chosen from your saved subjects.');
+    } else {
+      profile.selectedSubjectIds = [...new Set(input.selectedSubjectIds)].slice(0, 100);
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'photoDataUrl')) {
+    if (input.photoDataUrl === '' || input.photoDataUrl === null) {
+      profile.photoDataUrl = '';
+    } else if (!profilePhotoDataUrlValid(input.photoDataUrl)) {
+      errors.push('Profile picture could not be saved safely. Choose a smaller PNG, JPEG or WebP image.');
+    } else {
+      profile.photoDataUrl = input.photoDataUrl;
+    }
+  }
+  // Keep the legacy combined field in sync when the split fields are
+  // edited, so older screens/backups still read class + division.
+  if (Object.prototype.hasOwnProperty.call(input, 'className') ||
+      Object.prototype.hasOwnProperty.call(input, 'division')) {
+    profile.classDivision = [profile.className, profile.division]
+      .filter(Boolean).join(' ').slice(0, PROFILE_TEXT_LIMITS.classDivision);
+  }
 
   if (!profileCleanText(profile.name, PROFILE_TEXT_LIMITS.name)) {
     errors.push('Your name must not be empty.');
@@ -165,7 +227,25 @@ function profileHasUserData(state) {
   return PROFILE_SETUP_FIELDS.some((field) => (field.key === 'targetPercentage'
     ? Number(profile.targetPercentage) > 0
     : Boolean(profileCleanText(profile[field.key], 300)))) ||
-    Boolean(profileCleanBio(profile.bio));
+    Boolean(profileCleanBio(profile.bio)) ||
+    ['studentId', 'className', 'division', 'rollNumber', 'profileGoal']
+      .some((key) => Boolean(profileCleanText(profile[key], 300))) ||
+    (Array.isArray(profile.selectedSubjectIds) && profile.selectedSubjectIds.length > 0) ||
+    profilePhotoDataUrlValid(profile.photoDataUrl);
+}
+
+// Step 21 display helpers: split class/division first, legacy combined
+// field as fallback; selected subjects resolved against real subjects
+// only (deleted subject ids simply drop out, never invented).
+function profileClassDivisionLabel(profile) {
+  const split = [profile?.className, profile?.division].filter(Boolean).join(' · ');
+  return split || profile?.classDivision || '';
+}
+
+function profileSelectedSubjects(state) {
+  const ids = Array.isArray(state?.profile?.selectedSubjectIds)
+    ? state.profile.selectedSubjectIds : [];
+  return (state?.subjects || []).filter((subject) => ids.includes(subject.id));
 }
 
 function countNotifications(state) {

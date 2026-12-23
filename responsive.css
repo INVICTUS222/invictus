@@ -227,3 +227,15 @@ html, body { overflow-x: clip; }
   .home-stats { gap: var(--space-4); }
   .ob-hero { height: 300px; }
 }
+
+/* Step 21 small screens: profile details + settings rows never clip. */
+@media (max-width: 380px) {
+  .profile-detail-grid { grid-template-columns: 1fr; }
+  .toggle-row { gap: 10px; }
+  .accent-swatch { font-size: 12px; padding: 6px 9px; }
+  .ai-history-main { max-width: 94%; }
+}
+@media (min-width: 768px) {
+  .profile-detail-grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .ai-history { max-height: 520px; }
+}
