@@ -1500,3 +1500,17 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
   .menu-backdrop, .status-card { display: none !important; }
   .app-shell { padding: 0 !important; }
 }
+
+/* Step 28 subject combination */
+.combo-list{max-height:420px;overflow:auto;display:grid;gap:8px;margin:10px 0}
+.combo-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border,#3b2a5e);border-radius:14px;background:rgba(139,92,246,.06)}
+.combo-row.is-picked{border-color:#a78bfa;background:rgba(139,92,246,.18);box-shadow:0 0 0 1px rgba(167,139,250,.35)}
+.combo-pick{display:flex;gap:10px;align-items:center;flex:1;min-height:44px;cursor:pointer}
+.combo-pick input{width:22px;height:22px;accent-color:#8b5cf6}
+.combo-pick small,.combo-dash-main small{display:block;opacity:.75}
+.combo-type{max-width:150px}
+.combo-dash-row{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border,#3b2a5e)}
+.combo-dash-main{flex:1;text-align:left;background:none;border:0;color:inherit;min-height:44px;cursor:pointer}
+.combo-import-label{display:inline-flex;align-items:center;min-height:44px;cursor:pointer}
+.combo-guidance{margin-top:12px;padding:12px;border-radius:14px;background:rgba(139,92,246,.12)}
+@media (max-width:560px){.combo-row{align-items:flex-start}.combo-type{max-width:118px}}

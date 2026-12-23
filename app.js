@@ -98,6 +98,24 @@ let aiFeatureId = 'study-assistant';
 let aiTopicDraft = '';
 let aiDoubtDraft = '';
 let aiPromptDraft = ''; // Step 21 AI prompt box (history itself is saved)
+// Step 28 subject-combination wizard draft (session-only until Save).
+let comboDraft = null;
+let comboSearchQuery = '';
+let comboShowAllStreams = false;
+let comboShowRecommendations = false;
+function comboDraftFromState() {
+  const combo = state.preferences.subjectCombination || {};
+  const byId = new Map(state.subjects.map((s) => [s.id, s]));
+  return {
+    country: combo.country || 'India', board: combo.board || '',
+    institution: combo.institution || state.profile.institution || '',
+    level: combo.level || state.profile.className || '',
+    stream: combo.stream || '', academicYear: combo.academicYear || state.profile.academicYear || '',
+    picks: (combo.subjectIds || []).map((id) => byId.get(id)).filter(Boolean)
+      .map((s) => ({ name: s.name, category: s.category || '',
+        selectionType: s.selectionType || combo.types?.[s.id] || 'optional' })),
+  };
+}
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -470,6 +488,116 @@ function renderPerformanceGraph(points) {
     </svg>`;
 }
 
+// Step 28: subject combination wizard + personalised dashboard.
+function renderSubjectCombination() {
+  if (!comboDraft) comboDraft = comboDraftFromState();
+  const draft = comboDraft;
+  const picked = new Map(draft.picks.map((p) => [subjectNormalizeName(p.name), p]));
+  const catalogue = subjectFilterCatalogue({
+    stream: comboShowAllStreams ? '' : draft.stream, query: comboSearchQuery,
+  });
+  const rows = subjectDashboardRows(state, plannerTodayKey());
+  const combo = state.preferences.subjectCombination || {};
+  const opt = (value, current) =>
+    `<option value="${escapeHtml(value)}" ${value === current ? 'selected' : ''}>${escapeHtml(value)}</option>`;
+  return `
+    <section class="card combo-card" id="section-subject-combination" tabindex="-1" aria-label="My subject combination">
+      <div class="section-head"><h2 class="section-title">My Subject Combination</h2>
+      <span class="muted">${draft.picks.length} selected</span></div>
+      <p class="muted">Choose your country, board, school/college, class and stream, then pick compulsory, optional and elective subjects. The catalogue below is an <strong>unverified starting list</strong> — INVICTUS does not invent board rules. Check your official subject list; you can customise everything and add unlimited custom subjects.</p>
+      <div class="form-row">
+        <input class="input" id="comboCountry" placeholder="1. Country" aria-label="Country" value="${escapeHtml(draft.country)}" />
+        <select class="input select" id="comboBoard" aria-label="Education board">
+          <option value="">2. Select board…</option>${SUBJECT_BOARDS.map((b) => opt(b, draft.board)).join('')}
+        </select>
+      </div>
+      <div class="form-row">
+        <input class="input" id="comboInstitution" placeholder="3. School / college" aria-label="School or college" value="${escapeHtml(draft.institution)}" />
+        <select class="input select" id="comboLevel" aria-label="Class or level">
+          <option value="">4. Class / level…</option>${SUBJECT_LEVELS.map((l) => opt(l, draft.level)).join('')}
+        </select>
+      </div>
+      <div class="form-row">
+        <select class="input select" id="comboStream" aria-label="Stream">
+          <option value="">5. Select stream…</option>${SUBJECT_STREAMS.map((s) => opt(s, draft.stream)).join('')}
+        </select>
+        <input class="input" id="comboYear" placeholder="Academic year (e.g. 2026-27)" aria-label="Academic year" value="${escapeHtml(draft.academicYear)}" />
+      </div>
+      <div class="form-row">
+        <input class="input" id="comboSearch" placeholder="Search catalogue subjects…" aria-label="Search catalogue subjects" value="${escapeHtml(comboSearchQuery)}" />
+        <button type="button" class="btn-secondary" id="comboToggleAll">${comboShowAllStreams ? 'Show my stream + languages' : 'Show all streams'}</button>
+      </div>
+      <p class="muted">6–9. Tick subjects and choose compulsory / optional / elective. ${draft.stream && !comboShowAllStreams ? `Showing ${escapeHtml(draft.stream)} + Languages.` : 'Showing every stream.'}</p>
+      <div class="combo-list">
+        ${catalogue.filter((e) => comboShowAllStreams || !draft.stream ||
+            e.streams.includes(draft.stream) || e.category === 'Language')
+          .map((entry) => {
+            const pick = picked.get(subjectNormalizeName(entry.name));
+            return `<div class="combo-row ${pick ? 'is-picked' : ''}">
+              <label class="combo-pick"><input type="checkbox" data-combo-pick="${escapeHtml(entry.name)}" data-combo-category="${escapeHtml(entry.category)}" ${pick ? 'checked' : ''} />
+              <span><strong>${escapeHtml(entry.name)}</strong><small>${escapeHtml(entry.category)} · ${escapeHtml(entry.streams.join(', '))}</small></span></label>
+              <select class="input select combo-type" data-combo-type="${escapeHtml(entry.name)}" aria-label="Type for ${escapeHtml(entry.name)}" ${pick ? '' : 'disabled'}>
+                ${SUBJECT_SELECTION_TYPES.map((t) => opt(t, pick?.selectionType || 'optional')).join('')}
+              </select></div>`;
+          }).join('') || emptyStateHtml('No catalogue subjects match', 'Try another search, show all streams, or add a custom subject below.')}
+      </div>
+      ${draft.picks.filter((p) => !SUBJECT_CATALOGUE.some((e) =>
+          subjectNormalizeName(e.name) === subjectNormalizeName(p.name))).length ? `
+      <p class="muted">Your custom subjects in this combination:</p>
+      ${draft.picks.filter((p) => !SUBJECT_CATALOGUE.some((e) =>
+          subjectNormalizeName(e.name) === subjectNormalizeName(p.name)))
+        .map((p) => `<div class="combo-row is-picked"><span><strong>${escapeHtml(p.name)}</strong>
+          <small>Custom · ${escapeHtml(p.selectionType)}</small></span>
+          <button type="button" class="chip-btn" data-combo-remove-custom="${escapeHtml(p.name)}">Remove</button></div>`).join('')}` : ''}
+      <div class="form-row">
+        <input class="input" id="comboCustomName" placeholder="Add custom subject…" aria-label="Custom subject name" />
+        <select class="input select" id="comboCustomType" aria-label="Custom subject type">
+          ${SUBJECT_SELECTION_TYPES.map((t) => opt(t, 'optional')).join('')}
+        </select>
+        <button type="button" class="btn-secondary" id="comboAddCustom">Add custom</button>
+      </div>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="comboSave">10. Save my combination</button>
+        <button type="button" class="btn-secondary" id="comboRecommend">${comboShowRecommendations ? 'Hide guidance' : 'Explain my combination'}</button>
+        <button type="button" class="btn-secondary" id="comboExport">Export combination</button>
+        <label class="btn-secondary combo-import-label">Import combination
+          <input type="file" id="comboImport" accept="application/json,.json" hidden /></label>
+      </div>
+      <p class="muted">Saving never deletes marks, notes, attendance or history. A subject you remove from the combination is archived and can be restored.</p>
+      ${comboShowRecommendations ? `<div class="combo-guidance" role="status">
+        <strong>Local guidance (not cloud AI, not official rules)</strong>
+        ${subjectRecommendations(draft).map((n) => `<p class="muted">${escapeHtml(n)}</p>`).join('')}
+      </div>` : ''}
+      <details class="subject-details-edit">
+        <summary>New academic year / archive this year</summary>
+        <p class="muted">Archives the current combination subjects with full history preserved, then you can build the new year's combination above.</p>
+        <div class="form-row">
+          <input class="input" id="comboNewYear" placeholder="New academic year" aria-label="New academic year" />
+          <select class="input select" id="comboNewLevel" aria-label="New class or level">
+            <option value="">New class / level…</option>${SUBJECT_LEVELS.map((l) => opt(l, '')).join('')}
+          </select>
+          <button type="button" class="btn-secondary" id="comboArchiveYear">Archive year & start new</button>
+        </div>
+        ${(combo.history || []).length ? `<p class="muted">Archived combinations: ${(combo.history || []).map((h) =>
+          escapeHtml(`${h.academicYear || 'previous year'} · ${h.level || ''} · ${(h.subjectIds || []).length} subjects`)).join(' · ')}</p>` : ''}
+      </details>
+    </section>
+    <section class="card" aria-label="My subjects dashboard">
+      <div class="section-head"><h2 class="section-title">My Subjects</h2>
+      <span class="muted">${combo.subjectIds?.length ? `${escapeHtml(combo.level || '')} · ${escapeHtml(combo.stream || '')} · ${escapeHtml(combo.board || '')}` : 'Only your selected subjects'}</span></div>
+      ${rows.length ? rows.map((row) => `
+        <div class="combo-dash-row">
+          <button type="button" class="combo-dash-main" data-select-sub="${escapeHtml(row.subject.id)}">
+            <strong>${escapeHtml(row.subject.name)}</strong>
+            <small>${escapeHtml(row.subject.selectionType || 'optional')}${row.subject.code ? ` · ${escapeHtml(row.subject.code)}` : ''} · ${row.avg === null ? 'No marks yet' : `${escapeHtml(row.avg)}% avg`}${row.subject.targetMarks ? ` · target ${escapeHtml(row.subject.targetMarks)}` : ''}</small>
+            <small>Attendance ${row.attendancePct === null ? '—' : `${row.attendancePct}%`} · Homework pending ${row.homeworkPending} · Timetable ${row.timetableCount} · Exams ${row.upcomingExams} · Notes ${row.notesCount} · Revision chapters ${row.chaptersDone}/${row.chaptersTotal}</small>
+          </button>
+          <button type="button" class="chip-btn" data-combo-archive="${escapeHtml(row.subject.id)}">Archive</button>
+        </div>`).join('')
+        : emptyStateHtml('No subjects selected yet', 'Build your combination above and save it — your personalised dashboard will show only your subjects here.')}
+    </section>`;
+}
+
 function renderAcademics() {
   const query = subjectSearchQuery.trim().toLocaleLowerCase();
   const visibleSubjects = query
@@ -578,6 +706,8 @@ function renderAcademics() {
       <p class="muted">Resources are your own saved notes and subject notes — INVICTUS does not invent a library. Flashcards and revision are local tools built from your material.</p>
       ${weakRow ? `<p class="target-result">Needs attention: <strong>${escapeHtml(weakRow.name)}</strong> at ${escapeHtml(weakRow.averagePct)}%${weakRow.reasons.length ? ` — ${escapeHtml(weakRow.reasons.slice(1).join('; ') || weakRow.reasons[0])}` : ''}. <button type="button" class="text-link" data-ai-feature="weak-subject-detector">Why?</button></p>` : ''}
     </section>
+
+    ${typeof renderSubjectCombination === 'function' && typeof SUBJECT_CATALOGUE !== 'undefined' ? renderSubjectCombination() : ''}
 
     <section class="card academics-hero" aria-label="Academic performance">
       <div class="section-head">
@@ -715,7 +845,7 @@ function renderAcademics() {
         <p class="muted">Avg: <strong>${sub.marks.length ? `${subAvg}%` : 'No marks yet'}</strong>${calcWeightedSubjectAverage(sub) !== null ? ` · Weighted: <strong>${escapeHtml(calcWeightedSubjectAverage(sub))}%</strong>` : ''} · Syllabus: <strong>${syllPct}%</strong> · Attendance: <strong>${sub.total ? `${attPct}%` : 'No classes yet'}</strong>${sub.archived ? ' · <strong>Archived (history preserved)</strong>' : ''}</p>
         ${sub.description ? `<p class="muted">${escapeHtml(sub.description)}</p>` : ''}
         <details class="subject-details-edit">
-          <summary>Subject details (code, category, teacher, credits)</summary>
+          <summary>Subject details (code, category, stream, board, marks, teacher, credits)</summary>
           <div class="form-row">
             <input class="input" id="subCodeInput" placeholder="Code" aria-label="Subject code" value="${escapeHtml(sub.code || '')}" />
             <input class="input" id="subCategoryInput" placeholder="Category" aria-label="Subject category" value="${escapeHtml(sub.category || '')}" />
@@ -725,6 +855,29 @@ function renderAcademics() {
             <input class="input" id="subCreditsInput" type="number" min="0" max="30" step="any" placeholder="Credits" aria-label="Subject credits" value="${Number(sub.credits) > 0 ? escapeHtml(sub.credits) : ''}" />
           </div>
           <textarea class="textarea" id="subDescriptionInput" rows="2" placeholder="Description" aria-label="Subject description">${escapeHtml(sub.description || '')}</textarea>
+          <div class="form-row">
+            <input class="input" id="subStreamInput" placeholder="Stream" aria-label="Stream" value="${escapeHtml(sub.stream || '')}" />
+            <input class="input" id="subBoardInput" placeholder="Board" aria-label="Board" value="${escapeHtml(sub.board || '')}" />
+          </div>
+          <div class="form-row">
+            <input class="input" id="subClassYearInput" placeholder="Class / Year" aria-label="Class or year" value="${escapeHtml(sub.classYear || '')}" />
+            <input class="input" id="subSemesterInput" placeholder="Semester" aria-label="Semester" value="${escapeHtml(sub.semester || '')}" />
+          </div>
+          <div class="form-row">
+            <input class="input" id="subMaxMarksInput" type="number" min="0" step="any" placeholder="Maximum marks" aria-label="Maximum marks" value="${sub.maxMarks ?? ''}" />
+            <input class="input" id="subPassMarksInput" type="number" min="0" step="any" placeholder="Passing marks" aria-label="Passing marks" value="${sub.passMarks ?? ''}" />
+            <input class="input" id="subTargetMarksInput" type="number" min="0" step="any" placeholder="Target marks" aria-label="Target marks" value="${sub.targetMarks ?? ''}" />
+          </div>
+          <div class="form-row">
+            <select class="input select" id="subExamTypeInput" aria-label="Exam type">
+              <option value="">Exam type…</option>
+              ${(typeof SUBJECT_EXAM_TYPES!=='undefined'?SUBJECT_EXAM_TYPES:['Theory','Practical','Other']).map((t) => `<option value="${escapeHtml(t)}" ${sub.examType === t ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}
+            </select>
+            <select class="input select" id="subSelectionTypeInput" aria-label="Compulsory optional or elective">
+              ${(typeof SUBJECT_SELECTION_TYPES!=='undefined'?SUBJECT_SELECTION_TYPES:['compulsory','optional','elective']).map((t) => `<option value="${t}" ${(sub.selectionType || 'optional') === t ? 'selected' : ''}>${t}</option>`).join('')}
+            </select>
+          </div>
+          <textarea class="textarea" id="subNoteInput" rows="2" placeholder="Custom notes" aria-label="Custom notes">${escapeHtml(sub.note || '')}</textarea>
           <div class="chip-row">
             <button type="button" class="btn-primary" id="saveSubjectDetailsBtn">Save details</button>
             <button type="button" class="btn-secondary" id="shareMarksBtn">Share marks</button>
@@ -4733,6 +4886,139 @@ function bindEvents() {
     };
   }
 
+  // Step 28 subject-combination wizard handlers.
+  const comboSyncDraft = () => {
+    if (!comboDraft) comboDraft = comboDraftFromState();
+    const get = (id) => document.getElementById(id)?.value ?? comboDraft[id.replace('combo', '').toLowerCase()] ?? '';
+    comboDraft.country = document.getElementById('comboCountry')?.value ?? comboDraft.country;
+    comboDraft.board = document.getElementById('comboBoard')?.value ?? comboDraft.board;
+    comboDraft.institution = document.getElementById('comboInstitution')?.value ?? comboDraft.institution;
+    comboDraft.level = document.getElementById('comboLevel')?.value ?? comboDraft.level;
+    comboDraft.stream = document.getElementById('comboStream')?.value ?? comboDraft.stream;
+    comboDraft.academicYear = document.getElementById('comboYear')?.value ?? comboDraft.academicYear;
+    return comboDraft;
+  };
+  ['comboCountry', 'comboBoard', 'comboInstitution', 'comboLevel', 'comboStream', 'comboYear']
+    .forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.onchange = () => { comboSyncDraft(); renderApp(); };
+    });
+  const comboSearchEl = document.getElementById('comboSearch');
+  if (comboSearchEl) comboSearchEl.oninput = (e) => {
+    comboSyncDraft(); comboSearchQuery = e.target.value;
+    const q = subjectNormalizeName(comboSearchQuery);
+    document.querySelectorAll('[data-combo-pick]').forEach((box) => {
+      box.closest('.combo-row').style.display =
+        !q || subjectNormalizeName(box.dataset.comboPick).includes(q) ? '' : 'none';
+    });
+  };
+  const comboToggleAll = document.getElementById('comboToggleAll');
+  if (comboToggleAll) comboToggleAll.onclick = () => {
+    comboSyncDraft(); comboShowAllStreams = !comboShowAllStreams; renderApp();
+  };
+  document.querySelectorAll('[data-combo-pick]').forEach((box) => {
+    box.onchange = () => {
+      comboSyncDraft();
+      const name = box.dataset.comboPick;
+      if (box.checked) {
+        if (!comboDraft.picks.some((p) => subjectNormalizeName(p.name) === subjectNormalizeName(name))) {
+          comboDraft.picks.push({ name, category: box.dataset.comboCategory || '', selectionType: 'optional' });
+        }
+      } else {
+        comboDraft.picks = comboDraft.picks.filter(
+          (p) => subjectNormalizeName(p.name) !== subjectNormalizeName(name));
+      }
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-combo-type]').forEach((sel) => {
+    sel.onchange = () => {
+      comboSyncDraft();
+      const pick = comboDraft.picks.find(
+        (p) => subjectNormalizeName(p.name) === subjectNormalizeName(sel.dataset.comboType));
+      if (pick) pick.selectionType = sel.value;
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-combo-remove-custom]').forEach((btn) => {
+    btn.onclick = () => {
+      comboSyncDraft();
+      comboDraft.picks = comboDraft.picks.filter(
+        (p) => subjectNormalizeName(p.name) !== subjectNormalizeName(btn.dataset.comboRemoveCustom));
+      renderApp();
+    };
+  });
+  const comboAddCustom = document.getElementById('comboAddCustom');
+  if (comboAddCustom) comboAddCustom.onclick = () => {
+    comboSyncDraft();
+    const name = document.getElementById('comboCustomName').value.trim();
+    if (!name) { setAppStatus('Type the custom subject name first.', true); renderApp(); return; }
+    if (comboDraft.picks.some((p) => subjectNormalizeName(p.name) === subjectNormalizeName(name))) {
+      setAppStatus(`"${name}" is already in your combination.`, true); renderApp(); return;
+    }
+    comboDraft.picks.push({ name, category: 'Custom',
+      selectionType: document.getElementById('comboCustomType').value });
+    setAppStatus(`Custom subject "${name}" added — tap Save my combination to keep it.`);
+    renderApp();
+  };
+  const comboSave = document.getElementById('comboSave');
+  if (comboSave) comboSave.onclick = () => {
+    comboSyncDraft();
+    const result = subjectApplyCombination(state, comboDraft,
+      () => `subject-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+    if (result.errors.length) {
+      setAppStatus(result.errors.join(' '), true); renderApp(); return;
+    }
+    comboDraft = null;
+    commit(result.state,
+      `Subject combination saved: ${result.subjectIds.length} subjects.` +
+      (result.archivedCount ? ` ${result.archivedCount} removed subject(s) archived with history preserved.` : ''));
+  };
+  const comboRecommend = document.getElementById('comboRecommend');
+  if (comboRecommend) comboRecommend.onclick = () => {
+    comboSyncDraft(); comboShowRecommendations = !comboShowRecommendations; renderApp();
+  };
+  const comboExport = document.getElementById('comboExport');
+  if (comboExport) comboExport.onclick = async () => {
+    const text = JSON.stringify(subjectCombinationExport(state), null, 2);
+    const message = await shareText('INVICTUS subject combination', text,
+      'invictus-subject-combination.json');
+    if (message) { setAppStatus(message); renderApp(); }
+  };
+  const comboImport = document.getElementById('comboImport');
+  if (comboImport) comboImport.onchange = async () => {
+    const file = comboImport.files?.[0];
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      setAppStatus('That combination file is too large (max 1 MB).', true); renderApp(); return;
+    }
+    const parsed = subjectParseCombinationImport(await file.text());
+    if (parsed.errors.length) {
+      setAppStatus(parsed.errors.join(' '), true); renderApp(); return;
+    }
+    comboDraft = parsed.draft;
+    setAppStatus('Combination imported into the wizard. Review it, then tap Save my combination.');
+    renderApp();
+  };
+  const comboArchiveYear = document.getElementById('comboArchiveYear');
+  if (comboArchiveYear) comboArchiveYear.onclick = () => {
+    const year = document.getElementById('comboNewYear').value.trim();
+    const level = document.getElementById('comboNewLevel').value;
+    if (!window.confirm('Archive this academic year? Subjects and all history stay saved; you can restore any subject.')) return;
+    const result = subjectArchiveYear(state, { academicYear: year, level });
+    comboDraft = null;
+    commit(result.state,
+      `Academic year archived: ${result.archivedCount} subject(s) preserved. Build the new combination above.`);
+  };
+  document.querySelectorAll('[data-combo-archive]').forEach((btn) => {
+    btn.onclick = () => {
+      const subject = state.subjects.find((s) => s.id === btn.dataset.comboArchive);
+      if (!subject || !window.confirm(`Archive ${subject.name}? History is preserved.`)) return;
+      commit(setSubjectArchived(state, subject.id, true),
+        `${subject.name} archived. Its history is preserved.`);
+    };
+  });
+
   const addSubBtn = document.getElementById('addSubjectBtn');
   if (addSubBtn) {
     addSubBtn.onclick = async () => {
@@ -4792,13 +5078,30 @@ function bindEvents() {
   }
   const saveSubjectDetailsBtn = document.getElementById('saveSubjectDetailsBtn');
   if (saveSubjectDetailsBtn) {
-    saveSubjectDetailsBtn.onclick = () => commit(updateSubjectDetails(state, selectedSubjectId, {
+    saveSubjectDetailsBtn.onclick = () => {
+      const maxV = Number(document.getElementById('subMaxMarksInput').value);
+      const passV = document.getElementById('subPassMarksInput').value;
+      if (passV !== '' && maxV > 0 && Number(passV) > maxV) {
+        setAppStatus('Passing marks cannot be more than maximum marks.', true); renderApp(); return;
+      }
+      commit(updateSubjectDetails(state, selectedSubjectId, {
       code: document.getElementById('subCodeInput').value,
       category: document.getElementById('subCategoryInput').value,
       teacher: document.getElementById('subTeacherInput').value,
       credits: document.getElementById('subCreditsInput').value,
       description: document.getElementById('subDescriptionInput').value,
-    }), 'Subject details saved.');
+      stream: document.getElementById('subStreamInput').value,
+      board: document.getElementById('subBoardInput').value,
+      classYear: document.getElementById('subClassYearInput').value,
+      semester: document.getElementById('subSemesterInput').value,
+      maxMarks: document.getElementById('subMaxMarksInput').value,
+      passMarks: document.getElementById('subPassMarksInput').value,
+      targetMarks: document.getElementById('subTargetMarksInput').value,
+      examType: document.getElementById('subExamTypeInput').value,
+      selectionType: document.getElementById('subSelectionTypeInput').value,
+      note: document.getElementById('subNoteInput').value,
+      }), 'Subject details saved.');
+    };
   }
   const shareMarksBtn = document.getElementById('shareMarksBtn');
   if (shareMarksBtn) {

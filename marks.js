@@ -81,6 +81,23 @@ function updateSubjectDetails(db, subjectId, patch = {}) {
     code: clean(patch.code, 30), category: clean(patch.category, 60),
     teacher: clean(patch.teacher, 80), description: clean(patch.description, 500),
     credits: Number(patch.credits) > 0 ? Math.min(30, Number(patch.credits)) : 0,
+    // Step 28 fields (only overwritten when the form sends them).
+    ...(patch.stream !== undefined ? { stream: clean(patch.stream, 80) } : {}),
+    ...(patch.board !== undefined ? { board: clean(patch.board, 120) } : {}),
+    ...(patch.classYear !== undefined ? { classYear: clean(patch.classYear, 80) } : {}),
+    ...(patch.semester !== undefined ? { semester: clean(patch.semester, 40) } : {}),
+    ...(patch.examType !== undefined ? { examType: clean(patch.examType, 60) } : {}),
+    ...(patch.note !== undefined ? { note: clean(patch.note, 1000) } : {}),
+    ...(patch.selectionType !== undefined &&
+      ['compulsory', 'optional', 'elective'].includes(patch.selectionType)
+      ? { selectionType: patch.selectionType } : {}),
+    ...(patch.maxMarks !== undefined
+      ? { maxMarks: Number(patch.maxMarks) > 0 ? Math.min(100000, Number(patch.maxMarks)) : null } : {}),
+    ...(patch.passMarks !== undefined
+      ? { passMarks: patch.passMarks !== '' && Number(patch.passMarks) >= 0
+          ? Math.min(100000, Number(patch.passMarks)) : null } : {}),
+    ...(patch.targetMarks !== undefined
+      ? { targetMarks: Number(patch.targetMarks) > 0 ? Math.min(100000, Number(patch.targetMarks)) : null } : {}),
   }) };
 }
 // Archiving never deletes marks/chapters/attendance/tasks: the subject

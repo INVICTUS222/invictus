@@ -433,6 +433,21 @@ function invictusValidateSettings(snapshot, errors) {
            typeof entry.text !== 'string' || entry.text.length > 400))) {
       errors.push('Preference aiHistory must be at most 30 short saved messages.');
     }
+    // Step 28: subject combination (optional; older data has none).
+    if (preferences.subjectCombination !== undefined) {
+      const combo = preferences.subjectCombination;
+      if (!invictusIsObject(combo) ||
+          ['country', 'board', 'institution', 'level', 'stream', 'academicYear']
+            .some((f) => combo[f] !== undefined &&
+              (typeof combo[f] !== 'string' || combo[f].length > 300)) ||
+          (combo.subjectIds !== undefined &&
+            (!Array.isArray(combo.subjectIds) || combo.subjectIds.length > 200 ||
+             combo.subjectIds.some((id) => typeof id !== 'string' || id.length > 100))) ||
+          (combo.history !== undefined &&
+            (!Array.isArray(combo.history) || combo.history.length > 20))) {
+        errors.push('Preference subjectCombination is invalid.');
+      }
+    }
   }
 
   const progress = byId.get('progress').value;
@@ -517,6 +532,27 @@ function invictusValidateSnapshot(snapshot) {
     if (subject.credits !== undefined &&
         (!Number.isFinite(subject.credits) || subject.credits < 0 || subject.credits > 30)) {
       errors.push(`Subject "${name || subject.id}" credits must be 0-30.`);
+    }
+    // Step 28 subject-combination fields (all optional).
+    for (const field of ['stream', 'board', 'classYear', 'semester', 'examType', 'academicYear']) {
+      if (subject[field] !== undefined &&
+          (typeof subject[field] !== 'string' || subject[field].length > 300)) {
+        errors.push(`Subject "${name || subject.id}" ${field} must be short text.`);
+      }
+    }
+    if (subject.selectionType !== undefined &&
+        !['compulsory', 'optional', 'elective'].includes(subject.selectionType)) {
+      errors.push(`Subject "${name || subject.id}" selectionType is invalid.`);
+    }
+    for (const field of ['maxMarks', 'passMarks', 'targetMarks']) {
+      if (subject[field] !== undefined && subject[field] !== null &&
+          (!Number.isFinite(subject[field]) || subject[field] < 0 || subject[field] > 100000)) {
+        errors.push(`Subject "${name || subject.id}" ${field} must be 0-100000.`);
+      }
+    }
+    if (Number.isFinite(subject.maxMarks) && Number.isFinite(subject.passMarks) &&
+        subject.passMarks > subject.maxMarks) {
+      errors.push(`Subject "${name || subject.id}" passing marks cannot exceed maximum marks.`);
     }
     if (subject.attendanceBaselineAttended > subject.attendanceBaselineTotal) {
       errors.push(`Subject "${name || subject.id}" attended more baseline classes than were held.`);
