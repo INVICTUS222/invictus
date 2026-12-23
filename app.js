@@ -61,6 +61,7 @@ let databaseRevision = 0;
 let appStatusMessage = '';
 let appStatusIsError = false;
 let appCommitQueue = Promise.resolve();
+let appCommitGeneration = 0; // Step 27: invalidates queued commits after a failed save
 let pendingExternalReload = false;
 let recoveryInfo = null;
 let startupError = null;
@@ -120,7 +121,8 @@ async function shareText(title, text, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url; link.download = filename; link.click();
-  URL.revokeObjectURL(url);
+  // Step 27: delay revocation so slower browsers can start the download.
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
   return 'Share sheet not available here, so a text file was downloaded instead.';
 }
 
@@ -140,7 +142,7 @@ function setAppStatus(message, isError = false) {
 function renderStatus() {
   if (!appStatusMessage && !pendingExternalReload) return '';
   return `
-    <div class="card" role="${appStatusIsError ? 'alert' : 'status'}">
+    <div class="card status-card" role="${appStatusIsError ? 'alert' : 'status'}">
       <p class="muted">${escapeHtml(appStatusMessage)}</p>
       ${pendingExternalReload
         ? '<button type="button" class="btn-secondary" id="reloadExternalBtn">Reload latest data</button>'
@@ -154,10 +156,19 @@ function queueAppOperation(operation) {
   return run;
 }
 
-function commit(nextState, successMessage = '') {
+function appIsTyping() {
+  const el = document.activeElement;
+  return Boolean(el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+}
+
+function commit(nextState, successMessage = '', options = {}) {
+  const generation = appCommitGeneration;
   state = nextState;
-  renderApp();
+  if (!options.skipRender) renderApp();
   return queueAppOperation(async () => {
+    // Step 27: a queued commit built on a failed earlier save must not
+    // resurrect that failed state in IndexedDB after the UI reverted.
+    if (generation !== appCommitGeneration) return null;
     try {
       const result = await InvictusDB.saveState(nextState, {
         expectedRevision: databaseRevision,
@@ -169,9 +180,11 @@ function commit(nextState, successMessage = '') {
       if (state === nextState) state = result.state;
       if (successMessage) setAppStatus(successMessage);
       else if (appStatusIsError) setAppStatus('');
-      renderApp();
+      // Step 27: never wipe in-progress typing with the post-save render.
+      if (!options.skipRender && !appIsTyping()) renderApp();
       return result;
     } catch (error) {
+      appCommitGeneration += 1;
       state = confirmedState;
       if (selectedSubjectId &&
           !state.subjects.some((subject) => subject.id === selectedSubjectId)) {
@@ -200,7 +213,7 @@ function performDbOperation(operation, successMessage = '') {
       }
       if (successMessage) setAppStatus(successMessage);
       else if (appStatusIsError) setAppStatus('');
-      renderApp();
+      if (!appIsTyping()) renderApp();
       return result;
     } catch (error) {
       setAppStatus(`Could not save: ${error.message}`, true);
@@ -213,6 +226,11 @@ function performDbOperation(operation, successMessage = '') {
 function applyTheme() {
   if (!state) return;
   document.body.classList.toggle('invictus-light', !state.preferences.darkMode);
+  // Step 27: native controls/status bar follow the chosen theme.
+  document.documentElement.style.colorScheme =
+    state.preferences.darkMode ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', state.preferences.darkMode ? '#0b0714' : '#f3efff');
   // Step 21: purple accent customisation + saved language preference.
   document.body.dataset.accent = settingsNormalizeAccent(state.preferences.accent);
   document.documentElement.lang = settingsNormalizeLanguage(state.preferences.language);
@@ -2692,7 +2710,9 @@ function lifeTimerFinish(status) {
     : finishedMode === 'focus'
       ? 'Partial focus session saved. No XP for a partial session.'
       : 'Break finished. Ready for your next focus session.';
-  commit(recordFocusSession(state, session), message);
+  // Step 27: finishing on another tab must not wipe typing there.
+  commit(recordFocusSession(state, session), message,
+    { skipRender: activeTab !== 'life' });
   lifeTimerFinishing = false;
 }
 
@@ -3085,7 +3105,11 @@ async function handleAccountSubmit(event) {
       });
       accountUser = result.user;
       setAccountMessage(result.warning ||
-        `Account created and signed in as ${result.user.email}. Your local data stays on this device.`,
+        `Account created and signed in as ${result.user.email}. ` +
+        (result.verificationSent
+          ? 'A verification email was sent — please verify your address. '
+          : '') +
+        'Your local data stays on this device.',
         Boolean(result.warning));
     } else if (mode === 'forgot') {
       await InvictusAuth.resetPassword({ email: check.email });
@@ -3467,12 +3491,34 @@ async function handleImportFile(file) {
       renderApp();
       return;
     }
+    // Step 27: verify checksum/counts when present and disclose whose
+    // backup this is (profile, backend URL, AI sharing) before replacing.
+    const integrity = await InvictusDB.verifyImportIntegrity(data);
+    if (!integrity.ok) {
+      setAppStatus(
+        `Import rejected. Existing data was not changed. ${integrity.errors.join(' ')}`,
+        true
+      );
+      renderApp();
+      return;
+    }
+    const summary = preview.summary || {};
+    const summaryText = [
+      summary.profileName ? `Profile: ${summary.profileName}` : '',
+      summary.studentId ? `Student ID: ${summary.studentId}` : '',
+      summary.exportedAt ? `Exported: ${summary.exportedAt}` : '',
+      summary.aiBackendUrl ? `AI backend URL in backup: ${summary.aiBackendUrl}` : '',
+      summary.aiShare ? `AI sharing in backup: ${summary.aiShare}` : '',
+      integrity.present ? 'Checksum verified.' : 'No checksum in this file.',
+    ].filter(Boolean).join('\n');
     const warningText = preview.warnings.length
       ? `\n\nWarnings:\n${preview.warnings.join('\n')}`
       : '';
     const confirmed = window.confirm(
-      `Import this ${preview.format} backup?\n\n${countsSummary(preview.counts)}${warningText}\n\n` +
-      'Current data will be replaced only after a rollback copy is saved.'
+      `Import this ${preview.format} backup?\n\n${countsSummary(preview.counts)}` +
+      `${summaryText ? `\n\n${summaryText}` : ''}${warningText}\n\n` +
+      'Current data will be replaced only after a rollback copy is saved. ' +
+      'Backups contain personal data in plain text — only import a file you trust.'
     );
     if (!confirmed) {
       setAppStatus('Import cancelled. Existing data was not changed.');
@@ -3581,6 +3627,9 @@ function openMenuSection(section) {
   onboardingOpen = false;
   stopVoiceInput();
   if (section.plannerFilter) plannerFilter = section.plannerFilter;
+  // Step 27: calendar deep links must open Month view, where the
+  // section-calendar target actually exists.
+  if (section.focusId === 'section-calendar') plannerView = 'month';
   activeSectionId = section.id;
   activeTab = section.tab;
   pendingFocusId = section.focusId || '';
@@ -4172,6 +4221,25 @@ function renderAiFeature() {
 
 
 function bindEvents() {
+  // Step 27: Enter submits the obvious single-input add/save forms.
+  const enterTargets = {
+    quickHwInput: 'quickHwBtn', newSubjectInput: 'addSubjectBtn',
+    chapterTitleInput: 'addChapterBtn', renameSubjectInput: 'renameSubjectBtn',
+    examNameInput: 'saveMarkBtn', examScoreInput: 'saveMarkBtn',
+    goalTitleInput: 'addGoalBtn', habitTitleInput: 'saveHabitBtn',
+    expenseTitleInput: 'saveExpenseBtn', settingsYearInput: 'saveSettingsYearBtn',
+    aiBackendUrlInput: 'saveAiBackendBtn', plannerTitleInput: 'plannerSaveBtn',
+    examTitleInput: 'addExamBtn',
+  };
+  Object.entries(enterTargets).forEach(([inputId, buttonId]) => {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    input.onkeydown = (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      document.getElementById(buttonId)?.click();
+    };
+  });
   // Step 22: file-picker labels are keyboard-operable (Enter/Space).
   document.querySelectorAll('label.file-label[for]').forEach((label) => {
     label.onkeydown = (event) => {
@@ -4240,7 +4308,10 @@ function bindEvents() {
   };
   const menuBackdrop = document.getElementById('menuBackdrop');
   if (menuBackdrop) menuBackdrop.onclick = (event) => {
-    if (event.target === menuBackdrop) { menuOpen = false; renderApp(); }
+    if (event.target === menuBackdrop) {
+      menuOpen = false; renderApp();
+      document.getElementById('menuBtn')?.focus();
+    }
   };
   document.querySelectorAll('[data-menu-section]').forEach((btn) => {
     btn.onclick = () => openMenuSection(menuSectionById(btn.dataset.menuSection));
@@ -4464,6 +4535,23 @@ function bindEvents() {
       menuOpen = false;
       renderApp();
       document.getElementById('menuBtn')?.focus();
+      return;
+    }
+    // Step 27: keep Tab inside the modal menu sheet.
+    if (event.key === 'Tab' && menuOpen) {
+      const sheet = document.querySelector('.menu-sheet');
+      if (!sheet) return;
+      const focusables = [...sheet.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+        .filter((el) => !el.disabled && el.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first.focus();
+      }
     }
   };
 
@@ -4506,7 +4594,10 @@ function bindEvents() {
   if (printReportBtn) printReportBtn.onclick = () => window.print();
   const exportBackupReportBtn = document.getElementById('exportBackupReportBtn');
   if (exportBackupReportBtn) exportBackupReportBtn.onclick = async () => {
-    try { await exportBackupJson(); setAppStatus('Backup exported.'); }
+    try {
+      const exported = await exportBackupJson();
+      setAppStatus(`Backup exported. ${exported.warning}`, exported.tooLargeToReimport);
+    }
     catch (error) { setAppStatus(`Export failed: ${error.message}`, true); }
     renderApp();
   };
@@ -4514,11 +4605,15 @@ function bindEvents() {
   const reloadExternalBtn = document.getElementById('reloadExternalBtn');
   if (reloadExternalBtn) {
     reloadExternalBtn.onclick = async () => {
-      pendingExternalReload = false;
-      state = await InvictusDB.loadState();
-      confirmedState = state;
-      databaseRevision = await InvictusDB.getRevision();
-      setAppStatus('Latest data loaded.');
+      try {
+        state = await InvictusDB.loadState();
+        confirmedState = state;
+        databaseRevision = await InvictusDB.getRevision();
+        pendingExternalReload = false;
+        setAppStatus('Latest data loaded.');
+      } catch (error) {
+        setAppStatus(`Reload failed: ${error.message}`, true);
+      }
       renderApp();
     };
   }
@@ -4582,7 +4677,9 @@ function bindEvents() {
   if (quickHwBtn) {
     quickHwBtn.onclick = () => {
       const val = document.getElementById('quickHwInput').value;
-      if (!val.trim()) return;
+      if (!val.trim()) {
+        setAppStatus('Type the task first, then tap Add.', true); renderApp(); return;
+      }
       const tomorrowKey = plannerAddDays(plannerTodayKey(), 1);
       performDbOperation(
         () => InvictusDB.tasks.create({
@@ -4640,7 +4737,9 @@ function bindEvents() {
   if (addSubBtn) {
     addSubBtn.onclick = async () => {
       const val = document.getElementById('newSubjectInput').value.trim();
-      if (!val) return;
+      if (!val) {
+        setAppStatus('Type the subject name first, then tap Add.', true); renderApp(); return;
+      }
       const created = await performDbOperation(
         () => InvictusDB.subjects.create({ name: val }),
         'Subject saved.'
@@ -4821,7 +4920,10 @@ function bindEvents() {
   if (addChapterBtn) {
     addChapterBtn.onclick = () => {
       const title = document.getElementById('chapterTitleInput').value;
-      commit(addChapterToSubject(state, selectedSubjectId, title, false));
+      if (!title.trim()) {
+        setAppStatus('Type the chapter name first, then tap Add.', true); renderApp(); return;
+      }
+      commit(addChapterToSubject(state, selectedSubjectId, title, false), 'Chapter added.');
     };
   }
 
@@ -4831,7 +4933,9 @@ function bindEvents() {
 
   const noteArea = document.getElementById('subjectNoteArea');
   if (noteArea) {
-    noteArea.onchange = (e) => commit(updateSubjectNote(state, selectedSubjectId, e.target.value));
+    // Step 27: skipRender so blur-save does not eat the next tap.
+    noteArea.onchange = (e) => commit(
+      updateSubjectNote(state, selectedSubjectId, e.target.value), '', { skipRender: true });
   }
 
   const capturePlannerDraft = () => {
@@ -4909,14 +5013,19 @@ function bindEvents() {
     };
   }
   const plannerSearchInput = document.getElementById('plannerSearchInput');
+  const applyPlannerSearch = () => {
+    const needle = plannerSearchQuery.trim().toLocaleLowerCase();
+    document.querySelectorAll('[data-planner-row]').forEach((row) => {
+      row.style.display = !needle || (row.dataset.plannerRow || '').includes(needle) ? '' : 'none';
+    });
+  };
   if (plannerSearchInput) {
     plannerSearchInput.oninput = () => {
       plannerSearchQuery = plannerSearchInput.value;
-      const needle = plannerSearchQuery.trim().toLocaleLowerCase();
-      document.querySelectorAll('[data-planner-row]').forEach((row) => {
-        row.style.display = !needle || (row.dataset.plannerRow || '').includes(needle) ? '' : 'none';
-      });
+      applyPlannerSearch();
     };
+    // Step 27: re-apply after any re-render (star, filter, save).
+    applyPlannerSearch();
   }
   const plannerPrioritySelect = document.getElementById('plannerPriorityFilterSelect');
   if (plannerPrioritySelect) {
@@ -6019,8 +6128,9 @@ function bindEvents() {
   document.querySelectorAll('[data-export-backup]').forEach((exportJsonBtn) => {
     exportJsonBtn.onclick = async () => {
       try {
-        await exportBackupJson();
-        setAppStatus('Backup export prepared.');
+        const exported = await exportBackupJson();
+        setAppStatus(`Backup export prepared. ${exported.warning}`,
+          exported.tooLargeToReimport);
       } catch (error) {
         setAppStatus(`Export failed: ${error.message}`, true);
       }
@@ -6209,6 +6319,43 @@ function bindRecoveryEvents() {
   }
 }
 
+// Step 27: preserve focus (and, on error, typed values) across the
+// full innerHTML re-render, so keyboard/VoiceOver users and fast
+// typists do not lose their place. Password/file fields never captured.
+function captureRenderFocus(container) {
+  const active = document.activeElement;
+  const focus = active && container.contains(active) && active.id
+    ? { id: active.id, start: active.selectionStart, end: active.selectionEnd }
+    : null;
+  const values = {};
+  if (appStatusIsError) {
+    container.querySelectorAll('input[id], textarea[id], select[id]').forEach((el) => {
+      if (el.type === 'password' || el.type === 'file') return;
+      values[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+    });
+  }
+  return { focus, values };
+}
+function restoreRenderFocus(container, captured) {
+  Object.entries(captured.values).forEach(([id, value]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (el.type === 'checkbox') el.checked = Boolean(value);
+    else el.value = value;
+  });
+  if (captured.focus && !pendingFocusId && !menuOpen) {
+    const el = document.getElementById(captured.focus.id);
+    if (el && container.contains(el)) {
+      el.focus({ preventScroll: true });
+      try {
+        if (typeof captured.focus.start === 'number') {
+          el.setSelectionRange(captured.focus.start, captured.focus.end);
+        }
+      } catch { /* non-text input */ }
+    }
+  }
+}
+
 function renderApp() {
   const container = document.getElementById('viewContainer');
   if (!container) return;
@@ -6219,9 +6366,11 @@ function renderApp() {
     return;
   }
   applyTheme();
+  const capturedFocus = captureRenderFocus(container);
   if (onboardingOpen) {
     container.innerHTML = renderStatus() + renderOnboarding() + renderMenuSheet();
     bindEvents();
+    restoreRenderFocus(container, capturedFocus);
     return;
   }
   let screen = '';
@@ -6241,8 +6390,10 @@ function renderApp() {
   else if (activeTab === 'backup-sync') screen = renderBackupSync();
   else if (activeTab === 'help-support') screen = renderHelpSupport();
   else if (activeTab === 'ai-feature') screen = renderAiFeature();
+  else screen = renderHome(); // Step 27: never a blank screen
   container.innerHTML = renderStatus() + screen + renderMenuSheet();
   bindEvents();
+  restoreRenderFocus(container, capturedFocus);
   if (pendingFocusId) {
     const target = document.getElementById(pendingFocusId);
     pendingFocusId = '';
@@ -6255,6 +6406,8 @@ function renderApp() {
 
 async function initializeApp() {
   startupError = null;
+  // Step 27: ask the browser to keep local data (best effort, silent).
+  try { navigator.storage?.persist?.().catch(() => {}); } catch { /* optional */ }
   renderApp();
   try {
     state = await loadInvictusDb();
@@ -6286,9 +6439,14 @@ if (globalThis.InvictusDB?.onExternalChange) {
       return;
     }
     try {
-      state = await InvictusDB.loadState();
-      confirmedState = state;
-      databaseRevision = await InvictusDB.getRevision();
+      // Step 27: serialise with in-flight commits so a reload cannot
+      // clobber an optimistic edit that is still saving.
+      await queueAppOperation(async () => {
+        if (revision === databaseRevision) return;
+        state = await InvictusDB.loadState();
+        confirmedState = state;
+        databaseRevision = await InvictusDB.getRevision();
+      });
       setAppStatus('Data updated from another tab.');
       renderApp();
     } catch (error) {

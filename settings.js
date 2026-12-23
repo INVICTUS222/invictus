@@ -26,7 +26,8 @@ function toggleDarkTheme(db) {
 }
 
 function downloadJsonFile(filename, value) {
-  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
+  const text = JSON.stringify(value, null, 2);
+  const blob = new Blob([text], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -34,17 +35,29 @@ function downloadJsonFile(filename, value) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  // Step 27: delay revocation so slower browsers can start the download.
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return blob.size;
 }
+
+// Step 27: import cap raised and export reports its size, so INVICTUS
+// never silently creates a backup it would refuse to re-import.
+const INVICTUS_MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
 async function exportBackupJson() {
   const backup = await InvictusDB.exportData();
   const date = new Date().toISOString().slice(0, 10);
-  downloadJsonFile(`invictus-backup-${date}.json`, backup);
-  return backup;
+  const bytes = downloadJsonFile(`invictus-backup-${date}.json`, backup);
+  return {
+    backup,
+    bytes,
+    tooLargeToReimport: bytes > INVICTUS_MAX_IMPORT_BYTES,
+    warning: bytes > INVICTUS_MAX_IMPORT_BYTES
+      ? 'Warning: this backup is larger than the 10 MB import limit and ' +
+        'INVICTUS could not re-import it. Keep it private and tell Muse.'
+      : 'Keep this backup file private — it contains your personal data in plain text.',
+  };
 }
-
-const INVICTUS_MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 
 async function readImportJsonFile(file) {
   if (!file) {
@@ -53,7 +66,7 @@ async function readImportJsonFile(file) {
     throw error;
   }
   if (file.size > INVICTUS_MAX_IMPORT_BYTES) {
-    const error = new Error('Import file is larger than 5 MB and was not read.');
+    const error = new Error('Import file is larger than 10 MB and was not read.');
     error.code = 'IMPORT_TOO_LARGE';
     throw error;
   }
@@ -85,7 +98,7 @@ function downloadLegacyRecoveryText(raw) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 // Step 21 — Settings preferences (pure helpers). Accent stays inside

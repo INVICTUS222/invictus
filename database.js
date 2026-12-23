@@ -145,6 +145,28 @@ function invictusCleanString(value, fallback = '') {
   return typeof value === 'string' ? value.trim() : fallback;
 }
 
+// Step 27: DB layer uses the same strict rules as the UI, so an
+// imported backup cannot smuggle credentials/query tokens in the AI
+// backend URL or corrupt attachment payloads.
+function invictusAiBackendUrlValid(value) {
+  if (!value) return true;
+  if (typeof value !== 'string' || value.length > 300) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password &&
+      !url.search && !url.hash;
+  } catch { return false; }
+}
+function invictusAttachmentValid(attachment) {
+  return invictusIsObject(attachment) &&
+    typeof attachment.name === 'string' && attachment.name.length <= 200 &&
+    typeof attachment.type === 'string' && attachment.type.length <= 100 &&
+    typeof attachment.dataUrl === 'string' &&
+    attachment.dataUrl.length <= 9500 &&
+    /^data:(image\/(png|jpeg|webp)|text\/plain|application\/pdf);base64,[A-Za-z0-9+/]+={0,2}$/
+      .test(attachment.dataUrl);
+}
+
 function invictusNormalizeName(value) {
   return invictusCleanString(value).replace(/\s+/g, ' ').toLocaleLowerCase();
 }
@@ -401,11 +423,8 @@ function invictusValidateSettings(snapshot, errors) {
       }
     }
     if (preferences.aiBackendUrl !== undefined &&
-        (typeof preferences.aiBackendUrl !== 'string' ||
-         preferences.aiBackendUrl.length > 300 ||
-         (preferences.aiBackendUrl &&
-          !/^https:\/\/[^\s]+$/.test(preferences.aiBackendUrl)))) {
-      errors.push('Preference aiBackendUrl must be an HTTPS URL or empty.');
+        !invictusAiBackendUrlValid(preferences.aiBackendUrl)) {
+      errors.push('Preference aiBackendUrl must be an HTTPS URL without username, password, query or fragment, or empty.');
     }
     if (preferences.aiHistory !== undefined &&
         (!Array.isArray(preferences.aiHistory) || preferences.aiHistory.length > 30 ||
@@ -616,10 +635,7 @@ function invictusValidateSnapshot(snapshot) {
       errors.push(`Task "${task.id}" has an invalid recurrence.`);
     }
     if (task.attachment !== undefined && task.attachment !== null &&
-        (!invictusIsObject(task.attachment) ||
-         typeof task.attachment.dataUrl !== 'string' ||
-         task.attachment.dataUrl.length > 9500 ||
-         !/^data:(image\/(png|jpeg|webp)|text\/plain|application\/pdf);base64,/.test(task.attachment.dataUrl))) {
+        !invictusAttachmentValid(task.attachment)) {
       errors.push(`Task "${task.id}" attachment must be a tiny local image/text/PDF file.`);
     }
     if (task.subtasks !== null && task.subtasks !== undefined) {
@@ -747,10 +763,7 @@ function invictusValidateSnapshot(snapshot) {
       errors.push(`Note "${note.id}" has an invalid date.`);
     }
     if (note.attachment !== undefined && note.attachment !== null &&
-        (!invictusIsObject(note.attachment) ||
-         typeof note.attachment.dataUrl !== 'string' ||
-         note.attachment.dataUrl.length > 9500 ||
-         !/^data:(image\/(png|jpeg|webp)|text\/plain|application\/pdf);base64,/.test(note.attachment.dataUrl))) {
+        !invictusAttachmentValid(note.attachment)) {
       errors.push(`Note "${note.id}" attachment must be a tiny local image/text/PDF file.`);
     }
     if (note.kind === 'daily' && !invictusValidDateString(note.date)) {
@@ -2387,10 +2400,22 @@ function invictusPreviewImportData(data) {
       snapshot = converted.snapshot;
       warnings = converted.warnings;
     }
+    // Step 27: disclose identity/security-relevant settings in preview.
+    const settingsById = Object.fromEntries(
+      snapshot.settings.map((setting) => [setting.id, setting.value || {}]));
+    const share = settingsById.preferences?.aiShare || {};
     return {
       ok: true,
       format,
       counts: invictusSnapshotCounts(snapshot),
+      summary: {
+        profileName: settingsById.profile?.name || '',
+        studentId: settingsById.profile?.studentId || '',
+        exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : '',
+        aiBackendUrl: settingsById.preferences?.aiBackendUrl || '',
+        aiShare: ['subjects', 'marks', 'attendance', 'tasks', 'notes']
+          .map((key) => `${key} ${share[key] === false ? 'off' : 'on'}`).join(', '),
+      },
       warnings,
       errors: [],
       snapshot,
@@ -2405,6 +2430,35 @@ function invictusPreviewImportData(data) {
       snapshot: null,
     };
   }
+}
+
+// Step 27: exports carry checksum+counts; verify them when present so
+// a tampered/corrupted backup is rejected, not silently imported.
+async function invictusVerifyImportIntegrity(data) {
+  if (!invictusIsObject(data) || data.app !== 'INVICTUS' ||
+      !invictusIsObject(data.data)) {
+    return { present: false, ok: true, errors: [] };
+  }
+  const errors = [];
+  const present = typeof data.checksum === 'string' && data.checksum.length > 0;
+  if (present) {
+    const actual = await invictusChecksum(data.data);
+    if (actual !== data.checksum) {
+      errors.push('Backup checksum does not match its contents. The file may be corrupted or altered.');
+    }
+  }
+  if (invictusIsObject(data.counts)) {
+    const snapshot = invictusNormalizeImportedSnapshot(data.data);
+    const actualCounts = invictusSnapshotCounts(snapshot);
+    for (const store of INVICTUS_DATA_STORES) {
+      if (data.counts[store] !== undefined &&
+          data.counts[store] !== actualCounts[store]) {
+        errors.push(`Backup record counts do not match (${store}).`);
+        break;
+      }
+    }
+  }
+  return { present, ok: errors.length === 0, errors };
 }
 
 const InvictusDB = {
@@ -2632,6 +2686,9 @@ const InvictusDB = {
     const { snapshot, ...publicPreview } = preview;
     return publicPreview;
   },
+  async verifyImportIntegrity(data) {
+    return invictusVerifyImportIntegrity(data);
+  },
   async importData(data, { confirmed = false } = {}) {
     if (!confirmed) {
       throw invictusError(
@@ -2642,6 +2699,10 @@ const InvictusDB = {
     const preview = invictusPreviewImportData(data);
     if (!preview.ok) {
       throw invictusConversionError(preview.errors);
+    }
+    const integrity = await invictusVerifyImportIntegrity(data);
+    if (!integrity.ok) {
+      throw invictusConversionError(integrity.errors);
     }
     const written = await invictusReplaceSnapshot(preview.snapshot, {
       rollback: true,

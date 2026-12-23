@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'invictus-cache-';
-const CACHE_NAME = `${CACHE_PREFIX}v27`;
+const CACHE_NAME = `${CACHE_PREFIX}v28`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -42,7 +42,9 @@ self.addEventListener('install', (event) => {
   // Do not call skipWaiting() here. If an older INVICTUS page is open, the
   // new worker waits until those tabs close instead of replacing assets or
   // forcing a reload while HARI may have unsaved typing.
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
+  // Step 27: bypass HTTP cache so a mixed-version shell is never baked in.
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(
+    APP_SHELL.map((path) => new Request(path, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (event) => {
@@ -73,11 +75,18 @@ self.addEventListener('message', (event) => {
 
 async function networkFirst(request) {
   const cache = await caches.open(CACHE_NAME);
+  const scopeUrl = new URL(self.registration.scope);
+  const url = new URL(request.url);
+  // Step 27: only the app page itself may become the cached shell —
+  // navigating to style.css/icon/etc must never poison offline launch.
+  const isAppPage = url.pathname === scopeUrl.pathname ||
+    url.pathname === `${scopeUrl.pathname}index.html`;
 
   try {
     const response = await fetch(request);
-    if (response.ok) {
-      await cache.put('./index.html', response.clone());
+    if (response.ok && isAppPage) {
+      try { await cache.put('./index.html', response.clone()); }
+      catch { /* quota etc: navigation still succeeds */ }
     }
     return response;
   } catch (error) {
@@ -89,19 +98,20 @@ async function networkFirst(request) {
   }
 }
 
-async function staleWhileRevalidate(request) {
+async function staleWhileRevalidate(event, shellUrl) {
   const cache = await caches.open(CACHE_NAME);
-  const cachedResponse = await cache.match(request);
-
-  const networkResponse = fetch(request)
+  // Step 27: normalise cache key (query variants cannot bloat cache).
+  const cachedResponse = await cache.match(shellUrl);
+  const networkResponse = fetch(shellUrl)
     .then(async (response) => {
       if (response.ok) {
-        await cache.put(request, response.clone());
+        try { await cache.put(shellUrl, response.clone()); }
+        catch { /* serve network response anyway */ }
       }
       return response;
     })
     .catch(() => cachedResponse);
-
+  event.waitUntil(networkResponse.catch(() => null));
   return cachedResponse || networkResponse;
 }
 
@@ -129,5 +139,5 @@ self.addEventListener('fetch', (event) => {
   const shellUrl = new URL(url.pathname, scopeUrl.origin).href;
   if (!appShellUrls().has(shellUrl)) return;
 
-  event.respondWith(staleWhileRevalidate(request));
+  event.respondWith(staleWhileRevalidate(event, shellUrl));
 });

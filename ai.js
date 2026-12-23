@@ -525,10 +525,21 @@ function aiScopedState(state) {
     attended: share.attendance ? subject.attended : 0,
     total: share.attendance ? subject.total : 0,
   }));
+  // Step 27: allowlist only — goals, habits, expenses, notifications
+  // and the rest of the profile never enter AI generators.
   return {
-    ...state,
+    profile: {
+      name: state?.profile?.name || '',
+      targetPercentage: state?.profile?.targetPercentage || 0,
+    },
+    preferences: {
+      aiShare: share,
+      gradingBands: state?.preferences?.gradingBands || '',
+    },
     subjects,
     homework: share.tasks ? (state?.homework || []) : [],
+    events: share.tasks ? (state?.events || []) : [],
+    timetable: share.tasks ? (state?.timetable || []) : [],
     notes: share.notes ? (state?.notes || []) : [],
     attendanceRecords: share.attendance ? (state?.attendanceRecords || []) : [],
   };
@@ -657,6 +668,7 @@ function aiBackendUrlValid(value) {
   if (!value) return true;
   try {
     const url = new URL(String(value));
-    return url.protocol === 'https:' && !url.username && !url.password;
+    return url.protocol === 'https:' && !url.username && !url.password &&
+      !url.search && !url.hash;
   } catch { return false; }
 }

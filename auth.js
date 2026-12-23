@@ -357,6 +357,14 @@ function createInvictusAuth(options = {}) {
     const credential = await sdk.auth.createUserWithEmailAndPassword(
       auth, check.email, password
     );
+    // Step 27: send verification email so the address is proven yours.
+    let verificationSent = false;
+    if (typeof sdk.auth.sendEmailVerification === 'function') {
+      try {
+        await sdk.auth.sendEmailVerification(credential.user);
+        verificationSent = true;
+      } catch (ignored) { /* account exists; user can retry later */ }
+    }
     const displayName = typeof name === 'string' ? name.trim() : '';
     if (displayName && typeof sdk.auth.updateProfile === 'function') {
       try {
@@ -365,7 +373,8 @@ function createInvictusAuth(options = {}) {
         // Name is cosmetic; the account itself is already created.
       }
     }
-    return withUserDoc(credential.user);
+    const result = await withUserDoc(credential.user);
+    return { ...result, verificationSent };
   }
 
   async function signIn({ email, password } = {}) {

@@ -1440,3 +1440,63 @@ body.invictus-light[data-accent="lavender"] { --accent: #7c3aed; }
 .note-rich-list { margin: 4px 0 4px 18px; padding: 0; }
 .note-rich code { background: rgba(168,85,247,.18); padding: 1px 5px; border-radius: 6px; }
 .note-preview summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+
+/* Step 27 — launch audit hardening (UI) */
+:root { color-scheme: dark; }
+body.invictus-light { color-scheme: light; }
+/* Contrast: primary gradient starts at AA-safe purple; badge darker;
+   text-link follows theme lavender instead of fixed light purple. */
+.btn-primary { background: linear-gradient(145deg, #7c3aed, var(--accent-deep)); }
+.badge-dot { background: #a21caf; }
+.text-link { color: var(--lavender); }
+/* Tap targets: 44px minimum on main controls; enlarged hit areas
+   (visual size unchanged) for small checks/star. */
+.btn-primary, .btn-secondary, .chip-btn, .filter-chip, .interval-tab,
+.note-tag, .icon-btn, .menu-bar-btn, .accent-swatch, .text-link {
+  min-height: 44px;
+}
+.toggle-switch { min-height: 44px; }
+.todo-check, .subtask-check, .star-btn { position: relative; }
+.todo-check::after, .subtask-check::after, .star-btn::after {
+  content: ""; position: absolute; inset: -11px;
+}
+summary { min-height: 44px; display: flex; align-items: center; }
+button:disabled, input:disabled, select:disabled, textarea:disabled {
+  opacity: 0.55; cursor: not-allowed;
+}
+/* Status stays visible when it appears deep in a long page. */
+.status-card {
+  position: sticky; top: calc(8px + env(safe-area-inset-top)); z-index: 25;
+}
+/* Header fits iPhone widths: icon-only Menu, streak hidden on phones. */
+.brand-row { flex: 1; min-width: 0; }
+@media (max-width: 560px) {
+  .menu-bar-btn span { display: none; }
+  .streak-pill { display: none; }
+  .top-header { gap: 8px; }
+  .brand-kicker, .brand-title { max-width: none; }
+}
+/* Landscape notch: left/right safe areas. */
+.app-shell {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+.menu-sheet {
+  margin-left: env(safe-area-inset-left);
+  margin-right: env(safe-area-inset-right);
+}
+/* Print: light paper, dark text, no interactive controls. */
+@media print {
+  :root, body.invictus-light {
+    --bg-main: #ffffff; --bg-surface: #ffffff; --bg-card: #ffffff;
+    --bg-elevated: #ffffff; --text-main: #1c1430; --text-muted: #444444;
+    --lavender: #4c1d95; --lavender-soft: #4c1d95;
+    --border-subtle: #cccccc; --border-strong: #999999;
+    --shadow-card: none; --shadow-soft: none;
+  }
+  body { background: #ffffff !important; color: #1c1430; }
+  .card, .row-item, .stat-box { box-shadow: none !important; break-inside: avoid; }
+  button, input, select, textarea, .bottom-nav, .top-header, .sidebar,
+  .menu-backdrop, .status-card { display: none !important; }
+  .app-shell { padding: 0 !important; }
+}

@@ -1,33 +1,44 @@
-// INVICTUS — Firestore security rules TEMPLATE (Step 13).
+// INVICTUS — Firestore security rules TEMPLATE (Step 13, hardened Step 27).
 //
 // This file is not deployed automatically. HARI pastes it into the
 // Firebase console: Firestore Database -> Rules -> paste -> Publish.
 // See FIREBASE-SETUP.md for the simple step-by-step instructions.
 //
-// Rule in plain words: a signed-in user can read and write ONLY their
-// own document tree, users/{their-uid}/... Nobody — signed in or not —
-// can read or write anyone else's data, and everything outside
-// users/{uid} is denied by default.
+// Rules in plain words:
+// - A signed-in user can read/write ONLY their own users/{uid} document,
+//   and only the small identity fields INVICTUS actually writes.
+// - Anything under users/{uid}/... (future synced records) additionally
+//   requires a verified email address.
+// - Everything else is denied. No public/shared collection exists.
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Per-user root document: users/{uid}
-    match /users/{userId} {
-      allow read, write: if request.auth != null
-        && request.auth.uid == userId;
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+    function validProfileDoc() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['uid', 'email', 'displayName',
+              'schemaVersion', 'localDataMigration', 'createdAt', 'updatedAt'])
+        && d.uid == request.auth.uid
+        && d.email is string && d.email.size() <= 254
+        && d.displayName is string && d.displayName.size() <= 80;
+    }
 
-      // Everything under the user's own document (future synced
-      // records live here, e.g. users/{uid}/records/{recordId}).
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && validProfileDoc();
+      allow delete: if isOwner(userId);
+
+      // Future synced records: verified email required (Step 27).
       match /{document=**} {
-        allow read, write: if request.auth != null
-          && request.auth.uid == userId;
+        allow read, write: if isOwner(userId)
+          && request.auth.token.email_verified == true;
       }
     }
 
-    // Deny everything else. There is no public or shared collection
-    // in INVICTUS, so nothing outside users/{uid} is ever allowed.
     match /{document=**} {
       allow read, write: if false;
     }
