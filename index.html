@@ -21,6 +21,7 @@
          one navigation model in menu.js; hidden on phones, where
          the bottom bar + Menu sheet carry navigation. -->
     <aside class="sidebar" id="sidebarNav" aria-label="Sidebar"></aside>
+    <a class="skip-link" href="#viewContainer">Skip to content</a>
     <div class="app-shell">
       <header class="top-header">
         <button type="button" class="menu-bar-btn" id="menuBtn" aria-label="Open menu — Main sections" aria-haspopup="dialog" aria-expanded="false">
@@ -42,9 +43,8 @@
         </div>
       </header>
 
-      <section class="alerts-panel hidden" id="alertsPanel"></section>
 
-      <main id="viewContainer" class="view-container"></main>
+      <main id="viewContainer" class="view-container" tabindex="-1"></main>
 
       <!-- Step 20: floating pill nav like HARI's Home photo —
            Home Study AI Progress Profile + purple quick-add.

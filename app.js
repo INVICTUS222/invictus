@@ -360,7 +360,7 @@ function renderHome() {
         : '<p class="muted">No pending homework. Add your first real task below.</p>'}
       <div class="form-row home-quick-add">
         <input class="input" id="quickHwInput" placeholder="Add task for tomorrow..." aria-label="Quick add task" />
-        <button class="btn-primary" id="quickHwBtn">Add</button>
+        <button type="button" class="btn-primary" id="quickHwBtn">Add</button>
       </div>
       <div class="chip-row">
         <button type="button" class="chip-btn" data-home-section="attendance">Mark attendance</button>
@@ -544,11 +544,11 @@ function renderAcademics() {
     <div class="card" id="section-subjects" tabindex="-1">
       <h2 class="section-title">Subjects</h2>
       <div class="form-row">
-        <input class="input" id="subjectSearchInput" placeholder="Search subjects..." value="${escapeHtml(subjectSearchQuery)}" />
+        <input class="input" id="subjectSearchInput" placeholder="Search subjects..." aria-label="Search subjects" value="${escapeHtml(subjectSearchQuery)}" />
       </div>
       <div class="form-row">
-        <input class="input" id="newSubjectInput" placeholder="New subject name..." />
-        <button class="btn-primary" id="addSubjectBtn">Add</button>
+        <input class="input" id="newSubjectInput" placeholder="New subject name..." aria-label="New subject name" />
+        <button type="button" class="btn-primary" id="addSubjectBtn">Add</button>
       </div>
       <div class="subject-score-list">
         ${subjectRows.map(({ subject, avg, last, count }) => `
@@ -658,26 +658,26 @@ function renderAcademics() {
         <p class="muted">Avg: <strong>${sub.marks.length ? `${subAvg}%` : 'No marks yet'}</strong> · Syllabus: <strong>${syllPct}%</strong> · Attendance: <strong>${sub.total ? `${attPct}%` : 'No classes yet'}</strong></p>
         <div class="form-row">
           <input class="input" id="renameSubjectInput" value="${escapeHtml(sub.name)}" aria-label="Subject name" />
-          <button class="btn-secondary" id="renameSubjectBtn">Rename</button>
-          <button class="btn-secondary" id="deleteSubjectBtn">Delete</button>
+          <button type="button" class="btn-secondary" id="renameSubjectBtn">Rename</button>
+          <button type="button" class="btn-secondary" id="deleteSubjectBtn">Delete</button>
         </div>
 
         <div class="form-row">
-          <input class="input" id="examNameInput" placeholder="Exam (e.g. Unit Test 2)" />
+          <input class="input" id="examNameInput" placeholder="Exam (e.g. Unit Test 2)" aria-label="Exam name" />
           <input class="input" id="examScoreInput" type="number" min="0" step="any" placeholder="Score" aria-label="Score" />
           <input class="input" id="examMaxInput" type="number" min="1" step="any" value="100" aria-label="Maximum marks" />
         </div>
         <div class="form-row">
           <input class="input" id="examDateInput" type="date" value="${escapeHtml(todayDateString())}" aria-label="Assessment date" />
-          <button class="btn-primary" id="saveMarkBtn">Save mark</button>
+          <button type="button" class="btn-primary" id="saveMarkBtn">Save mark</button>
         </div>
         ${sub.marks.length ? [...sub.marks].reverse()
           .map((m) => `<div class="row-item"><span>${escapeHtml(m.exam)}${getAssessmentDateKey(m) ? `<small class="mark-date">${escapeHtml(getAssessmentDateKey(m))}</small>` : ''}</span><strong>${escapeHtml(m.score)}/${escapeHtml(m.max)} · ${escapeHtml(calcAssessmentPercentage(m))}%</strong></div>`)
           .join('') : '<p class="muted">No marks for this subject yet.</p>'}
 
         <div class="form-row">
-          <input class="input" id="chapterTitleInput" placeholder="Add chapter..." />
-          <button class="btn-primary" id="addChapterBtn">Add</button>
+          <input class="input" id="chapterTitleInput" placeholder="Add chapter..." aria-label="New chapter title" />
+          <button type="button" class="btn-primary" id="addChapterBtn">Add</button>
         </div>
         ${sub.chapters.length ? sub.chapters
           .map(
@@ -689,7 +689,7 @@ function renderAcademics() {
           )
           .join('') : '<p class="muted">No chapters yet.</p>'}
 
-        <textarea class="textarea" id="subjectNoteArea" rows="2" placeholder="Subject notes...">${escapeHtml(sub.note || '')}</textarea>
+        <textarea class="textarea" id="subjectNoteArea" rows="2" placeholder="Subject notes..." aria-label="Subject notes">${escapeHtml(sub.note || '')}</textarea>
       </div>`
         : '<div class="card" id="section-marksheets" tabindex="-1"><p class="muted">After adding a subject, you can add its marks, chapters, attendance and notes here.</p></div>'
     }
@@ -1292,7 +1292,7 @@ function renderNotes() {
           value="${escapeHtml(dailyNoteDate)}" aria-label="Daily note date" />
       </div>
       <textarea class="textarea" id="dailyNoteInput" rows="3" maxlength="9000"
-        placeholder="Write today's note…">${escapeHtml(dailyDraftTouched ? dailyDraft : (daily?.body || ''))}</textarea>
+        placeholder="Write today's note…" aria-label="Daily note">${escapeHtml(dailyDraftTouched ? dailyDraft : (daily?.body || ''))}</textarea>
       <div class="chip-row note-actions">
         <button type="button" class="btn-primary" id="saveDailyNoteBtn">${daily ? 'Update daily note' : 'Save daily note'}</button>
         ${daily ? `<button type="button" class="chip-btn" data-edit-note="${escapeHtml(daily.id)}">Open in editor</button>` : ''}
@@ -2414,7 +2414,7 @@ function renderLife() {
             value="${escapeHtml(journalDate)}" /></label>
       </div>
       <textarea class="textarea" id="journalInput" rows="4" maxlength="9000"
-        placeholder="Write about today…">${escapeHtml(journalDraftTouched ? journalDraft : (journalNote?.body || ''))}</textarea>
+        placeholder="Write about today…" aria-label="Journal entry">${escapeHtml(journalDraftTouched ? journalDraft : (journalNote?.body || ''))}</textarea>
       <div class="chip-row note-actions">
         <button type="button" class="btn-primary" id="saveJournalBtn">${journalNote ? 'Update journal entry' : 'Save journal entry'}</button>
         ${journalNote ? `<button type="button" class="chip-btn planner-delete" data-delete-journal="${escapeHtml(journalNote.id)}">Delete entry</button>` : ''}
@@ -2714,20 +2714,6 @@ function renderOnboarding() {
         <input class="input" id="obFocusInput" maxlength="120"
           value="${escapeHtml(draft.focusArea || '')}" placeholder="e.g. Commerce, exams, fitness" />
       </label>
-      <label class="planner-field">Your goal (optional)
-        <input class="input" id="profGoalInput" maxlength="200"
-          value="${escapeHtml(profile.profileGoal || '')}" placeholder="e.g. Score 85% this year" />
-      </label>
-      <fieldset class="profile-subjects-field">
-        <legend>Selected subjects</legend>
-        ${state.subjects.length ? state.subjects.map((subject) => `
-        <label class="note-pin-row">
-          <input type="checkbox" data-prof-subject="${escapeHtml(subject.id)}"
-            ${selectedSubjects.some((item) => item.id === subject.id) ? 'checked' : ''} />
-          ${escapeHtml(subject.name)}
-        </label>`).join('')
-          : '<p class="muted">No subjects saved yet. Add your real subjects in Study first, then select them here.</p>'}
-      </fieldset>
       <label class="planner-field">About you (optional)
         <textarea class="textarea" id="obBioInput" maxlength="300" rows="3"
           placeholder="One or two lines about your goal">${escapeHtml(draft.bio || '')}</textarea>
@@ -3094,7 +3080,7 @@ function renderProfile() {
           ? `${state.goals.filter((goal) => Number(goal.target) > 0 && Number(goal.current) >= Number(goal.target)).length}/${state.goals.length} reached — ${state.goals.slice(0, 3).map((goal) => escapeHtml(goal.title)).join(', ')}`
           : 'no goals saved yet'}.</p>
       <div class="chip-row">
-        <label class="btn-secondary" for="profilePhotoInput">${profilePhotoDataUrlValid(profile.photoDataUrl) ? 'Change picture' : 'Add profile picture'}</label>
+        <label class="btn-secondary file-label" for="profilePhotoInput" tabindex="0" role="button">${profilePhotoDataUrlValid(profile.photoDataUrl) ? 'Change picture' : 'Add profile picture'}</label>
         <input class="input" id="profilePhotoInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
         ${profilePhotoDataUrlValid(profile.photoDataUrl)
           ? '<button type="button" class="btn-secondary" id="removeProfilePhotoBtn">Remove picture</button>' : ''}
@@ -3180,6 +3166,20 @@ function renderProfile() {
             placeholder="Blank = not set" />
         </label>
       </div>
+      <label class="planner-field">Your goal (optional)
+        <input class="input" id="profGoalInput" maxlength="200"
+          value="${escapeHtml(profile.profileGoal || '')}" placeholder="e.g. Score 85% this year" />
+      </label>
+      <fieldset class="profile-subjects-field">
+        <legend>Selected subjects</legend>
+        ${state.subjects.length ? state.subjects.map((subject) => `
+        <label class="note-pin-row">
+          <input type="checkbox" data-prof-subject="${escapeHtml(subject.id)}"
+            ${selectedSubjects.some((item) => item.id === subject.id) ? 'checked' : ''} />
+          ${escapeHtml(subject.name)}
+        </label>`).join('')
+          : '<p class="muted">No subjects saved yet. Add your real subjects in Study first, then select them here.</p>'}
+      </fieldset>
       <label class="planner-field">About you (optional)
         <textarea class="textarea" id="profBioInput" maxlength="300" rows="3"
           placeholder="One or two lines about your goal">${escapeHtml(profile.bio || '')}</textarea>
@@ -3292,7 +3292,7 @@ function renderProfile() {
       <p class="muted profile-note">Export a JSON backup before changing phones or resetting. Import shows a preview and asks for confirmation before replacing data, and a rollback copy is saved first.</p>
       <div class="chip-row">
         <button type="button" class="btn-primary" data-export-backup="1">Export backup</button>
-        <label class="btn-secondary" for="importJsonInput">Import backup</label>
+        <label class="btn-secondary file-label" for="importJsonInput" tabindex="0" role="button">Import backup</label>
         <input class="input" id="importJsonInput" type="file" accept="application/json,.json" hidden />
         <button type="button" class="btn-secondary" id="restoreRollbackBtn">Restore rollback</button>
         <button type="button" class="btn-secondary profile-danger" id="resetDbBtn">Reset data</button>
@@ -3582,7 +3582,9 @@ function openMoreItem(item) {
   menuOpen = false;
   onboardingOpen = false;
   stopVoiceInput();
-  activeSectionId = item.id;
+  // Step 22: deep-linked More items highlight their real section.
+  activeSectionId = { 'target-calculator': 'academics',
+    achievements: 'goals' }[item.id] || item.id;
   activeTab = item.tab;
   pendingFocusId = item.focusId || '';
   renderApp();
@@ -3701,7 +3703,7 @@ function renderBackupSync() {
       <p class="muted profile-note">Export a JSON backup before changing phones or resetting. Import shows a preview and asks for confirmation before replacing data, and a rollback copy is saved first. Your password is never included in a backup.</p>
       <div class="chip-row">
         <button type="button" class="btn-primary" data-export-backup="1">Export backup</button>
-        <label class="btn-secondary" for="importJsonInput">Import backup</label>
+        <label class="btn-secondary file-label" for="importJsonInput" tabindex="0" role="button">Import backup</label>
         <input class="input" id="importJsonInput" type="file" accept="application/json,.json" hidden />
         <button type="button" class="btn-secondary" id="restoreRollbackBtn">Restore rollback</button>
       </div>
@@ -4033,6 +4035,15 @@ function renderAiFeature() {
 
 
 function bindEvents() {
+  // Step 22: file-picker labels are keyboard-operable (Enter/Space).
+  document.querySelectorAll('label.file-label[for]').forEach((label) => {
+    label.onkeydown = (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        document.getElementById(label.getAttribute('for'))?.click();
+      }
+    };
+  });
   renderSidebar();
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     const isCurrent = btn.dataset.tab === navBottomTab(activeTab);
@@ -4383,6 +4394,10 @@ function bindEvents() {
 
   document.querySelectorAll('[data-home-tab]').forEach((btn) => {
     btn.onclick = () => {
+      menuOpen = false;
+      onboardingOpen = false;
+      pendingFocusId = '';
+      stopVoiceInput();
       activeTab = btn.dataset.homeTab;
       activeSectionId = navDefaultSectionId(activeTab);
       renderApp();
@@ -4803,35 +4818,6 @@ function bindEvents() {
     };
   });
 
-  document.querySelectorAll('[data-assistant-entry]').forEach((btn) => {
-    btn.onclick = () => {
-      if (btn.dataset.assistantEntry === 'open') {
-        activeTab = 'notes';
-        renderApp();
-        document.getElementById('assistantInput')?.focus();
-        return;
-      }
-      if (btn.dataset.assistantEntry === 'quick-note') {
-        activeTab = 'notes';
-        renderApp();
-        document.getElementById('quickCreateInput')?.focus();
-        return;
-      }
-      assistantPanel = btn.dataset.assistantEntry;
-      assistantReply = '';
-      activeTab = 'notes';
-      renderApp();
-    };
-  });
-  const homeAssistantSendBtn = document.getElementById('homeAssistantSendBtn');
-  if (homeAssistantSendBtn) {
-    const sendHome = () => runAssistantCommand(
-      document.getElementById('homeAssistantInput')?.value || '');
-    homeAssistantSendBtn.onclick = sendHome;
-    document.getElementById('homeAssistantInput').onkeydown = (event) => {
-      if (event.key === 'Enter') sendHome();
-    };
-  }
   document.querySelectorAll('[data-assistant-panel]').forEach((btn) => {
     btn.onclick = () => {
       captureNoteDrafts();
@@ -5835,7 +5821,7 @@ function renderRecovery() {
         ${recoveryInfo?.hasLegacyData
           ? '<button type="button" class="btn-secondary" id="recoverLegacyBtn">Recover Previous Data</button>'
           : ''}
-        <label class="btn-secondary" for="recoveryImportInput">Import Backup</label>
+        <label class="btn-secondary file-label" for="recoveryImportInput" tabindex="0" role="button">Import Backup</label>
         <input class="input" id="recoveryImportInput" type="file" accept="application/json,.json" hidden />
         <button type="button" class="btn-secondary" id="startFreshBtn">Start Fresh</button>
       </div>

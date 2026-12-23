@@ -239,3 +239,27 @@ html, body { overflow-x: clip; }
   .profile-detail-grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
   .ai-history { max-height: 520px; }
 }
+
+/* Step 22 — final QA polish: safe-area counted once (the pill's
+   bottom offset already includes it), tables scroll instead of
+   clipping on small phones, long user text wraps, skip link and
+   keyboard-visible file labels. */
+.bottom-nav { padding-bottom: 8px; }
+@media (max-width: 380px) {
+  .bottom-nav { padding: 7px 6px 7px; }
+}
+.analytics-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.row-item strong, .row-item span, .note-body, .chat-bubble { overflow-wrap: anywhere; }
+.skip-link {
+  position: fixed; left: 12px; top: -60px; z-index: 60;
+  padding: 10px 16px; border-radius: 999px;
+  background: var(--accent, #7c3aed); color: #fff; font-weight: 700;
+  text-decoration: none; transition: top 0.18s ease;
+}
+.skip-link:focus-visible { top: calc(10px + env(safe-area-inset-top)); }
+.file-label { cursor: pointer; }
+.file-label:focus-visible { outline: 2px solid var(--accent, #a855f7); outline-offset: 2px; }
+@media print {
+  .skip-link, .sidebar { display: none !important; }
+  .app-shell { margin-left: 0 !important; max-width: 100% !important; }
+}
