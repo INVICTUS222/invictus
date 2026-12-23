@@ -130,3 +130,16 @@ html, body { overflow-x: clip; }
   .ai-feature-grid { grid-template-columns: 1fr; }
   .ai-card-title { font-size: 20px; }
 }
+
+/* Step 18 — bottom bar on small iPhones: keep the photo proportions,
+   shrink labels slightly so Progress/Profile never wrap or clip, and
+   keep the floating bar clear of the home indicator. */
+.bottom-nav { padding-bottom: 12px; }
+.nav-btn { min-height: 58px; }
+@media (max-width: 380px) {
+  .bottom-nav { width: calc(100% - 12px); border-radius: 24px; padding: 9px 4px 11px; }
+  .nav-btn { min-height: 54px; gap: 4px; }
+  .nav-btn .nav-icon { width: 25px; height: 25px; }
+  .nav-btn-ai .nav-icon, .nav-btn-ai.active .nav-icon { width: 26px; height: 26px; }
+  .nav-btn .nav-label { font-size: 13px; }
+}
