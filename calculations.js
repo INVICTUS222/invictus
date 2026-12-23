@@ -105,3 +105,89 @@ function calcAttendanceThreshold(attended, total, thresholdPct) {
     : Math.max(0, Math.ceil(((th / 100) * t - a) / (1 - th / 100)));
   return { attended: a, total: t, thresholdPct: th, pct, safeToMiss: 0, mustAttend };
 }
+
+// Step 20 — user-configured grading only. INVICTUS never assumes a
+// college grade/GPA/CGPA rule: bands exist only if HARI typed them,
+// one per line as "minimum% grade points" (points optional), e.g.
+// "90 A+ 4" / "80 A 3.7" / "0 F 0". No bands = percentage only.
+function parseGradingBands(text) {
+  const bands = [];
+  const errors = [];
+  String(text || '').split(/\n+/).map((line) => line.trim()).filter(Boolean)
+    .forEach((line, index) => {
+      const parts = line.split(/[\s,]+/).filter(Boolean);
+      const minPct = Number(parts[0]);
+      const grade = parts[1] || '';
+      const points = parts.length > 2 ? Number(parts[2]) : null;
+      if (!Number.isFinite(minPct) || minPct < 0 || minPct > 100 || !grade ||
+          (parts.length > 2 && (!Number.isFinite(points) || points < 0))) {
+        errors.push(`Line ${index + 1}: use "minimum% grade points", e.g. 90 A+ 4`);
+        return;
+      }
+      if (bands.some((band) => band.minPct === minPct)) {
+        errors.push(`Line ${index + 1}: ${minPct}% is already used by another band.`);
+        return;
+      }
+      bands.push({ minPct, grade: grade.slice(0, 12), points });
+    });
+  bands.sort((a, b) => b.minPct - a.minPct);
+  return { bands, errors };
+}
+
+function gradeForPercentage(pct, bands) {
+  if (!Number.isFinite(Number(pct)) || !Array.isArray(bands) || !bands.length) return null;
+  return bands.find((band) => Number(pct) >= band.minPct) || null;
+}
+
+// Unweighted mean of grade points across subjects that have marks,
+// using only HARI's own bands. Returns null (shown as "not set")
+// unless every graded subject maps to a band with points, so a
+// partial rule never produces a misleading GPA/CGPA number.
+function calcGradePointAverage(subjects, bands) {
+  const graded = (subjects || []).filter((s) => s.marks && s.marks.length);
+  if (!graded.length || !Array.isArray(bands) || !bands.length) return null;
+  let total = 0;
+  for (const subject of graded) {
+    const band = gradeForPercentage(calcSubjectAverage(subject), bands);
+    if (!band || band.points === null || !Number.isFinite(band.points)) return null;
+    total += band.points;
+  }
+  return Number((total / graded.length).toFixed(2));
+}
+
+// Step 20 — dated attendance only (state.attendanceRecords).
+// Baseline counters from before dated records exist are NOT placed
+// on any day/month; they stay in the overall subject totals.
+function attendanceMonthlySummary(records, monthKey) {
+  const days = {};
+  let present = 0; let absent = 0; let cancelled = 0;
+  (records || []).forEach((record) => {
+    if (!record || typeof record.date !== 'string' ||
+        record.date.slice(0, 7) !== monthKey) return;
+    const day = record.date;
+    days[day] = days[day] || { present: 0, absent: 0, cancelled: 0 };
+    if (record.status === 'present') { days[day].present += 1; present += 1; }
+    else if (record.status === 'absent') { days[day].absent += 1; absent += 1; }
+    else if (record.status === 'cancelled') { days[day].cancelled += 1; cancelled += 1; }
+  });
+  const counted = present + absent;
+  return {
+    monthKey, days, present, absent, cancelled,
+    pct: counted ? Number(((present / counted) * 100).toFixed(1)) : null,
+  };
+}
+
+function attendanceHistory(records, subjects, limit = 14) {
+  const nameById = new Map((subjects || []).map((s) => [s.id, s.name]));
+  return [...(records || [])]
+    .filter((record) => record && typeof record.date === 'string')
+    .sort((a, b) => b.date.localeCompare(a.date) ||
+      String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, limit)
+    .map((record) => ({
+      id: record.id,
+      dateKey: record.date,
+      status: record.status,
+      subjectName: nameById.get(record.subjectId) || 'Subject removed',
+    }));
+}

@@ -504,3 +504,67 @@ function deletePlannerItem(db, type, id) {
   }
   return { ...db, homework: (db.homework || []).filter((task) => task.id !== id) };
 }
+
+// Step 20 — Home/Planner organisation helpers (real records only).
+// Monday-first week strip containing the selected day.
+function plannerDateStrip(state, selectedKey, todayKey) {
+  const mondayOffset = (plannerWeekday(selectedKey) + 6) % 7;
+  const monday = plannerAddDays(selectedKey, -mondayOffset);
+  return Array.from({ length: 7 }, (_, index) => {
+    const dateKey = plannerAddDays(monday, index);
+    const items = plannerDayItems(state, dateKey);
+    return {
+      dateKey,
+      weekdayShort: PLANNER_WEEKDAYS_SHORT[plannerWeekday(dateKey)],
+      day: Number(dateKey.slice(8, 10)),
+      isToday: dateKey === todayKey,
+      isSelected: dateKey === selectedKey,
+      count: items.length,
+      pendingCount: items.filter((item) => !item.done).length,
+    };
+  });
+}
+
+function plannerWeekItems(state, selectedKey) {
+  const mondayOffset = (plannerWeekday(selectedKey) + 6) % 7;
+  const monday = plannerAddDays(selectedKey, -mondayOffset);
+  return Array.from({ length: 7 }, (_, index) => {
+    const dateKey = plannerAddDays(monday, index);
+    return { dateKey, items: plannerDayItems(state, dateKey) };
+  });
+}
+
+// Next real item: first timed item still ahead today, else the
+// first item on a coming day (14-day lookahead), else null.
+function plannerNextItem(state, todayKey, nowMinutes) {
+  const todayItems = plannerDayItems(state, todayKey)
+    .filter((item) => !item.done);
+  const aheadToday = todayItems.find((item) =>
+    item.startMinutes !== null && item.startMinutes >= nowMinutes);
+  if (aheadToday) return { ...aheadToday, whenLabel: 'Today' };
+  const untimedToday = todayItems.find((item) => item.startMinutes === null);
+  for (let offset = 1; offset <= 14; offset += 1) {
+    const dateKey = plannerAddDays(todayKey, offset);
+    const items = plannerDayItems(state, dateKey).filter((item) => !item.done);
+    if (items.length) {
+      return { ...items[0], whenLabel: offset === 1 ? 'Tomorrow' : plannerFormatDate(dateKey) };
+    }
+  }
+  return untimedToday ? { ...untimedToday, whenLabel: 'Today · any time' } : null;
+}
+
+// Home stats, each honestly defined on screen:
+// current = classes/events still scheduled today;
+// inProgress = pending work due today, overdue or starred;
+// completed = tasks HARI actually completed today.
+function homeTodayStats(state, todayKey, nowMinutes) {
+  const todayItems = plannerDayItems(state, todayKey);
+  const current = todayItems.filter((item) =>
+    (item.type === 'class' || item.type === 'event') &&
+    (item.startMinutes === null || item.startMinutes >= nowMinutes)).length;
+  const inProgress = plannerTodoToday(state, todayKey).length;
+  const completed = (state.homework || []).filter((task) =>
+    task.done && typeof task.completedAt === 'string' &&
+    task.completedAt.slice(0, 10) === todayKey).length;
+  return { current, inProgress, completed };
+}

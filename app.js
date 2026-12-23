@@ -10,6 +10,9 @@ let plannerSelectedDate = '';
 let plannerQuickOpen = false;
 let plannerQuickType = 'task';
 let plannerFilter = 'all';
+let plannerView = 'day'; // Step 20: day | week | month
+let attendanceMonth = '';
+let gradingDraft = null; // null = show saved rule
 let plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '' };
 let noteSearchQuery = '';
 let noteTagFilter = '';
@@ -204,45 +207,62 @@ function applyTheme() {
   badge.classList.toggle('hidden', unread === 0);
 }
 
+// Step 20 — Home like HARI's photo (original INVICTUS version):
+// "Hey <real name>", purple Today's focus card, real
+// current/in-progress/completed stats, Next real item, then only
+// the important grouped sections. No sample name/content.
 function renderHome() {
+  const todayKey = plannerTodayKey();
+  const now = new Date();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const firstName = String(state.profile.name || 'HARI').trim().split(/\s+/)[0];
   const avgPct = calcOverallPercentage(state.subjects);
   const att = calcOverallAttendance(state.subjects);
-  const pendingHomework = state.homework.filter((h) => !h.done);
   const hasMarks = state.subjects.some((s) => s.marks.length);
+  const pendingHomework = state.homework.filter((h) => !h.done);
+  const stats = homeTodayStats(state, todayKey, nowMinutes);
+  const next = plannerNextItem(state, todayKey, nowMinutes);
+  const todayItems = plannerDayItems(state, todayKey);
+  const todayClasses = todayItems.filter((i) => i.type === 'class' || i.type === 'event');
+  const focusToday = lifeFocusSummary(state, todayKey);
+  const weak = aiWeakSubjects(state).weakest[0] || null;
+  const exams = menuUpcomingExams(state, todayKey);
+  const reminders = moreDueReminders(state, todayKey);
+  const chaptersTotal = state.subjects.reduce((n, s) => n + (s.chapters || []).length, 0);
+  const chaptersDone = state.subjects.reduce(
+    (n, s) => n + (s.chapters || []).filter((c) => c.done).length, 0);
+  const syllabusPct = chaptersTotal ? Math.round((chaptersDone / chaptersTotal) * 100) : null;
+  const tomorrowKey = plannerAddDays(todayKey, 1);
+  const bringTomorrow = plannerDayItems(state, tomorrowKey).filter((i) => !i.done);
   const absentCount = Math.max(0, att.total - att.attended);
-  const ringPct = hasMarks ? Math.max(0, Math.min(100, avgPct)) : 0;
-
-  // Bring Tomorrow is built only from HARI's real saved records:
-  // pending tasks/homework first, then timetable entries, then events.
-  const bringTomorrow = [
-    ...pendingHomework.slice(0, 4).map((h) => ({
-      label: h.title,
-      meta: [h.subject, plannerDueLabel(h, plannerTodayKey())].filter(Boolean).join(' · '),
-    })),
-    ...state.timetable.slice(0, 4).map((slot) => ({
-      label: slot.title,
-      meta: slot.time,
-    })),
-    ...state.events.slice(0, 3).map((ev) => ({
-      label: ev.title,
-      meta: ev.date,
-    })),
-  ].slice(0, 5);
-
-  const gradeCards = state.subjects
-    .filter((s) => s.marks.length)
-    .map((s) => {
-      const last = s.marks[s.marks.length - 1];
-      return { subject: s, avg: calcSubjectAverage(s), last };
-    })
-    .sort((a, b) => b.avg - a.avg)
-    .slice(0, 6);
+  const gradeCards = state.subjects.filter((x) => x.marks.length)
+    .map((x) => ({ subject: x, avg: calcSubjectAverage(x),
+      last: x.marks[x.marks.length - 1] }))
+    .sort((a, b) => b.avg - a.avg).slice(0, 6);
+  const profileBits = [state.profile.classDivision, state.profile.institution,
+    state.profile.academicYear].filter(Boolean);
+  const focusLine = next
+    ? `${next.title}${next.timeLabel ? ` · ${next.timeLabel}` : ''} (${next.whenLabel})`
+    : stats.inProgress
+      ? `${stats.inProgress} item${stats.inProgress === 1 ? '' : 's'} need attention today`
+      : 'Nothing scheduled — add your first real class, task or exam';
 
   return `
+    <section class="home-greet" aria-label="Welcome">
+      <div>
+        <p class="home-greet-date">${escapeHtml(plannerFormatDate(todayKey))}</p>
+        <h2 class="home-greet-title">Hey ${escapeHtml(firstName)}</h2>
+        <p class="muted">${profileBits.length ? escapeHtml(profileBits.join(' · '))
+          : 'Your academics and day, in one private place.'}</p>
+      </div>
+      <button type="button" class="home-avatar" data-home-tab="profile"
+        aria-label="Open profile">${escapeHtml(profileInitials(state.profile.name))}</button>
+    </section>
+
     ${state.subjects.length === 0 ? `
     <div class="card home-welcome">
       <h2 class="section-title">Welcome to your INVICTUS</h2>
-      <p class="muted">This is a clean personal setup — no sample marks or fake progress. Start by adding your first real subject in Academics, then add your timetable and tasks.</p>
+      <p class="muted">Clean personal setup — no sample marks or fake progress. Add your first real subject, then your timetable and tasks.</p>
       <p class="muted">Profile setup: ${profileSetupProgress(state.profile).percent}% complete${profileSetupProgress(state.profile).missingLabels.length ? ` — still to add: ${escapeHtml(profileSetupProgress(state.profile).missingLabels.join(', '))}` : ''}.</p>
       <div class="chip-row">
         <button type="button" class="btn-primary" data-home-tab="academics">Add first subject</button>
@@ -250,131 +270,116 @@ function renderHome() {
       </div>
     </div>` : ''}
 
-    <section class="home-hero" aria-label="Today summary">
-      <div class="average-card">
-        <p class="stat-label">Average</p>
-        <div class="average-ring" style="--ring:${ringPct}" role="img" aria-label="${hasMarks ? `Average ${avgPct} percent` : 'No marks yet'}">
-          <span>${hasMarks ? `${avgPct}%` : '—'}</span>
-        </div>
-        <p class="stat-sub">${hasMarks ? 'From your saved marks' : 'No marks yet'}</p>
-      </div>
-      <div class="bring-card">
-        <h2 class="section-title">Bring Tomorrow</h2>
-        ${bringTomorrow.length ? `
-          <ul class="bring-list">
-            ${bringTomorrow.map((item) => `
-              <li>
-                <span class="bring-check" aria-hidden="true"></span>
-                <span><strong>${escapeHtml(item.label)}</strong>${item.meta ? `<small>${escapeHtml(item.meta)}</small>` : ''}</span>
-              </li>`).join('')}
-          </ul>` : '<p class="muted">Nothing saved for tomorrow yet. Add homework or a timetable slot and it will appear here.</p>'}
+    <section class="home-focus-card" aria-label="Today's focus">
+      <p class="home-focus-kicker">Today's focus</p>
+      <h3 class="home-focus-title">${escapeHtml(focusLine)}</h3>
+      <p class="home-focus-sub">${weak
+        ? `Local suggestion: revise ${escapeHtml(weak.name)} (${escapeHtml(weak.averagePct)}% average) in a 25-minute block.`
+        : hasMarks ? 'Keep the streak going with one focused study block.'
+        : 'Add marks in Study and INVICTUS will suggest what to revise first.'}</p>
+      <div class="home-focus-actions">
+        <button type="button" class="btn-primary home-focus-btn" data-home-tab="planner">Open Planner</button>
+        <button type="button" class="btn-secondary home-focus-btn" data-home-tab="life">Focus timer</button>
       </div>
     </section>
 
-    ${renderInvictusAiCard()}
+    <section class="home-stats" aria-label="Today in numbers">
+      <div class="home-stat"><strong>${stats.current}</strong><span>Current</span><small>classes/events left today</small></div>
+      <div class="home-stat"><strong>${stats.inProgress}</strong><span>In progress</span><small>due, overdue or starred</small></div>
+      <div class="home-stat"><strong>${stats.completed}</strong><span>Completed</span><small>tasks done today</small></div>
+    </section>
+
+    <section class="card home-next" aria-label="Next up">
+      <div class="section-head">
+        <h2 class="section-title">Next up</h2>
+        <button type="button" class="text-link" data-home-tab="planner">See Timetable</button>
+      </div>
+      ${next ? `<div class="row-item"><div><strong>${escapeHtml(next.title)}</strong>
+          <div class="muted">${escapeHtml(next.whenLabel)}${next.timeLabel ? ` · ${escapeHtml(next.timeLabel)}` : ''} · ${escapeHtml(plannerTypeLabel(next.type))}${next.meta ? ` · ${escapeHtml(next.meta)}` : ''}</div></div>
+          <span class="type-chip chip-${escapeHtml(next.type)}">${escapeHtml(plannerTypeLabel(next.type))}</span></div>`
+        : emptyStateHtml('Nothing coming up', 'No class, event, homework or deadline is scheduled. Add one in Planner and it will appear here.')}
+      ${todayClasses.length ? todayClasses.slice(0, 4).map((item) => `
+        <div class="row-item"><div><strong>${escapeHtml(item.title)}</strong>
+          <div class="muted">${escapeHtml(item.timeLabel || 'Time not set')} · ${escapeHtml(item.meta || '')}</div></div>
+          <span class="type-chip chip-${escapeHtml(item.type)}">${escapeHtml(plannerTypeLabel(item.type))}</span></div>`).join('')
+        : '<p class="muted">No classes or events in today\'s timetable.</p>'}
+    </section>
+
+    <section class="home-hero" aria-label="Average and tomorrow">
+      <div class="average-card">
+        <p class="stat-label">Average</p>
+        <div class="average-ring" style="--ring:${hasMarks ? Math.max(0, Math.min(100, avgPct)) : 0}" role="img" aria-label="${hasMarks ? `Average ${avgPct} percent` : 'No marks yet'}">
+          <span>${hasMarks ? `${avgPct}%` : '—'}</span>
+        </div>
+        <p class="stat-sub">${hasMarks ? 'From your saved marks' : 'No marks yet'}${syllabusPct !== null ? ` · Syllabus ${syllabusPct}%` : ''}</p>
+        <button type="button" class="text-link" data-home-tab="academics">Performance graph</button>
+      </div>
+      <div class="bring-card">
+        <h2 class="section-title">Bring Tomorrow</h2>
+        ${bringTomorrow.length ? `<ul class="bring-list">
+          ${bringTomorrow.slice(0, 5).map((item) => `<li>
+            <span class="bring-check" aria-hidden="true"></span>
+            <span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml([item.timeLabel, plannerTypeLabel(item.type), item.meta].filter(Boolean).join(' · '))}</small></span>
+          </li>`).join('')}</ul>`
+          : '<p class="muted">Nothing scheduled tomorrow yet. Add a class, homework or event in Planner and it will appear here on its real date.</p>'}
+      </div>
+    </section>
 
     <section class="counter-row" aria-label="Attendance and homework counters">
       <div class="counter-pill"><strong>${absentCount}</strong><span>absent</span></div>
       <div class="counter-pill"><strong>${att.attended}</strong><span>present</span></div>
       <div class="counter-pill"><strong>${pendingHomework.length}</strong><span>homework pending</span></div>
     </section>
-    <p class="muted home-note">Late and exit are not tracked yet, so INVICTUS does not invent those numbers.</p>
+    <p class="muted home-note">Late and exits are not stored, so INVICTUS does not invent those numbers. Focus today: ${focusToday.todayCount ? escapeHtml(lifeFormatDuration(focusToday.todaySeconds)) : 'no session yet'}.</p>
 
-    <section class="quick-actions" aria-label="Quick actions">
-      <button type="button" class="quick-action" data-home-tab="academics"><strong>Academics</strong><span>Marks & subjects</span></button>
-      <button type="button" class="quick-action" data-home-tab="planner"><strong>Planner</strong><span>Calendar & tasks</span></button>
-      <button type="button" class="quick-action" data-home-tab="notes"><strong>Notes</strong><span>Notes & daily notes</span></button>
-      <button type="button" class="quick-action" data-home-tab="goals"><strong>Goals</strong><span>Targets</span></button>
-      <button type="button" class="quick-action" data-home-tab="life"><strong>Life + Focus</strong><span>Timer, habits, budget</span></button>
-      <button type="button" class="quick-action" data-home-tab="profile"><strong>Profile</strong><span>Settings & backup</span></button>
-    </section>
+    ${exams.length || reminders.length ? `
+    <section class="card" aria-label="Exams and reminders">
+      <div class="section-head"><h2 class="section-title">Watch out</h2>
+        <button type="button" class="text-link" data-home-tab="exams">Exams</button></div>
+      ${exams.slice(0, 2).map((exam) => `<div class="row-item"><div><strong>${escapeHtml(exam.title)}</strong>
+        <div class="muted">Exam · ${escapeHtml(exam.dateKey ? plannerFormatDate(exam.dateKey) : `Saved date: ${exam.savedDateText || 'none'}`)}${exam.timeLabel ? ` · ${escapeHtml(exam.timeLabel)}` : ''}</div></div></div>`).join('')}
+      ${reminders.slice(0, 3).map((r) => `<div class="row-item"><div><strong>${escapeHtml(r.title)}</strong>
+        <div class="muted">${escapeHtml(r.label)}</div></div></div>`).join('')}
+    </section>` : ''}
 
-    <section class="card assistant-card" aria-label="Local assistant entry">
-      <div class="chat-head">
-        <span class="chat-orb chat-orb-small" aria-hidden="true"><span>IN</span></span>
-        <div class="chat-head-main">
-          <h2 class="section-title">Assistant chat</h2>
-          <p class="muted chat-head-sub">Plan, organise and capture with local commands.</p>
-        </div>
-        <span class="type-chip chip-event">Local only · AI not connected</span>
-      </div>
-      <div class="chip-row assistant-tabs">
-        <button type="button" class="filter-chip" data-assistant-entry="plan">Plan my day</button>
-        <button type="button" class="filter-chip" data-assistant-entry="organise">Organise tasks</button>
-        <button type="button" class="filter-chip" data-assistant-entry="prioritise">Prioritise</button>
-        <button type="button" class="filter-chip" data-assistant-entry="quick-note">Quick note</button>
-        <button type="button" class="filter-chip" data-assistant-entry="open">Open chat + voice</button>
-      </div>
-      <div class="assistant-bar">
-        <input class="input" id="homeAssistantInput" maxlength="500"
-          placeholder="Message assistant… try: show today"
-          aria-label="Message local assistant" />
-        <button type="button" class="btn-primary" id="homeAssistantSendBtn">Send</button>
-      </div>
-      <p class="muted assistant-help">Runs local commands on this phone only. No AI service is connected.</p>
-    </section>
+    ${renderInvictusAiCard()}
 
-    <div class="card">
+    <section class="card" aria-label="Homework and quick add">
       <div class="section-head">
-        <h2 class="section-title">Homework</h2>
-        <button type="button" class="text-link" data-home-tab="planner">See Planner</button>
+        <h2 class="section-title">Homework & tasks</h2>
+        <button type="button" class="text-link" data-home-tab="planner">See More</button>
       </div>
-      ${pendingHomework.length ? `
-        <div class="home-card-grid">
-          ${pendingHomework.slice(0, 4).map((h) => `
-            <article class="mini-card">
-              <strong>${escapeHtml(h.subject || 'General')}</strong>
-              <p>${escapeHtml(h.title)}</p>
-              <small>${escapeHtml(plannerDueLabel(h, plannerTodayKey()))}</small>
-              <button type="button" class="chip-btn" data-toggle-hw="${escapeHtml(h.id)}">Mark Done</button>
-            </article>`).join('')}
-        </div>` : '<p class="muted">No pending homework. Add your first real task below.</p>'}
+      ${pendingHomework.length ? pendingHomework.slice(0, 4).map((h) => `
+        <div class="row-item"><div><strong>${escapeHtml(h.title)}</strong>
+          <div class="muted">${escapeHtml(h.subject || 'General')} · ${escapeHtml(plannerDueLabel(h, todayKey))}</div></div>
+          <button type="button" class="chip-btn" data-toggle-hw="${escapeHtml(h.id)}">Mark Done</button></div>`).join('')
+        : '<p class="muted">No pending homework. Add your first real task below.</p>'}
       <div class="form-row home-quick-add">
-        <input class="input" id="quickHwInput" placeholder="Add task for tomorrow..." />
+        <input class="input" id="quickHwInput" placeholder="Add task for tomorrow..." aria-label="Quick add task" />
         <button class="btn-primary" id="quickHwBtn">Add</button>
       </div>
       <div class="chip-row">
-        ${state.subjects
-          .map(
-            (s) =>
-              `<button type="button" class="chip-btn" data-att-sub="${escapeHtml(s.id)}">+ Present: ${escapeHtml(s.name)}</button>
-               <button type="button" class="chip-btn" data-abs-sub="${escapeHtml(s.id)}">+ Absent: ${escapeHtml(s.name)}</button>`
-          )
-          .join('')}
+        <button type="button" class="chip-btn" data-home-section="attendance">Mark attendance</button>
+        <button type="button" class="chip-btn" data-home-tab="notes">Notes + AI</button>
+        <button type="button" class="chip-btn" data-home-tab="goals">Goals</button>
+        <button type="button" class="chip-btn" data-home-tab="reports">Report / PDF</button>
       </div>
-    </div>
+    </section>
 
-    <div class="card">
+    <section class="card" aria-label="Grades">
       <div class="section-head">
         <h2 class="section-title">Grades</h2>
         <button type="button" class="text-link" data-home-tab="academics">See Academics</button>
       </div>
-      ${gradeCards.length ? `
-        <div class="home-card-grid">
-          ${gradeCards.map(({ subject, avg, last }) => `
-            <article class="mini-card grade-card">
-              <span class="grade-badge">${escapeHtml(avg)}%</span>
-              <strong>${escapeHtml(subject.name)}</strong>
-              <p>Last: ${escapeHtml(last.exam)} · ${escapeHtml(last.score)}/${escapeHtml(last.max)}</p>
-            </article>`).join('')}
-        </div>` : '<p class="muted">No grades yet. Add marks in Academics and your real subject cards will appear here.</p>'}
-    </div>
-
-    <div class="card">
-      <h2 class="section-title">Today’s Timetable</h2>
-      ${state.timetable.length ? state.timetable
-        .map(
-          (slot) => `
-          <div class="row-item">
-            <div>
-              <strong>${escapeHtml(slot.title)}</strong>
-              <div class="muted">${escapeHtml(slot.time)}</div>
-            </div>
-            <span class="chip-btn">${escapeHtml(slot.tag)}</span>
-          </div>`
-        )
-        .join('') : '<p class="muted">No timetable yet. Add your first class or study session in Planner.</p>'}
-    </div>
+      ${gradeCards.length ? `<div class="home-card-grid">
+        ${gradeCards.map(({ subject, avg, last }) => `
+          <button type="button" class="mini-card grade-card" data-home-grade="${escapeHtml(subject.id)}">
+            <span class="score-circle" style="--score:${Math.max(0, Math.min(100, avg))}"><span>${escapeHtml(avg)}%</span></span>
+            <strong>${escapeHtml(subject.name)}</strong>
+            <p>Last: ${escapeHtml(last.exam)} · ${escapeHtml(last.score)}/${escapeHtml(last.max)}</p>
+          </button>`).join('')}
+      </div>` : '<p class="muted">No grades yet. Add marks in Academics and your real subject cards will appear here.</p>'}
+    </section>
   `;
 }
 
@@ -462,7 +467,61 @@ function renderAcademics() {
   const thresholdResult = Number.isFinite(savedThreshold) && savedThreshold > 0
     ? calcAttendanceThreshold(overallAtt.attended, overallAtt.total, savedThreshold) : null;
 
+  // Step 20: grading rule (user-configured only), attendance
+  // calendar/history from dated records, weak-subject analytics.
+  const gradingText = gradingDraft !== null ? gradingDraft
+    : String(state.preferences.gradingBands || '');
+  const grading = parseGradingBands(gradingText);
+  const savedGrading = parseGradingBands(state.preferences.gradingBands || '');
+  const gpa = calcGradePointAverage(state.subjects, savedGrading.bands);
+  const overallAvg = calcOverallPercentage(state.subjects);
+  const overallGrade = state.subjects.some((x) => x.marks.length)
+    ? gradeForPercentage(overallAvg, savedGrading.bands) : null;
+  const weakRow = aiWeakSubjects(state).weakest[0] || null;
+  if (!/^\d{4}-\d{2}$/.test(attendanceMonth)) {
+    attendanceMonth = plannerMonthKey(plannerTodayKey());
+  }
+  const attMonth = attendanceMonthlySummary(state.attendanceRecords, attendanceMonth);
+  const attHistory = attendanceHistory(state.attendanceRecords, state.subjects, 14);
+  const attMonthCells = (() => {
+    const firstKey = `${attendanceMonth}-01`;
+    const offset = (plannerWeekday(firstKey) + 6) % 7;
+    const start = plannerAddDays(firstKey, -offset);
+    return Array.from({ length: 42 }, (_, i) => {
+      const dateKey = plannerAddDays(start, i);
+      return { dateKey, day: Number(dateKey.slice(8, 10)),
+        inMonth: plannerMonthKey(dateKey) === attendanceMonth,
+        isToday: dateKey === plannerTodayKey(),
+        summary: attMonth.days[dateKey] || null };
+    });
+  })();
+
   return `
+    <section class="card study-hub" aria-label="Study hub">
+      <div class="section-head">
+        <h2 class="section-title">Study</h2>
+        <span class="muted">${state.subjects.length} subject${state.subjects.length === 1 ? '' : 's'} · unlimited custom subjects</span>
+      </div>
+      <div class="chip-row study-hub-row">
+        <button type="button" class="filter-chip" data-home-section="subjects">Subjects</button>
+        <button type="button" class="filter-chip" data-home-section="marksheets">Marksheets</button>
+        <button type="button" class="filter-chip" data-home-section="attendance">Attendance</button>
+        <button type="button" class="filter-chip" data-home-section="homework">Homework</button>
+        <button type="button" class="filter-chip" data-home-section="timetable">Timetable</button>
+        <button type="button" class="filter-chip" data-home-tab="exams">Exams</button>
+      </div>
+      <div class="chip-row study-hub-row">
+        <button type="button" class="chip-btn" data-home-tab="planner">Study planner</button>
+        <button type="button" class="chip-btn" data-home-tab="life">Study sessions (Focus)</button>
+        <button type="button" class="chip-btn" data-home-tab="notes">Notes & resources</button>
+        <button type="button" class="chip-btn" data-ai-feature="flashcards">Flashcards</button>
+        <button type="button" class="chip-btn" data-ai-feature="revision-assistant">Revision</button>
+        <button type="button" class="chip-btn" data-home-tab="reports">Report / PDF</button>
+      </div>
+      <p class="muted">Resources are your own saved notes and subject notes — INVICTUS does not invent a library. Flashcards and revision are local tools built from your material.</p>
+      ${weakRow ? `<p class="target-result">Needs attention: <strong>${escapeHtml(weakRow.name)}</strong> at ${escapeHtml(weakRow.averagePct)}%${weakRow.reasons.length ? ` — ${escapeHtml(weakRow.reasons.slice(1).join('; ') || weakRow.reasons[0])}` : ''}. <button type="button" class="text-link" data-ai-feature="weak-subject-detector">Why?</button></p>` : ''}
+    </section>
+
     <section class="card academics-hero" aria-label="Academic performance">
       <div class="section-head">
         <h2 class="section-title">Performance</h2>
@@ -496,7 +555,7 @@ function renderAcademics() {
               <small>${last ? `Last: ${escapeHtml(last.mark.exam)} · ${escapeHtml(last.mark.score)}/${escapeHtml(last.mark.max)}${last.dateKey ? ` · ${escapeHtml(last.dateKey)}` : ''}`
                 : (selectedInterval ? 'No marks in this interval' : 'No marks yet')}</small>
             </span>
-            <span class="subject-score-meta">${count} mark${count === 1 ? '' : 's'}<small>${subject.total ? `${calcSubjectAttendancePct(subject)}% attendance` : 'No attendance yet'}</small></span>
+            <span class="subject-score-meta">${count} mark${count === 1 ? '' : 's'}${avg !== null && gradeForPercentage(avg, savedGrading.bands) ? ` · ${escapeHtml(gradeForPercentage(avg, savedGrading.bands).grade)}` : ''}<small>${subject.total ? `${calcSubjectAttendancePct(subject)}% attendance` : 'No attendance yet'}</small></span>
           </button>`).join('') || (state.subjects.length ? '<p class="muted">No subjects match your search.</p>' : '<p class="muted">No subjects yet — add your first real subject above.</p>')}
       </div>
     </div>
@@ -521,11 +580,62 @@ function renderAcademics() {
           : `Even full marks in the remaining ${escapeHtml(targetResult.remainingMax)} cannot reach ${escapeHtml(targetResult.targetPct)}% — you would need ${escapeHtml(targetResult.needed)} more marks.`}</p>` : ''}
     </section>
 
-    <section class="card" id="section-attendance" tabindex="-1" aria-label="Attendance threshold">
-      <h2 class="section-title">Attendance Threshold</h2>
+    <section class="card" id="section-grading" tabindex="-1" aria-label="Your grading rule">
+      <h2 class="section-title">Grades & GPA — your rule only</h2>
+      <p class="muted">INVICTUS does not assume any college grading, GPA or CGPA formula. Type your own bands, one per line as <strong>minimum% grade points</strong> (points optional), for example <strong>90 A+ 4</strong>. Until you save a rule, only plain percentages are shown.</p>
+      ${savedGrading.bands.length ? `<p class="target-result">Overall: <strong>${state.subjects.some((x) => x.marks.length) ? `${escapeHtml(overallAvg)}%` : 'no marks yet'}</strong>${overallGrade ? ` · Grade <strong>${escapeHtml(overallGrade.grade)}</strong> by your rule` : ''}${gpa !== null ? ` · GPA/CGPA (unweighted, your points): <strong>${escapeHtml(gpa)}</strong>` : ' · GPA not shown until every graded subject maps to a band with points'}.</p>` : '<p class="muted">No grading rule saved yet — no grade or GPA is invented.</p>'}
+      <textarea class="textarea" id="gradingBandsInput" rows="4" placeholder="90 A+ 4&#10;80 A 3.7&#10;70 B 3&#10;0 F 0" aria-label="Your grading bands, one per line">${escapeHtml(gradingText)}</textarea>
+      ${grading.errors.length && gradingDraft !== null ? `<p class="muted" role="alert">${escapeHtml(grading.errors.join(' '))}</p>` : ''}
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="saveGradingBtn">Save my grading rule</button>
+        ${savedGrading.bands.length ? '<button type="button" class="btn-secondary" id="clearGradingBtn">Clear rule</button>' : ''}
+        <button type="button" class="btn-secondary" data-home-tab="reports">Report / Print PDF</button>
+      </div>
+    </section>
+
+    <section class="card" id="section-attendance" tabindex="-1" aria-label="Attendance">
+      <div class="section-head">
+        <h2 class="section-title">Attendance</h2>
+        <span class="muted">${overallAtt.total ? `${escapeHtml(overallAtt.pct)}% overall (${escapeHtml(overallAtt.attended)}/${escapeHtml(overallAtt.total)})` : 'No classes recorded yet'}</span>
+      </div>
+      ${state.subjects.length ? state.subjects.map((subject) => `
+        <div class="row-item att-row">
+          <div><strong>${escapeHtml(subject.name)}</strong>
+            <div class="muted">${subject.total ? `${calcSubjectAttendancePct(subject)}% · ${escapeHtml(subject.attended)}/${escapeHtml(subject.total)} classes` : 'No classes yet'}</div></div>
+          <span class="chip-row att-actions">
+            <button type="button" class="chip-btn" data-att-sub="${escapeHtml(subject.id)}">+ Present today</button>
+            <button type="button" class="chip-btn" data-abs-sub="${escapeHtml(subject.id)}">+ Absent today</button>
+          </span>
+        </div>`).join('')
+        : emptyStateHtml('No subjects yet', 'Add a subject above, then mark Present/Absent here. Each mark is saved with today\'s real date.')}
+      <div class="section-head att-month-head">
+        <h3 class="section-title att-subtitle">${escapeHtml(plannerMonthLabel(attendanceMonth))}</h3>
+        <span class="calendar-nav">
+          <button type="button" class="chip-btn" data-att-month="prev" aria-label="Previous month">‹</button>
+          <button type="button" class="chip-btn" data-att-month="today">This month</button>
+          <button type="button" class="chip-btn" data-att-month="next" aria-label="Next month">›</button>
+        </span>
+      </div>
+      <p class="muted">${attMonth.pct === null
+        ? 'No dated attendance records this month.'
+        : `Dated records this month: ${escapeHtml(attMonth.present)} present · ${escapeHtml(attMonth.absent)} absent · ${escapeHtml(attMonth.pct)}%${attMonth.cancelled ? ` · ${escapeHtml(attMonth.cancelled)} cancelled (not counted)` : ''}.`} Older baseline counts stay in subject totals and are not placed on a day.</p>
+      <div class="calendar-weekdays" aria-hidden="true">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d) => `<span>${d}</span>`).join('')}</div>
+      <div class="calendar-grid att-calendar">
+        ${attMonthCells.map((cell) => `<div class="calendar-day att-day ${cell.inMonth ? '' : 'other-month'} ${cell.isToday ? 'is-today' : ''} ${cell.summary && cell.summary.absent ? 'has-absent' : ''} ${cell.summary && cell.summary.present && !cell.summary.absent ? 'has-present' : ''}" aria-label="${escapeHtml(plannerFormatDate(cell.dateKey))}${cell.summary ? `, ${cell.summary.present} present, ${cell.summary.absent} absent` : ''}">
+          <span>${cell.day}</span>
+          ${cell.summary ? `<span class="att-day-meta">${cell.summary.present ? `P${cell.summary.present}` : ''}${cell.summary.absent ? ` A${cell.summary.absent}` : ''}</span>` : '<span class="att-day-meta"></span>'}
+        </div>`).join('')}
+      </div>
+      <h3 class="section-title att-subtitle">Recent history</h3>
+      ${attHistory.length ? attHistory.map((record) => `
+        <div class="row-item"><div><strong>${escapeHtml(record.subjectName)}</strong>
+          <div class="muted">${escapeHtml(plannerFormatDate(record.dateKey))}</div></div>
+          <span class="type-chip ${record.status === 'present' ? 'chip-class' : 'chip-deadline'}">${escapeHtml(record.status)}</span></div>`).join('')
+        : '<p class="muted">No dated attendance history yet. Marks you save from today will appear here.</p>'}
+      <h3 class="section-title att-subtitle">Attendance threshold</h3>
       ${thresholdResult ? `
         <p class="muted">Your saved threshold is <strong>${escapeHtml(thresholdResult.thresholdPct)}%</strong>. Overall attendance: <strong>${thresholdResult.pct === null ? 'no classes recorded yet' : `${escapeHtml(thresholdResult.pct)}% (${escapeHtml(thresholdResult.attended)}/${escapeHtml(thresholdResult.total)})`}</strong>.</p>
-        ${thresholdResult.pct === null ? '<p class="muted">Record Present/Absent from Home, then safe-to-miss guidance will appear here.</p>'
+        ${thresholdResult.pct === null ? '<p class="muted">Record Present/Absent above, then safe-to-miss guidance will appear here.</p>'
           : thresholdResult.mustAttend === null ? '<p class="muted">A 100% threshold cannot be recovered after an absence. Lower the threshold if your college allows it.</p>'
           : thresholdResult.mustAttend > 0 ? `<p class="target-result">Attend the next <strong>${escapeHtml(thresholdResult.mustAttend)}</strong> class${thresholdResult.mustAttend === 1 ? '' : 'es'} in a row to reach ${escapeHtml(thresholdResult.thresholdPct)}%.</p>`
           : `<p class="target-result">You can miss <strong>${escapeHtml(thresholdResult.safeToMiss)}</strong> more class${thresholdResult.safeToMiss === 1 ? '' : 'es'} and stay at or above ${escapeHtml(thresholdResult.thresholdPct)}%.</p>`}`
@@ -719,6 +829,30 @@ function renderPlanner() {
   const unified = plannerUnifiedItems(state, plannerFilter, todayKey);
   const pendingToday = todoToday.length;
   const focusToday = lifeFocusSummary(state, todayKey);
+  // Step 20: Day/Week/Month timetable views + week date strip +
+  // now-line (Step 19 system styling; Planner photo not copied).
+  if (!['day', 'week', 'month'].includes(plannerView)) plannerView = 'day';
+  const strip = plannerDateStrip(state, selectedKey, todayKey);
+  const weekDays = plannerWeekItems(state, selectedKey);
+  const nowDate = new Date();
+  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const nowLabel = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`;
+  const timelineHtml = (() => {
+    if (!dayItems.length) return '';
+    const rows = [];
+    let nowInserted = selectedKey !== todayKey;
+    dayItems.forEach((item) => {
+      if (!nowInserted && item.startMinutes !== null && item.startMinutes >= nowMinutes) {
+        rows.push(`<li class="timeline-now" aria-label="Now, ${nowLabel}"><span>${nowLabel}</span><i></i><em>Now</em></li>`);
+        nowInserted = true;
+      }
+      rows.push(renderPlannerTimelineItem(item));
+    });
+    if (!nowInserted) {
+      rows.push(`<li class="timeline-now" aria-label="Now, ${nowLabel}"><span>${nowLabel}</span><i></i><em>Now</em></li>`);
+    }
+    return `<ol class="timeline">${rows.join('')}</ol>`;
+  })();
 
   return `
     <section class="planner-hero" aria-label="Planner summary">
@@ -735,6 +869,27 @@ function renderPlanner() {
 
     ${renderPlannerQuickCreate(selectedKey)}
 
+    <section class="card planner-views" aria-label="Timetable views">
+      <div class="section-head">
+        <h2 class="section-title">Timetable</h2>
+        <span class="chip-row planner-view-row" role="group" aria-label="Day, week or month view">
+          ${[['day', 'Day'], ['week', 'Week'], ['month', 'Month']].map(([view, label]) =>
+            `<button type="button" class="filter-chip ${plannerView === view ? 'active' : ''}" data-planner-view="${view}" aria-pressed="${plannerView === view}">${label}</button>`).join('')}
+        </span>
+      </div>
+      <div class="date-strip" role="group" aria-label="Week dates">
+        ${strip.map((day) => `<button type="button"
+          class="date-strip-day ${day.isSelected ? 'is-selected' : ''} ${day.isToday ? 'is-today' : ''}"
+          data-cal-date="${escapeHtml(day.dateKey)}" aria-pressed="${day.isSelected}"
+          aria-label="${escapeHtml(plannerFormatDate(day.dateKey))}${day.count ? `, ${day.count} item${day.count === 1 ? '' : 's'}` : ''}">
+          <span>${escapeHtml(day.weekdayShort)}</span><strong>${day.day}</strong>
+          ${day.pendingCount ? `<small>${day.pendingCount}</small>` : '<small></small>'}
+        </button>`).join('')}
+      </div>
+      <p class="muted">Classes, exams, deadlines, study tasks and events — only on their real dates. Exams saved as events appear here too.</p>
+    </section>
+
+    ${plannerView === 'month' ? `
     <section class="card planner-calendar" id="section-calendar" tabindex="-1" aria-label="Calendar">
       <div class="section-head">
         <h2 class="section-title">${escapeHtml(plannerMonthLabel(plannerMonth))}</h2>
@@ -761,14 +916,25 @@ function renderPlanner() {
       </div>
       <p class="muted calendar-legend">Dots come only from your saved classes, events and due dates.</p>
     </section>
+    ` : ''}
 
     <section class="card" aria-label="Schedule timeline">
       <div class="section-head">
-        <h2 class="section-title">Schedule · ${escapeHtml(plannerFormatDate(selectedKey))}</h2>
+        <h2 class="section-title">${plannerView === 'week' ? 'Week schedule' : `Schedule · ${escapeHtml(plannerFormatDate(selectedKey))}`}</h2>
         <button type="button" class="text-link" data-planner-add="event">Add event</button>
       </div>
-      ${dayItems.length ? `<ol class="timeline">${dayItems.map(renderPlannerTimelineItem).join('')}</ol>`
-        : `<p class="muted">Nothing scheduled on this day yet. Add a class, event, homework or deadline with the + Add button and it will appear here on its real date.</p>`}
+      ${plannerView === 'week' ? weekDays.map((day) => `
+        <div class="week-day ${day.dateKey === todayKey ? 'is-today' : ''}">
+          <button type="button" class="week-day-head" data-cal-date="${escapeHtml(day.dateKey)}">
+            <strong>${escapeHtml(plannerFormatDate(day.dateKey))}</strong>
+            <span class="muted">${day.items.length ? `${day.items.length} item${day.items.length === 1 ? '' : 's'}` : 'Nothing scheduled'}</span>
+          </button>
+          ${day.items.map((item) => `<div class="row-item"><div><strong>${escapeHtml(item.title)}</strong>
+            <div class="muted">${escapeHtml(item.timeLabel || 'Any time')} · ${escapeHtml(plannerTypeLabel(item.type))}${item.meta ? ` · ${escapeHtml(item.meta)}` : ''}</div></div>
+            ${renderPlannerItemButtons(item)}</div>`).join('')}
+        </div>`).join('')
+        : dayItems.length ? timelineHtml
+        : emptyStateHtml('Nothing scheduled this day', 'Add a class, event, homework or deadline with the + Add button and it will appear here on its real date.')}
     </section>
 
     <section class="card planner-todo" aria-label="To do today">
@@ -2362,17 +2528,27 @@ function renderOnboarding() {
 
   let body = '';
   if (onboardingStep === 0) {
+    // Step 20: first screen like HARI's photo, original INVICTUS
+    // version — premium black/purple glass, CSS 3D ribbon (no
+    // copied asset), "Think Less. Do More.", Get Started + Sign In.
     body = `
-      <div class="onboarding-orb" aria-hidden="true"><span>${escapeHtml(profileInitials(draft.name || state.profile.name))}</span></div>
+      <div class="ob-hero" aria-hidden="true">
+        <span class="ob-ribbon ob-ribbon-a"></span>
+        <span class="ob-ribbon ob-ribbon-b"></span>
+        <span class="ob-ribbon ob-ribbon-c"></span>
+        <span class="ob-glass-chip ob-chip-study">Study</span>
+        <span class="ob-glass-chip ob-chip-plan">Planner</span>
+        <span class="ob-glass-chip ob-chip-goals">Goals</span>
+        <span class="ob-hero-badge">${escapeHtml(profileInitials(draft.name || state.profile.name))}</span>
+      </div>
       <p class="onboarding-kicker">INVICTUS · Personal Life Management</p>
-      <h2 class="onboarding-title">Welcome${draft.name ? `, ${escapeHtml(draft.name)}` : ''}</h2>
-      <p class="muted onboarding-text">Your academics, planner, notes, goals, habits and focus timer — in one private place on this phone. Everything you save stays on this device and works offline.</p>
-      <ul class="onboarding-points">
-        <li><strong>Real data only</strong><span>No sample marks, fake progress or invented people.</span></li>
-        <li><strong>Local-only for now</strong><span>No account is created here and no password is asked for. The account screen is in Profile, and it stays not connected until Firebase setup is done.</span></li>
-        <li><strong>You are in control</strong><span>Skip now, edit later, export a backup any time from Profile.</span></li>
-      </ul>
+      <h2 class="ob-headline">Think Less.<br />Do More.</h2>
+      <p class="muted onboarding-text">Hey ${escapeHtml(draft.name || state.profile.name || 'HARI')} — your academics, timetable, tasks, notes and goals in one private place. Real data only, saved on this phone, works offline.</p>
       <button type="button" class="btn-primary onboarding-cta" id="onboardingStartBtn">Get Started</button>
+      <button type="button" class="btn-secondary ob-signin" id="onboardingSignInBtn">Sign In</button>
+      <p class="muted ob-signin-note">${accountConfigured
+        ? 'Sign In opens your INVICTUS account in Profile.'
+        : 'Account is not connected yet — Sign In shows the honest setup state in Profile. Nothing is sent anywhere.'}</p>
       ${skipBtn}`;
   } else if (onboardingStep === 1) {
     body = `
@@ -2512,7 +2688,7 @@ function renderAccountCard() {
          </div>`
       : `<button type="button" class="btn-secondary profile-signout" id="signOutBtn" ${busy ? 'disabled' : ''}>Sign out</button>`;
     return `
-    <section class="card profile-account" aria-label="Account">
+    <section class="card profile-account" id="section-account" tabindex="-1" aria-label="Account">
       <div class="section-head">
         <h2 class="section-title">Account</h2>
         <span class="type-chip chip-class">${ui.chip}</span>
@@ -2544,7 +2720,7 @@ function renderAccountCard() {
     : mode === 'forgot' ? 'Send reset email' : 'Log in';
 
   return `
-    <section class="card profile-account" aria-label="Account">
+    <section class="card profile-account" id="section-account" tabindex="-1" aria-label="Account">
       <div class="section-head">
         <h2 class="section-title">${ui.heading}</h2>
         <span class="type-chip chip-event">${ui.chip}</span>
@@ -3492,6 +3668,26 @@ function bindEvents() {
     };
   });
 
+  // Step 20 purple quick-add in the pill nav: real Planner
+  // quick-create (task/homework/deadline/event/class), no fake sheet.
+  const quickAddBtn = document.getElementById('quickAddBtn');
+  if (quickAddBtn) {
+    quickAddBtn.onclick = () => {
+      if (!state) return;
+      onboardingOpen = false;
+      menuOpen = false;
+      stopVoiceInput();
+      plannerQuickOpen = true;
+      plannerQuickType = 'task';
+      plannerSelectedDate = plannerTodayKey();
+      activeTab = 'planner';
+      activeSectionId = 'planner';
+      pendingFocusId = '';
+      renderApp();
+      document.getElementById('plannerTitleInput')?.focus();
+    };
+  }
+
   // Step 15 menu bar + Main sections sheet.
   const menuBtn = document.getElementById('menuBtn');
   if (menuBtn) {
@@ -3694,6 +3890,15 @@ function bindEvents() {
       renderApp();
     };
   });
+  document.querySelectorAll('[data-home-grade]').forEach((btn) => {
+    btn.onclick = () => {
+      selectedSubjectId = btn.dataset.homeGrade;
+      openMenuSection(menuSectionById('marksheets'));
+    };
+  });
+  document.querySelectorAll('[data-home-section]').forEach((btn) => {
+    btn.onclick = () => openMenuSection(menuSectionById(btn.dataset.homeSection));
+  });
 
   document.querySelectorAll('[data-att-sub]').forEach((btn) => {
     btn.onclick = () => performDbOperation(
@@ -3869,6 +4074,41 @@ function bindEvents() {
     };
   }
 
+  const saveGradingBtn = document.getElementById('saveGradingBtn');
+  if (saveGradingBtn) {
+    saveGradingBtn.onclick = () => {
+      const text = document.getElementById('gradingBandsInput').value;
+      const parsed = parseGradingBands(text);
+      gradingDraft = text;
+      if (!parsed.bands.length || parsed.errors.length) {
+        setAppStatus(parsed.errors[0] ||
+          'Add at least one band, e.g. 90 A+ 4. Nothing was saved.', true);
+        renderApp();
+        return;
+      }
+      gradingDraft = null;
+      commit({ ...state, preferences: { ...state.preferences, gradingBands: text.trim() } },
+        'Your grading rule saved. Grades now use only your bands.');
+    };
+  }
+  const clearGradingBtn = document.getElementById('clearGradingBtn');
+  if (clearGradingBtn) {
+    clearGradingBtn.onclick = () => {
+      gradingDraft = null;
+      commit({ ...state, preferences: { ...state.preferences, gradingBands: '' } },
+        'Grading rule cleared. Percentages only again.');
+    };
+  }
+  document.querySelectorAll('[data-att-month]').forEach((btn) => {
+    btn.onclick = () => {
+      const action = btn.dataset.attMonth;
+      attendanceMonth = action === 'today'
+        ? plannerMonthKey(plannerTodayKey())
+        : plannerShiftMonth(attendanceMonth, action === 'prev' ? -1 : 1);
+      renderApp();
+    };
+  });
+
   const saveMarkBtn = document.getElementById('saveMarkBtn');
   if (saveMarkBtn) {
     saveMarkBtn.onclick = () => {
@@ -4002,6 +4242,9 @@ function bindEvents() {
     };
   }
 
+  document.querySelectorAll('[data-planner-view]').forEach((btn) => {
+    btn.onclick = () => { plannerView = btn.dataset.plannerView; renderApp(); };
+  });
   document.querySelectorAll('[data-cal-nav]').forEach((btn) => {
     btn.onclick = () => {
       const todayKey = plannerTodayKey();
@@ -4752,6 +4995,21 @@ function bindEvents() {
   const onboardingStartBtn = document.getElementById('onboardingStartBtn');
   if (onboardingStartBtn) {
     onboardingStartBtn.onclick = () => { onboardingStep = 1; renderApp(); };
+  }
+  const onboardingSignInBtn = document.getElementById('onboardingSignInBtn');
+  if (onboardingSignInBtn) {
+    onboardingSignInBtn.onclick = () => {
+      // Real account screen in Profile (honest not-connected state
+      // until HARI's Firebase config exists). Onboarding flag is
+      // not faked as completed.
+      onboardingOpen = false;
+      onboardingDraft = null;
+      accountMode = 'login';
+      activeTab = 'profile';
+      activeSectionId = 'profile';
+      pendingFocusId = 'section-account';
+      renderApp();
+    };
   }
   const onboardingNextBtn = document.getElementById('onboardingNextBtn');
   if (onboardingNextBtn) {
