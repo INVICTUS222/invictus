@@ -155,7 +155,7 @@ function plannerClassItem(entry, dateKey) {
     type: 'class',
     id: entry.id,
     title: entry.title,
-    meta: entry.tag || 'Class',
+    meta: [entry.kind === 'break' ? 'Break' : (entry.tag || 'Class'), entry.room, entry.teacher].filter(Boolean).join(' · '),
     timeLabel,
     startMinutes,
     dateKey,
@@ -216,7 +216,9 @@ function plannerDayItems(state, dateKey) {
   const weekday = plannerWeekday(dateKey);
   const items = [];
   (state.timetable || []).forEach((entry) => {
-    if (plannerValidDateKey(entry.date)) {
+    if (entry.recurrence === 'daily') {
+      items.push(plannerClassItem(entry, dateKey));
+    } else if (plannerValidDateKey(entry.date)) {
       if (entry.date === dateKey) items.push(plannerClassItem(entry, dateKey));
     } else if (Number.isInteger(entry.dayOfWeek) && entry.dayOfWeek === weekday) {
       items.push(plannerClassItem(entry, dateKey));
@@ -357,6 +359,8 @@ function addPlannerTask(db, input = {}) {
     reminderAt: null,
     completedAt: null,
     xpAwarded: false,
+    recurrence: TASK_RECURRENCES.includes(input.recurrence) ? input.recurrence : 'none',
+    attachment: attachmentClean(input.attachment),
   };
   return { ...db, homework: [task, ...(db.homework || [])] };
 }
@@ -384,6 +388,7 @@ function addHomeworkTask(db, subject, title, due = 'Tomorrow', priority = 'Mediu
 
 function toggleHomeworkTask(db, id) {
   let points = Number(db.points) || 0;
+  let spawned = null;
   const homework = db.homework.map((h) => {
     if (h.id !== id) return h;
     const done = !h.done;
@@ -391,6 +396,13 @@ function toggleHomeworkTask(db, id) {
     // re-completing never awards XP twice.
     const award = done && h.xpAwarded !== true;
     if (award) points += INVICTUS_XP_RULES.task;
+    if (done && TASK_RECURRENCES.includes(h.recurrence) && h.recurrence !== 'none') {
+      const base = plannerTaskDateKey(h) || plannerTodayKey();
+      const nextDue = plannerNextRecurrence(base, h.recurrence);
+      spawned = { ...h, id: plannerMakeId('task'), done: false, completedAt: null,
+        xpAwarded: false, dueDate: nextDue, due: nextDue,
+        subtasks: (h.subtasks || []).map((sub) => ({ ...sub, done: false, xpAwarded: false })) };
+    }
     return {
       ...h,
       done,
@@ -398,7 +410,7 @@ function toggleHomeworkTask(db, id) {
       xpAwarded: h.xpAwarded === true || award,
     };
   });
-  return { ...db, homework, points };
+  return { ...db, homework: spawned ? [spawned, ...homework] : homework, points };
 }
 
 function togglePlannerStar(db, id) {
@@ -475,6 +487,10 @@ function addPlannerClass(db, input = {}) {
     startTime,
     endTime,
     time: startTime ? `${startTime}${endTime ? ` – ${endTime}` : ''}` : '',
+    room: String(input.room || '').trim().slice(0, 60),
+    teacher: String(input.teacher || '').trim().slice(0, 80),
+    kind: input.kind === 'break' ? 'break' : 'class',
+    recurrence: ['weekly', 'once', 'daily'].includes(input.recurrence) ? input.recurrence : 'weekly',
   };
   return { ...db, timetable: [...(db.timetable || []), entry] };
 }
@@ -567,4 +583,51 @@ function homeTodayStats(state, todayKey, nowMinutes) {
     task.done && typeof task.completedAt === 'string' &&
     task.completedAt.slice(0, 10) === todayKey).length;
   return { current, inProgress, completed };
+}
+
+// Step 24 — recurring tasks, small local attachments, homework filter.
+const TASK_RECURRENCES = ['none', 'daily', 'weekly', 'monthly'];
+function plannerNextRecurrence(dateKey, recurrence) {
+  if (recurrence === 'daily') return plannerAddDays(dateKey, 1);
+  if (recurrence === 'weekly') return plannerAddDays(dateKey, 7);
+  if (recurrence === 'monthly') {
+    const [y, m, d] = dateKey.split('-').map(Number);
+    const next = new Date(Date.UTC(y, m, 1));
+    const lastDay = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
+    return `${next.getUTCFullYear()}-${plannerPad(next.getUTCMonth() + 1)}-${plannerPad(Math.min(d, lastDay))}`;
+  }
+  return dateKey;
+}
+// Attachments are tiny local files only (fits the 10k-char record
+// limit): images/text/small PDF data URLs, never uploaded anywhere.
+const ATTACHMENT_MAX_DATA_URL = 9500;
+function attachmentClean(value) {
+  if (!value || typeof value !== 'object') return null;
+  const dataUrl = String(value.dataUrl || '');
+  if (dataUrl.length > ATTACHMENT_MAX_DATA_URL ||
+      !/^data:(image\/(png|jpeg|webp)|text\/plain|application\/pdf);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) return null;
+  return { name: String(value.name || 'attachment').slice(0, 120),
+    type: String(value.type || '').slice(0, 80), dataUrl };
+}
+function attachmentFileError(file) {
+  if (!file) return 'Choose a file first.';
+  if (!['image/png', 'image/jpeg', 'image/webp', 'text/plain', 'application/pdf'].includes(file.type)) {
+    return 'Only PNG/JPEG/WebP images, plain text or PDF attachments are supported.';
+  }
+  if (file.size > 7000) {
+    return 'Attachment is too large for safe on-device storage (max about 7 KB). ' +
+      'INVICTUS stores attachments inside your local backup, so only tiny files fit.';
+  }
+  return '';
+}
+function plannerFilterTasks(tasks, { search = '', priority = '', status = '', subjectId = '' } = {}) {
+  const needle = String(search).trim().toLocaleLowerCase();
+  return (tasks || []).filter((task) => {
+    if (priority && task.priority !== priority) return false;
+    if (status === 'pending' && task.done) return false;
+    if (status === 'done' && !task.done) return false;
+    if (subjectId && task.subjectId !== subjectId) return false;
+    if (needle && ![task.title, task.subject].join(' ').toLocaleLowerCase().includes(needle)) return false;
+    return true;
+  });
 }

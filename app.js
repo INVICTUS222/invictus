@@ -13,7 +13,11 @@ let plannerFilter = 'all';
 let plannerView = 'day'; // Step 20: day | week | month
 let attendanceMonth = '';
 let gradingDraft = null; // null = show saved rule
-let plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '' };
+let plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '', room: '', teacher: '', classKind: 'class', classRecurrence: 'weekly', taskRecurrence: 'none' };
+let plannerAttachment = null;
+let noteAttachment = null;
+let plannerSearchQuery = '';
+let plannerPriorityFilter = '';
 let noteSearchQuery = '';
 let noteTagFilter = '';
 let editingNoteId = '';
@@ -867,6 +871,30 @@ function renderPlannerQuickCreate(selectedKey) {
       ${isTask ? `
       <textarea class="textarea" id="plannerSubtasksInput" rows="3"
         placeholder="Subtasks — one per line (optional)" aria-label="Subtasks, one per line">${escapeHtml(plannerDraft.subtasks)}</textarea>` : ''}
+      ${type === 'class' ? `
+      <div class="form-row">
+        <input class="input" id="plannerRoomInput" placeholder="Room (optional)" aria-label="Room" value="${escapeHtml(plannerDraft.room)}" />
+        <input class="input" id="plannerTeacherInput" placeholder="Teacher (optional)" aria-label="Teacher" value="${escapeHtml(plannerDraft.teacher)}" />
+      </div>
+      <div class="form-row">
+        <select class="select" id="plannerClassKindSelect" aria-label="Class or break">
+          <option value="class" ${plannerDraft.classKind === 'class' ? 'selected' : ''}>Class</option>
+          <option value="break" ${plannerDraft.classKind === 'break' ? 'selected' : ''}>Break</option>
+        </select>
+        <select class="select" id="plannerClassRecurrenceSelect" aria-label="Class recurrence">
+          <option value="weekly" ${plannerDraft.classRecurrence === 'weekly' ? 'selected' : ''}>Repeats weekly</option>
+          <option value="daily" ${plannerDraft.classRecurrence === 'daily' ? 'selected' : ''}>Every day</option>
+          <option value="once" ${plannerDraft.classRecurrence === 'once' ? 'selected' : ''}>One time only</option>
+        </select>
+      </div>` : ''}
+      ${isTask ? `
+      <div class="form-row">
+        <select class="select" id="plannerTaskRecurrenceSelect" aria-label="Task recurrence">
+          ${TASK_RECURRENCES.map((r) => `<option value="${r}" ${plannerDraft.taskRecurrence === r ? 'selected' : ''}>${r === 'none' ? 'Does not repeat' : `Repeats ${r}`}</option>`).join('')}
+        </select>
+        <label class="btn-secondary file-label" for="plannerAttachmentInput" tabindex="0" role="button">${plannerAttachment ? `Attached: ${escapeHtml(plannerAttachment.name)}` : 'Attach tiny file (max ~7 KB)'}</label>
+        <input class="input" id="plannerAttachmentInput" type="file" accept="image/png,image/jpeg,image/webp,text/plain,application/pdf" hidden />
+      </div>` : ''}
       <p class="muted">${type === 'class'
         ? 'A class repeats every week on the weekday you pick. INVICTUS does not guess your college timetable — add only your real slots.'
         : isTask
@@ -886,7 +914,10 @@ function renderPlanner() {
   const todoToday = plannerTodoToday(state, todayKey);
   const upcoming = plannerUpcomingEvents(state, todayKey, 5);
   const undatedEvents = plannerUndatedEvents(state);
-  const unified = plannerUnifiedItems(state, plannerFilter, todayKey);
+  const unifiedAll = plannerUnifiedItems(state, plannerFilter, todayKey);
+  const unified = plannerPriorityFilter
+    ? unifiedAll.filter((item) => item.raw?.priority === plannerPriorityFilter)
+    : unifiedAll;
   const pendingToday = todoToday.length;
   const focusToday = lifeFocusSummary(state, todayKey);
   // Step 20: Day/Week/Month timetable views + week date strip +
@@ -1032,15 +1063,22 @@ function renderPlanner() {
           <button type="button" class="filter-chip ${plannerFilter === filter ? 'active' : ''}"
             data-planner-filter="${filter}" aria-pressed="${plannerFilter === filter}">${label}</button>`).join('')}
       </div>
+      <div class="form-row">
+        <input class="input" id="plannerSearchInput" placeholder="Search planner…" aria-label="Search planner items" value="${escapeHtml(plannerSearchQuery)}" />
+        <select class="select" id="plannerPriorityFilterSelect" aria-label="Filter by priority">
+          <option value="">All priorities</option>
+          ${['High', 'Medium', 'Low'].map((pr) => `<option ${plannerPriorityFilter === pr ? 'selected' : ''}>${pr}</option>`).join('')}
+        </select>
+      </div>
       ${unified.length ? unified.map((item) => `
-        <div class="row-item planner-unified-row ${item.done ? 'is-done' : ''}">
+        <div class="row-item planner-unified-row ${item.done ? 'is-done' : ''}" data-planner-row="${escapeHtml([item.title, item.meta].join(' ').toLocaleLowerCase())}">
           <div class="planner-unified-main">
             <strong>${escapeHtml(item.title)}</strong>
             <div class="muted">${escapeHtml(plannerTypeLabel(item.type))} · ${escapeHtml(item.meta)} · ${escapeHtml(
               item.type === 'class' ? item.weekdayLabel
                 : item.type === 'event'
                   ? (item.dateKey ? plannerFormatDate(item.dateKey) : `Saved date: ${item.savedDateText || 'none'}`)
-                  : item.dueLabel)}${item.timeLabel ? ` · ${escapeHtml(item.timeLabel)}` : ''}${item.subtaskTotal ? ` · ${item.subtaskDone}/${item.subtaskTotal} subtasks` : ''}</div>
+                  : item.dueLabel)}${item.timeLabel ? ` · ${escapeHtml(item.timeLabel)}` : ''}${item.subtaskTotal ? ` · ${item.subtaskDone}/${item.subtaskTotal} subtasks` : ''}${item.raw?.recurrence && item.raw.recurrence !== 'none' ? ` · repeats ${escapeHtml(item.raw.recurrence)}` : ''}${item.raw?.attachment ? ` · attachment: ${escapeHtml(item.raw.attachment.name)}` : ''}</div>
           </div>
           ${renderPlannerItemButtons(item)}
         </div>`).join('')
@@ -1285,7 +1323,8 @@ function renderNoteCard(note) {
         ${note.pinned ? '<span class="type-chip chip-event">Pinned</span>' : ''}
       </div>
       <p class="muted note-meta">${escapeHtml(noteMetaLabel(note))}</p>
-      ${note.body ? `<p class="note-body">${escapeHtml(note.body)}</p>` : ''}
+      ${note.body ? `<div class="note-body note-rich">${noteRichHtml(note.body)}</div>` : ''}
+      ${note.attachment ? `<p class="muted">Attachment: <a href="${escapeHtml(note.attachment.dataUrl)}" download="${escapeHtml(note.attachment.name)}">${escapeHtml(note.attachment.name)}</a> (stored on this device)</p>` : ''}
       ${(note.tags || []).length ? `<div class="note-tags">${note.tags.map((tag) => `
         <button type="button" class="note-tag" data-note-tag="${escapeHtml(tag)}">#${escapeHtml(tag)}</button>`).join('')}</div>` : ''}
       <div class="chip-row note-actions">
@@ -1378,6 +1417,13 @@ function renderNotes() {
         <input type="checkbox" id="notePinnedInput" ${noteDraft.pinned ? 'checked' : ''} />
         Pin this note to the top
       </label>
+      <p class="muted">Safe formatting: **bold**, *italic*, \`code\`, # heading, - list. Raw HTML is always shown as text, never run.</p>
+      ${noteDraft.body ? `<details class="note-preview"><summary>Formatted preview</summary><div class="note-rich">${noteRichHtml(noteDraft.body)}</div></details>` : ''}
+      <div class="chip-row">
+        <label class="btn-secondary file-label" for="noteAttachmentInput" tabindex="0" role="button">${noteAttachment ? `Attached: ${escapeHtml(noteAttachment.name)}` : 'Attach tiny file (max ~7 KB)'}</label>
+        <input class="input" id="noteAttachmentInput" type="file" accept="image/png,image/jpeg,image/webp,text/plain,application/pdf" hidden />
+        ${noteAttachment ? '<button type="button" class="btn-secondary" id="removeNoteAttachmentBtn">Remove attachment</button>' : ''}
+      </div>
       <div class="chip-row note-actions">
         <button type="button" class="btn-primary" id="saveNoteBtn">${editing ? 'Save changes' : 'Save note'}</button>
         ${editing ? '<button type="button" class="btn-secondary" id="cancelEditNoteBtn">Cancel edit</button>' : ''}
@@ -4758,6 +4804,11 @@ function bindEvents() {
       subjectId: document.getElementById('plannerSubjectSelect')?.value || '',
       priority: document.getElementById('plannerPrioritySelect')?.value || 'Medium',
       subtasks: document.getElementById('plannerSubtasksInput')?.value || '',
+      room: document.getElementById('plannerRoomInput')?.value || plannerDraft.room || '',
+      teacher: document.getElementById('plannerTeacherInput')?.value || plannerDraft.teacher || '',
+      classKind: document.getElementById('plannerClassKindSelect')?.value || plannerDraft.classKind || 'class',
+      classRecurrence: document.getElementById('plannerClassRecurrenceSelect')?.value || plannerDraft.classRecurrence || 'weekly',
+      taskRecurrence: document.getElementById('plannerTaskRecurrenceSelect')?.value || plannerDraft.taskRecurrence || 'none',
     };
   };
 
@@ -4792,6 +4843,44 @@ function bindEvents() {
       renderApp();
     };
   });
+  const readAttachment = async (file) => {
+    const error = attachmentFileError(file);
+    if (error) throw new Error(error);
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const clean = attachmentClean({ name: file.name, type: file.type, dataUrl });
+    if (!clean) throw new Error('That attachment could not be stored safely on this device.');
+    return clean;
+  };
+  const plannerAttachmentInput = document.getElementById('plannerAttachmentInput');
+  if (plannerAttachmentInput) {
+    plannerAttachmentInput.onchange = async (event) => {
+      const [file] = event.target.files || []; event.target.value = '';
+      if (!file) return;
+      capturePlannerDraft();
+      try { plannerAttachment = await readAttachment(file); setAppStatus('Attachment ready. It stays on this device.'); }
+      catch (error) { plannerAttachment = null; setAppStatus(error.message, true); }
+      renderApp();
+    };
+  }
+  const plannerSearchInput = document.getElementById('plannerSearchInput');
+  if (plannerSearchInput) {
+    plannerSearchInput.oninput = () => {
+      plannerSearchQuery = plannerSearchInput.value;
+      const needle = plannerSearchQuery.trim().toLocaleLowerCase();
+      document.querySelectorAll('[data-planner-row]').forEach((row) => {
+        row.style.display = !needle || (row.dataset.plannerRow || '').includes(needle) ? '' : 'none';
+      });
+    };
+  }
+  const plannerPrioritySelect = document.getElementById('plannerPriorityFilterSelect');
+  if (plannerPrioritySelect) {
+    plannerPrioritySelect.onchange = () => { plannerPriorityFilter = plannerPrioritySelect.value; renderApp(); };
+  }
   const plannerSaveBtn = document.getElementById('plannerSaveBtn');
   if (plannerSaveBtn) {
     plannerSaveBtn.onclick = () => {
@@ -4815,6 +4904,8 @@ function bindEvents() {
           dueTime: time || null,
           priority,
           subtasks: subtasks.split('\n'),
+          recurrence: plannerDraft.taskRecurrence,
+          attachment: plannerAttachment,
         });
         message = `${plannerTypeLabel(plannerQuickType)} saved.`;
       } else if (plannerQuickType === 'event') {
@@ -4830,13 +4921,17 @@ function bindEvents() {
           title,
           subjectId: subject?.id || null,
           tag: subject?.name || 'Class',
-          dayOfWeek: plannerWeekday(date),
+          dayOfWeek: plannerDraft.classRecurrence === 'once' ? null : plannerWeekday(date),
+          date: plannerDraft.classRecurrence === 'once' ? date : null,
           startTime: time,
           endTime: endTime || null,
+          room: plannerDraft.room, teacher: plannerDraft.teacher,
+          kind: plannerDraft.classKind, recurrence: plannerDraft.classRecurrence,
         });
-        message = `Class saved for every ${PLANNER_WEEKDAYS[plannerWeekday(date)]}.`;
+        message = plannerDraft.classRecurrence === 'daily' ? 'Saved for every day.' : plannerDraft.classRecurrence === 'once' ? 'Saved for that date only.' : `Class saved for every ${PLANNER_WEEKDAYS[plannerWeekday(date)]}.`;
       }
-      plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '' };
+      plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '', room: '', teacher: '', classKind: 'class', classRecurrence: 'weekly', taskRecurrence: 'none' };
+      plannerAttachment = null;
       plannerQuickOpen = false;
       if (plannerValidDateKey(date)) {
         plannerSelectedDate = date;
@@ -5052,6 +5147,31 @@ function bindEvents() {
       commit(upsertDailyNote(state, dailyNoteDate, body), 'Daily note saved.');
     };
   }
+  const noteAttachmentInput = document.getElementById('noteAttachmentInput');
+  if (noteAttachmentInput) {
+    noteAttachmentInput.onchange = async (event) => {
+      const [file] = event.target.files || []; event.target.value = '';
+      if (!file) return;
+      captureNoteDrafts();
+      try {
+        const error = attachmentFileError(file);
+        if (error) throw new Error(error);
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject; reader.readAsDataURL(file);
+        });
+        noteAttachment = attachmentClean({ name: file.name, type: file.type, dataUrl });
+        if (!noteAttachment) throw new Error('That attachment could not be stored safely.');
+        setAppStatus('Attachment ready. It stays on this device.');
+      } catch (error) { noteAttachment = null; setAppStatus(error.message, true); }
+      renderApp();
+    };
+  }
+  const removeNoteAttachmentBtn = document.getElementById('removeNoteAttachmentBtn');
+  if (removeNoteAttachmentBtn) removeNoteAttachmentBtn.onclick = () => {
+    captureNoteDrafts(); noteAttachment = null; renderApp();
+  };
   const saveNoteBtn = document.getElementById('saveNoteBtn');
   if (saveNoteBtn) {
     saveNoteBtn.onclick = () => {
@@ -5061,13 +5181,14 @@ function bindEvents() {
         renderApp();
         return;
       }
-      const input = { ...noteDraft, tags: noteNormalizeTags(noteDraft.tags) };
+      const input = { ...noteDraft, tags: noteNormalizeTags(noteDraft.tags), attachment: noteAttachment };
       const wasEditing = Boolean(editingNoteId);
       const nextState = wasEditing
         ? updateNote(state, editingNoteId, input)
         : addNote(state, input);
       editingNoteId = '';
       noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+      noteAttachment = null;
       commit(nextState, wasEditing ? 'Note updated.' : 'Note saved.');
     };
   }
@@ -5131,6 +5252,7 @@ function bindEvents() {
         subjectId: note.subjectId || '',
         pinned: Boolean(note.pinned),
       };
+      noteAttachment = note.attachment || null;
       renderApp();
       document.getElementById('noteTitleInput')?.focus();
     };

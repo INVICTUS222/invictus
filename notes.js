@@ -39,6 +39,7 @@ function noteCleanInput(input = {}) {
     kind,
     date: kind === 'daily' ? date : date,
     subjectId: input.subjectId || null,
+    attachment: typeof attachmentClean === 'function' ? attachmentClean(input.attachment) : null,
   };
 }
 
@@ -322,3 +323,34 @@ const ASSISTANT_HELP_TEXT =
   '"add homework Physics worksheet", "add note Idea for project", ' +
   '"show today", "plan my day", "organise tasks", "prioritise", ' +
   '"search notes physics", "help".';
+
+// Step 24 — safe rich text: escape FIRST, then apply a tiny
+// markdown-lite (**bold**, *italic*, `code`, # heading, - list).
+// Raw HTML in a note can never become markup.
+function noteEscapeHtml(value) {
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function noteRichHtml(body) {
+  const lines = String(body || '').split('\n');
+  const out = []; let inList = false;
+  const inline = (text) => noteEscapeHtml(text)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('- ')) {
+      if (!inList) { out.push('<ul class="note-rich-list">'); inList = true; }
+      out.push(`<li>${inline(trimmed.slice(2))}</li>`);
+      continue;
+    }
+    if (inList) { out.push('</ul>'); inList = false; }
+    if (!trimmed) continue;
+    if (trimmed.startsWith('## ')) out.push(`<h4>${inline(trimmed.slice(3))}</h4>`);
+    else if (trimmed.startsWith('# ')) out.push(`<h3>${inline(trimmed.slice(2))}</h3>`);
+    else out.push(`<p>${inline(trimmed)}</p>`);
+  }
+  if (inList) out.push('</ul>');
+  return out.join('');
+}

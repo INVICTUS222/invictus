@@ -1432,3 +1432,11 @@ body.invictus-light[data-accent="lavender"] { --accent: #7c3aed; }
   cursor: pointer; font-weight: 750; padding: 4px 0; }
 .widget-customize .toggle-row { padding: 8px 0; }
 .subject-details-edit { margin: 10px 0; display: grid; gap: 8px; }
+
+/* Step 24 — rich notes */
+.note-rich h3 { margin: 8px 0 4px; font-size: 17px; }
+.note-rich h4 { margin: 8px 0 4px; font-size: 15px; }
+.note-rich p { margin: 4px 0; }
+.note-rich-list { margin: 4px 0 4px 18px; padding: 0; }
+.note-rich code { background: rgba(168,85,247,.18); padding: 1px 5px; border-radius: 6px; }
+.note-preview summary { cursor: pointer; font-weight: 700; padding: 4px 0; }

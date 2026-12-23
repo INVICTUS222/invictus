@@ -604,6 +604,17 @@ function invictusValidateSnapshot(snapshot) {
          !/^([01]\d|2[0-3]):[0-5]\d$/.test(task.dueTime))) {
       errors.push(`Task "${task.id}" has an invalid due time.`);
     }
+    if (task.recurrence !== undefined && task.recurrence !== null &&
+        !['none', 'daily', 'weekly', 'monthly'].includes(task.recurrence)) {
+      errors.push(`Task "${task.id}" has an invalid recurrence.`);
+    }
+    if (task.attachment !== undefined && task.attachment !== null &&
+        (!invictusIsObject(task.attachment) ||
+         typeof task.attachment.dataUrl !== 'string' ||
+         task.attachment.dataUrl.length > 9500 ||
+         !/^data:(image\/(png|jpeg|webp)|text\/plain|application\/pdf);base64,/.test(task.attachment.dataUrl))) {
+      errors.push(`Task "${task.id}" attachment must be a tiny local image/text/PDF file.`);
+    }
     if (task.subtasks !== null && task.subtasks !== undefined) {
       if (!Array.isArray(task.subtasks)) {
         errors.push(`Task "${task.id}" subtasks must be a list.`);
@@ -650,6 +661,19 @@ function invictusValidateSnapshot(snapshot) {
     if (entry.date !== null && entry.date !== undefined &&
         !invictusValidDateString(entry.date)) {
       errors.push(`Timetable entry "${entry.id}" has an invalid date.`);
+    }
+    for (const field of ['room', 'teacher']) {
+      if (entry[field] !== undefined &&
+          (typeof entry[field] !== 'string' || entry[field].length > 120)) {
+        errors.push(`Timetable entry "${entry.id}" ${field} must be short text.`);
+      }
+    }
+    if (entry.kind !== undefined && !['class', 'break'].includes(entry.kind)) {
+      errors.push(`Timetable entry "${entry.id}" has an invalid kind.`);
+    }
+    if (entry.recurrence !== undefined &&
+        !['weekly', 'once', 'daily'].includes(entry.recurrence)) {
+      errors.push(`Timetable entry "${entry.id}" has an invalid recurrence.`);
     }
   }
 
@@ -710,6 +734,13 @@ function invictusValidateSnapshot(snapshot) {
     if (note.date !== null && note.date !== undefined &&
         !invictusValidDateString(note.date)) {
       errors.push(`Note "${note.id}" has an invalid date.`);
+    }
+    if (note.attachment !== undefined && note.attachment !== null &&
+        (!invictusIsObject(note.attachment) ||
+         typeof note.attachment.dataUrl !== 'string' ||
+         note.attachment.dataUrl.length > 9500 ||
+         !/^data:(image\/(png|jpeg|webp)|text\/plain|application\/pdf);base64,/.test(note.attachment.dataUrl))) {
+      errors.push(`Note "${note.id}" attachment must be a tiny local image/text/PDF file.`);
     }
     if (note.kind === 'daily' && !invictusValidDateString(note.date)) {
       errors.push(`Daily note "${note.id}" must have a valid date.`);
