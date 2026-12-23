@@ -121,3 +121,30 @@ function subjectShareText(subject, bands) {
   }
   return lines.join('\n');
 }
+
+// Step 29: correct typos without losing history.
+function updateExamScore(db, subjectId, markId, patch = {}) {
+  return { ...db, subjects: db.subjects.map((sub) => sub.id !== subjectId ? sub : {
+    ...sub, marks: sub.marks.map((m) => {
+      if (m.id !== markId) return m;
+      const max = Number(patch.max) > 0 ? Number(patch.max) : m.max;
+      return { ...m, exam: String(patch.exam || '').trim() || m.exam,
+        score: Math.max(0, Math.min(max, Number(patch.score))),
+        max, date: /^\d{4}-\d{2}-\d{2}$/.test(patch.date || '') ? patch.date : null,
+        type: MARK_TYPES.includes(patch.type) ? patch.type : m.type,
+        weight: Number(patch.weight) > 0 ? Math.min(100, Number(patch.weight)) : 1 };
+    }) }) };
+}
+function deleteExamScore(db, subjectId, markId) {
+  return { ...db, subjects: db.subjects.map((sub) => sub.id !== subjectId ? sub
+    : { ...sub, marks: sub.marks.filter((m) => m.id !== markId) }) };
+}
+function renameChapter(db, subjectId, chapterId, title) {
+  const clean = String(title || '').trim(); if (!clean) return db;
+  return { ...db, subjects: db.subjects.map((sub) => sub.id !== subjectId ? sub
+    : { ...sub, chapters: sub.chapters.map((c) => c.id === chapterId ? { ...c, title: clean } : c) }) };
+}
+function deleteChapter(db, subjectId, chapterId) {
+  return { ...db, subjects: db.subjects.map((sub) => sub.id !== subjectId ? sub
+    : { ...sub, chapters: sub.chapters.filter((c) => c.id !== chapterId) }) };
+}

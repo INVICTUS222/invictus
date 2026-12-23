@@ -1514,3 +1514,6 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 .combo-import-label{display:inline-flex;align-items:center;min-height:44px;cursor:pointer}
 .combo-guidance{margin-top:12px;padding:12px;border-radius:14px;background:rgba(139,92,246,.12)}
 @media (max-width:560px){.combo-row{align-items:flex-start}.combo-type{max-width:118px}}
+
+/* Step 29 */
+.home-avatar-img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}

@@ -39,7 +39,7 @@ const DEFAULT_INVICTUS_DB = {
     aiHistory: [],
     notificationPrefs: {
       exams: true, homework: true, deadlines: true, timetable: true,
-      study: true, attendance: true, ai: true,
+      study: true, attendance: true, ai: true, habits: true, life: true,
     },
     dashboardWidgets: {},
   },
@@ -412,8 +412,8 @@ function invictusValidateSettings(snapshot, errors) {
     }
     for (const [field, keys] of [
       ['aiShare', ['subjects', 'marks', 'attendance', 'tasks', 'notes']],
-      ['notificationPrefs', ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai']],
-      ['dashboardWidgets', ['focus', 'stats', 'next', 'average', 'counters', 'watch', 'ai', 'homework', 'grades']],
+      ['notificationPrefs', ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai', 'habits', 'life']],
+      ['dashboardWidgets', ['focus', 'stats', 'next', 'average', 'counters', 'watch', 'ai', 'homework', 'grades', 'life']],
     ]) {
       if (preferences[field] !== undefined &&
           (!invictusIsObject(preferences[field]) ||
@@ -654,7 +654,7 @@ function invictusValidateSnapshot(snapshot) {
       errors.push(`Task "${task.id}" xpAwarded must be true or false.`);
     }
     if (task.kind !== null && task.kind !== undefined &&
-        !['task', 'homework', 'deadline'].includes(task.kind)) {
+        !['task', 'homework', 'deadline', 'assignment'].includes(task.kind)) {
       errors.push(`Task "${task.id}" has an invalid kind.`);
     }
     if (task.starred !== null && task.starred !== undefined &&
@@ -1123,10 +1123,10 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       'preferences.aiShare', errors),
     aiHistory: invictusSanitizeAiHistory(preferencesInput.aiHistory, errors),
     notificationPrefs: invictusSanitizeBoolMap(preferencesInput.notificationPrefs,
-      ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai'],
+      ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai', 'habits', 'life'],
       'preferences.notificationPrefs', errors),
     dashboardWidgets: invictusSanitizeBoolMap(preferencesInput.dashboardWidgets,
-      ['focus', 'stats', 'next', 'average', 'counters', 'watch', 'ai', 'homework', 'grades'],
+      ['focus', 'stats', 'next', 'average', 'counters', 'watch', 'ai', 'homework', 'grades', 'life'],
       'preferences.dashboardWidgets', errors),
   };
   if (preferences.onboardingCompletedAt !== null &&
@@ -1337,7 +1337,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     }
     const kind = invictusHasOwn(task, 'kind') && task.kind !== null
       ? task.kind : 'homework';
-    if (!['task', 'homework', 'deadline'].includes(kind)) {
+    if (!['task', 'homework', 'deadline', 'assignment'].includes(kind)) {
       errors.push(`${path}.kind is invalid.`);
     }
     if (invictusHasOwn(task, 'starred') && task.starred !== null &&
@@ -1367,7 +1367,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       due: invictusStrictString(task, 'due', path, errors, { fallback: 'Tomorrow' }),
       dueDate: task.dueDate ?? null,
       priority: ['Low', 'Medium', 'High'].includes(priority) ? priority : 'Medium',
-      kind: ['task', 'homework', 'deadline'].includes(kind) ? kind : 'homework',
+      kind: ['task', 'homework', 'deadline', 'assignment'].includes(kind) ? kind : 'homework',
       starred: task.starred === true,
       dueTime: task.dueTime ?? null,
       subtasks,
@@ -1663,7 +1663,7 @@ function invictusSnapshotToLegacyState(snapshot) {
       dashboardWidgets: {},
       notificationPrefs: {
         exams: true, homework: true, deadlines: true, timetable: true,
-        study: true, attendance: true, ai: true,
+        study: true, attendance: true, ai: true, habits: true, life: true,
       },
       ...invictusClone(settings.preferences),
     },

@@ -10,7 +10,7 @@ const PLANNER_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'];
 const PLANNER_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const PLANNER_TASK_KINDS = ['task', 'homework', 'deadline'];
+const PLANNER_TASK_KINDS = ['task', 'homework', 'deadline', 'assignment'];
 
 function plannerPad(value) {
   return String(value).padStart(2, '0');
@@ -132,7 +132,7 @@ function plannerDueLabel(task, todayKey) {
   return `Due ${plannerFormatShortDate(dateKey)}${time}`;
 }
 
-const PLANNER_TYPE_ORDER = { class: 0, event: 1, deadline: 2, homework: 3, task: 4 };
+const PLANNER_TYPE_ORDER = { class: 0, event: 1, deadline: 2, assignment: 3, homework: 4, task: 5 };
 
 function plannerSortItems(items) {
   return [...items].sort((a, b) => {
@@ -305,7 +305,8 @@ function plannerUnifiedItems(state, filter, todayKey) {
   const items = [];
   (state.timetable || []).forEach((entry) => {
     const item = plannerClassItem(entry, plannerValidDateKey(entry.date) ? entry.date : null);
-    item.weekdayLabel = plannerValidDateKey(entry.date)
+    item.weekdayLabel = entry.recurrence === 'daily' ? 'Every day'
+      : plannerValidDateKey(entry.date)
       ? plannerFormatDate(entry.date)
       : (Number.isInteger(entry.dayOfWeek)
         ? `Every ${PLANNER_WEEKDAYS[entry.dayOfWeek]}`
@@ -511,6 +512,50 @@ function addTimetableEntry(db, time, title, tag = 'Class') {
   return { ...db, timetable: [...db.timetable, entry] };
 }
 
+// Step 29: edit in place, preserving id/done/XP/subtask state/attachment.
+function updatePlannerItem(db, type, id, input = {}) {
+  const title = String(input.title || '').trim();
+  if (!title) return db;
+  if (type === 'class') return { ...db, timetable: (db.timetable || []).map((e) => e.id !== id ? e : {
+    ...e, title, subjectId: input.subjectId || null,
+    tag: String(input.tag || e.tag || 'Class').trim() || 'Class',
+    dayOfWeek: Number.isInteger(input.dayOfWeek) ? input.dayOfWeek : null,
+    date: plannerValidDateKey(input.date) ? input.date : null,
+    startTime: plannerValidTime(input.startTime) ? input.startTime : null,
+    endTime: plannerValidTime(input.endTime) ? input.endTime : null,
+    time: plannerValidTime(input.startTime) ? `${input.startTime}${plannerValidTime(input.endTime) ? ` – ${input.endTime}` : ''}` : '',
+    room: String(input.room || '').trim().slice(0, 60),
+    teacher: String(input.teacher || '').trim().slice(0, 80),
+    kind: input.kind === 'break' ? 'break' : 'class',
+    recurrence: ['weekly', 'once', 'daily'].includes(input.recurrence) ? input.recurrence : 'weekly',
+  }) };
+  if (type === 'event') return { ...db, events: (db.events || []).map((e) => e.id !== id ? e : {
+    ...e, title, date: plannerValidDateKey(input.date) ? input.date : e.date,
+    startTime: plannerValidTime(input.startTime) ? input.startTime : null,
+    endTime: plannerValidTime(input.endTime) ? input.endTime : null,
+  }) };
+  return { ...db, homework: (db.homework || []).map((task) => {
+    if (task.id !== id) return task;
+    const oldSubs = plannerSubtasks(task);
+    const titles = Array.isArray(input.subtasks) ? input.subtasks.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 50) : oldSubs.map((s) => s.title);
+    const subtasks = titles.map((subTitle, i) => {
+      const match = oldSubs.find((s) => s.title === subTitle) || oldSubs[i];
+      return match && match.title === subTitle ? match : { id: plannerMakeId('sub'), title: subTitle, done: false, xpAwarded: false };
+    });
+    const dueDate = plannerValidDateKey(input.dueDate) ? input.dueDate : null;
+    return { ...task, title,
+      kind: PLANNER_TASK_KINDS.includes(input.kind) ? input.kind : plannerTaskKind(task),
+      subjectId: input.subjectId || null,
+      subject: String(input.subject || 'General').trim() || 'General',
+      due: dueDate || '', dueDate,
+      dueTime: plannerValidTime(input.dueTime) ? input.dueTime : null,
+      priority: ['Low', 'Medium', 'High'].includes(input.priority) ? input.priority : task.priority,
+      subtasks,
+      recurrence: TASK_RECURRENCES.includes(input.recurrence) ? input.recurrence : (task.recurrence || 'none'),
+      attachment: input.attachment !== undefined ? attachmentClean(input.attachment) : task.attachment,
+    };
+  }) };
+}
 function deletePlannerItem(db, type, id) {
   if (type === 'class') {
     return { ...db, timetable: (db.timetable || []).filter((entry) => entry.id !== id) };

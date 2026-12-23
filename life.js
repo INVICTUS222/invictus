@@ -400,10 +400,11 @@ function expenseMonthSummary(state, monthKey) {
   const byCategory = new Map();
   expenses.forEach((entry) => {
     const category = lifeCleanText(entry.category, 60) || 'Uncategorised';
-    const current = byCategory.get(category) || { category, total: 0, count: 0 };
+    const key = category.toLocaleLowerCase();
+    const current = byCategory.get(key) || { category, total: 0, count: 0 };
     current.total = Math.round((current.total + (Number(entry.amount) || 0)) * 100) / 100;
     current.count += 1;
-    byCategory.set(category, current);
+    byCategory.set(key, current);
   });
   const expenseTotal = sum(expenses);
   const incomeTotal = sum(income);

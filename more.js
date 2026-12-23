@@ -199,6 +199,8 @@ const NOTIFICATION_CATEGORIES = [
   { id: 'study', label: 'Study reminders' },
   { id: 'attendance', label: 'Attendance' },
   { id: 'ai', label: 'AI recommendations (local)' },
+  { id: 'habits', label: 'Habits' },
+  { id: 'life', label: 'Goals, events & budget' },
 ];
 
 function notificationPrefsNormalize(value) {
@@ -239,9 +241,9 @@ function moreNotificationFeed(state, todayKey) {
   const tomorrowKey = plannerAddDays(todayKey, 1);
   [todayKey, tomorrowKey].forEach((dateKey) => {
     (state?.timetable || [])
-      .filter((entry) => plannerValidDateKey(entry.date)
+      .filter((entry) => entry.recurrence === 'daily' || (plannerValidDateKey(entry.date)
         ? entry.date === dateKey
-        : entry.dayOfWeek === plannerWeekday(dateKey))
+        : entry.dayOfWeek === plannerWeekday(dateKey)))
       .forEach((entry) => push('timetable', {
         id: `class:${entry.id}:${dateKey}`,
         title: entry.title || entry.subject || 'Class',
@@ -268,21 +270,22 @@ function moreNotificationFeed(state, todayKey) {
     });
   }
   const savedThreshold = Number(state?.preferences?.attendanceThresholdPct);
-  const threshold = savedThreshold > 0 ? savedThreshold : 75;
-  (state?.subjects || []).forEach((subject) => {
+  const threshold = savedThreshold > 0 ? savedThreshold : null;
+  (state?.subjects || []).filter((s) => !s.archived).forEach((subject) => {
+    if (threshold === null) return;
     if (!subject.total) return;
     const pct = Number(((subject.attended / subject.total) * 100).toFixed(1));
     if (pct < threshold) push('attendance', {
       id: `att:${subject.id}`, title: `${subject.name} attendance ${pct}%`,
-      detail: `${subject.attended}/${subject.total} classes · below ${threshold}%${savedThreshold > 0 ? ' (your saved threshold)' : ' (general check — set your own threshold in Study)'}`,
+      detail: `${subject.attended}/${subject.total} classes · below your saved ${threshold}% threshold`,
       dateKey: todayKey, tab: 'academics', focusId: 'section-attendance',
       actionLabel: 'Open Attendance',
     });
   });
   const classesToday = (state?.timetable || [])
-    .filter((entry) => entry.subjectId && (plannerValidDateKey(entry.date)
+    .filter((entry) => entry.subjectId && entry.kind !== 'break' && (entry.recurrence === 'daily' || (plannerValidDateKey(entry.date)
       ? entry.date === todayKey
-      : entry.dayOfWeek === plannerWeekday(todayKey)));
+      : entry.dayOfWeek === plannerWeekday(todayKey))));
   const recordedToday = new Set((state?.attendanceRecords || [])
     .filter((record) => record.date === todayKey).map((record) => record.subjectId));
   classesToday.filter((entry) => !recordedToday.has(entry.subjectId))
@@ -293,6 +296,31 @@ function moreNotificationFeed(state, todayKey) {
       dateKey: todayKey, tab: 'academics', focusId: 'section-attendance',
       actionLabel: 'Mark attendance',
     }));
+  (state?.habits || []).filter((h) => !h.archived).forEach((habit) => {
+    const done = (habit.checkIns || []).includes(todayKey);
+    if (!done) push('habits', { id: `habit:${habit.id}`, title: `Habit: ${habit.title}`,
+      detail: 'Not checked in yet today.', dateKey: todayKey, tab: 'life', actionLabel: 'Open Habits' });
+  });
+  (state?.events || []).forEach((event) => {
+    const dateKey = plannerEventDateKey(event);
+    if (dateKey && dateKey >= todayKey && dateKey <= soonKey && !/exam/i.test(event.type || ''))
+      push('life', { id: `event:${event.id}`, title: event.title,
+        detail: `${event.type || 'Event'} · ${plannerFormatDate(dateKey)}`, dateKey, tab: 'planner', actionLabel: 'Open Planner' });
+  });
+  (state?.goals || []).forEach((goal) => {
+    if (plannerValidDateKey(goal.targetDate) && goal.targetDate <= soonKey &&
+        !(Number(goal.target) > 0 && Number(goal.current) >= Number(goal.target)))
+      push('life', { id: `goal:${goal.id}`, title: `Goal: ${goal.title}`,
+        detail: goal.targetDate < todayKey ? `Target date passed (${plannerFormatDate(goal.targetDate)})` : `Due ${plannerFormatDate(goal.targetDate)}`,
+        dateKey: goal.targetDate, tab: 'goals', actionLabel: 'Open Goals', overdue: goal.targetDate < todayKey });
+  });
+  if (typeof expenseMonthSummary === 'function') {
+    const budget = expenseMonthSummary(state, plannerMonthKey(todayKey));
+    if (budget.budgetLimit !== null && budget.budgetRemaining < 0)
+      push('life', { id: 'budget:over', title: 'Monthly budget exceeded',
+        detail: `Spent ${budget.expenseTotal} of your ${budget.budgetLimit} limit this month.`,
+        dateKey: todayKey, tab: 'life', actionLabel: 'Open Budget' });
+  }
   if (typeof aiWeakSubjects === 'function' && typeof aiScopedState === 'function') {
     const weak = aiWeakSubjects(aiScopedState(state)).weakest[0];
     if (weak) push('ai', {

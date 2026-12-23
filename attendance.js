@@ -5,8 +5,9 @@ function calcSubjectAttendancePct(subject) {
 }
 
 function calcOverallAttendance(subjects) {
-  const attended = subjects.reduce((sum, s) => sum + s.attended, 0);
-  const total = subjects.reduce((sum, s) => sum + s.total, 0);
+  const active = (subjects || []).filter((s) => !s.archived);
+  const attended = active.reduce((sum, s) => sum + s.attended, 0);
+  const total = active.reduce((sum, s) => sum + s.total, 0);
   const pct = total ? Math.round((attended / total) * 100) : 0;
   return { attended, total, pct };
 }

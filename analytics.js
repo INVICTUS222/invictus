@@ -115,7 +115,7 @@ function analyticsActivityDateKeys(state, range) {
       : analyticsDateKeyFromDateTime(note?.createdAt);
     if (analyticsInRange(key, range) && key <= range.elapsedEnd) keys.add(key);
   });
-  (state?.subjects || []).forEach((subject) => {
+  (state?.subjects || []).filter((s) => !s.archived).forEach((subject) => {
     (subject.marks || []).forEach((mark) => {
       const key = getAssessmentDateKey(mark);
       if (analyticsInRange(key, range) && key <= range.elapsedEnd) keys.add(key);
@@ -282,7 +282,7 @@ function analyticsBuckets(state, period, todayKey) {
 // Per-subject task bars (all time) joined with real marks/chapters.
 function analyticsSubjectRows(state) {
   const tasks = analyticsTasks(state);
-  return (state?.subjects || []).map((subject) => {
+  return (state?.subjects || []).filter((s) => !s.archived).map((subject) => {
     const linked = tasks.filter((task) =>
       (task.subjectId && task.subjectId === subject.id) ||
       (!task.subjectId && typeof task.subject === 'string' &&
@@ -380,7 +380,7 @@ function analyticsInsights(state, period, todayKey) {
   }
 
   const weak = findWeakestSubject(state?.subjects || []);
-  const graded = (state?.subjects || []).filter((subject) => subject.marks?.length);
+  const graded = (state?.subjects || []).filter((subject) => !subject.archived && subject.marks?.length);
   if (weak && graded.length > 1) {
     const strongest = [...graded]
       .sort((a, b) => calcSubjectAverage(b) - calcSubjectAverage(a))[0];
@@ -391,9 +391,9 @@ function analyticsInsights(state, period, todayKey) {
     });
   }
 
-  const chaptersTotal = (state?.subjects || [])
+  const chaptersTotal = (state?.subjects || []).filter((s) => !s.archived)
     .reduce((sum, subject) => sum + (subject.chapters?.length || 0), 0);
-  const chaptersDone = (state?.subjects || [])
+  const chaptersDone = (state?.subjects || []).filter((s) => !s.archived)
     .reduce((sum, subject) =>
       sum + (subject.chapters || []).filter((chapter) => chapter.done).length, 0);
   if (chaptersTotal > 0) {
@@ -558,7 +558,7 @@ function progressPeriodReports(state, todayKey, kind = 'monthly') {
     const dateKey = analyticsCompletionDateKey(task);
     if (dateKey) ensure(keyOf(dateKey)).completions += 1;
   });
-  (state?.subjects || []).forEach((subject) => (subject.marks || []).forEach((mark) => {
+  (state?.subjects || []).filter((s) => !s.archived).forEach((subject) => (subject.marks || []).forEach((mark) => {
     const pct = calcAssessmentPercentage(mark);
     const dateKey = getAssessmentDateKey(mark);
     if (pct !== null && dateKey) ensure(keyOf(dateKey)).markPcts.push(pct);
@@ -614,7 +614,7 @@ function progressReportText(state, todayKey) {
 // Step 25 — subject-category analytics from real marks only.
 function analyticsByCategory(subjects) {
   const groups = new Map();
-  for (const subject of subjects || []) {
+  for (const subject of (subjects || []).filter((s) => !s.archived)) {
     if (!subject.marks?.length) continue;
     const category = String(subject.category || '').trim() || 'Uncategorised';
     const group = groups.get(category) || { category, subjects: 0, totalPct: 0 };

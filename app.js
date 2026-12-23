@@ -15,6 +15,10 @@ let attendanceMonth = '';
 let gradingDraft = null; // null = show saved rule
 let plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '', room: '', teacher: '', classKind: 'class', classRecurrence: 'weekly', taskRecurrence: 'none' };
 let plannerAttachment = null;
+let plannerEditing = null; // {type,id} Step 29 edit-in-place
+let editingMarkId = '';
+let attendanceDate = '';
+let noteSubjectFilter = '';
 let noteAttachment = null;
 let plannerSearchQuery = '';
 let plannerPriorityFilter = '';
@@ -260,7 +264,9 @@ function applyTheme() {
   if (brandBadge) brandBadge.textContent = profileInitials(state.profile.name);
   document.getElementById('streakPill').textContent = `${goalStreaks(state, plannerTodayKey()).current}d streak`;
 
-  const unread = state.notifications.filter((n) => !n.read).length;
+  const unread = state.notifications.filter((n) => !n.read).length +
+    (state.preferences.remindersEnabled && typeof moreNotificationFeed === 'function'
+      ? moreNotificationFeed(state, plannerTodayKey()).length : 0);
   const badge = document.getElementById('unreadBadge');
   badge.textContent = String(unread);
   badge.classList.toggle('hidden', unread === 0);
@@ -287,14 +293,14 @@ function renderHome() {
   const weak = aiWeakSubjects(state).weakest[0] || null;
   const exams = menuUpcomingExams(state, todayKey);
   const reminders = moreDueReminders(state, todayKey);
-  const chaptersTotal = state.subjects.reduce((n, s) => n + (s.chapters || []).length, 0);
-  const chaptersDone = state.subjects.reduce(
+  const chaptersTotal = state.subjects.filter((s) => !s.archived).reduce((n, s) => n + (s.chapters || []).length, 0);
+  const chaptersDone = state.subjects.filter((s) => !s.archived).reduce(
     (n, s) => n + (s.chapters || []).filter((c) => c.done).length, 0);
   const syllabusPct = chaptersTotal ? Math.round((chaptersDone / chaptersTotal) * 100) : null;
   const tomorrowKey = plannerAddDays(todayKey, 1);
   const bringTomorrow = plannerDayItems(state, tomorrowKey).filter((i) => !i.done);
   const absentCount = Math.max(0, att.total - att.attended);
-  const gradeCards = state.subjects.filter((x) => x.marks.length)
+  const gradeCards = state.subjects.filter((x) => !x.archived && x.marks.length)
     .map((x) => ({ subject: x, avg: calcSubjectAverage(x),
       last: x.marks[x.marks.length - 1] }))
     .sort((a, b) => b.avg - a.avg).slice(0, 6);
@@ -316,7 +322,9 @@ function renderHome() {
           : 'Your academics and day, in one private place.'}</p>
       </div>
       <button type="button" class="home-avatar" data-home-tab="profile"
-        aria-label="Open profile">${escapeHtml(profileInitials(state.profile.name))}</button>
+        aria-label="Open profile">${state.profile.photoDataUrl
+          ? `<img class="home-avatar-img" src="${escapeHtml(state.profile.photoDataUrl)}" alt="" />`
+          : escapeHtml(profileInitials(state.profile.name))}</button>
     </section>
 
     <details class="card widget-customize">
@@ -401,6 +409,7 @@ function renderHome() {
     <section class="counter-row" aria-label="Attendance and homework counters">
       <div class="counter-pill"><strong>${absentCount}</strong><span>absent</span></div>
       <div class="counter-pill"><strong>${att.attended}</strong><span>present</span></div>
+      <div class="counter-pill"><strong>${att.total ? `${att.pct}%` : '—'}</strong><span>attendance</span></div>
       <div class="counter-pill"><strong>${pendingHomework.length}</strong><span>homework pending</span></div>
     </section>
     <p class="muted home-note">Late and exits are not stored, so INVICTUS does not invent those numbers. Focus today: ${focusToday.todayCount ? escapeHtml(lifeFormatDuration(focusToday.todaySeconds)) : 'no session yet'}.</p>` : ''}
@@ -439,6 +448,26 @@ function renderHome() {
         <button type="button" class="chip-btn" data-home-tab="reports">Report / PDF</button>
       </div>
     </section>` : ''}
+
+    ${widgets.life ? (() => {
+      const activeHabits = (state.habits || []).filter((h) => !h.archived);
+      const habitsDone = activeHabits.filter((h) => habitStats(h, todayKey).doneToday).length;
+      const goalRows = progressGoalRows(state, todayKey).slice(0, 3);
+      const budget = expenseMonthSummary(state, plannerMonthKey(todayKey));
+      const dailyPct = (() => { const total = stats.inProgress + stats.completed + activeHabits.length;
+        const done = stats.completed + habitsDone;
+        return total ? Math.round((done / total) * 100) : null; })();
+      return `<section class="card" aria-label="Habits goals and expenses">
+      <div class="section-head"><h2 class="section-title">Habits · Goals · Expenses</h2>
+      <button type="button" class="text-link" data-home-tab="life">Open Life</button></div>
+      <p class="muted">Daily progress: <strong>${dailyPct === null ? 'nothing scheduled yet' : `${dailyPct}%`}</strong> (tasks done + habits checked in, from your real records)</p>
+      <div class="home-stats">
+        <div class="home-stat"><strong>${habitsDone}/${activeHabits.length}</strong><span>Habits today</span><small>${activeHabits.length ? 'checked in' : 'add in Life'}</small></div>
+        <div class="home-stat"><strong>${goalRows.length ? `${goalRows[0].pct}%` : '—'}</strong><span>Top goal</span><small>${goalRows.length ? escapeHtml(goalRows[0].title) : 'add a goal'}</small></div>
+        <div class="home-stat"><strong>${escapeHtml(lifeFormatMoney(budget.expenseTotal))}</strong><span>Spent this month</span><small>${budget.budgetLimit !== null ? `${escapeHtml(lifeFormatMoney(Math.max(0, budget.budgetRemaining)))} budget left` : 'no budget limit set'}</small></div>
+      </div>
+      ${goalRows.map((g) => `<div class="row-item"><div><strong>${escapeHtml(g.title)}</strong><div class="muted">${escapeHtml(g.current)}/${escapeHtml(g.target)} ${escapeHtml(g.unit || '')} · ${escapeHtml(g.pct)}%</div></div></div>`).join('')}
+    </section>`; })() : ''}
 
     ${widgets.grades ? `
     <section class="card" aria-label="Grades">
@@ -788,16 +817,21 @@ function renderAcademics() {
         <h2 class="section-title">Attendance</h2>
         <span class="muted">${overallAtt.total ? `${escapeHtml(overallAtt.pct)}% overall (${escapeHtml(overallAtt.attended)}/${escapeHtml(overallAtt.total)})` : 'No classes recorded yet'}</span>
       </div>
-      ${state.subjects.length ? state.subjects.map((subject) => `
+      <div class="form-row"><label class="planner-field"><span>Attendance date (backdate or correct a past day)</span>
+        <input class="input" id="attendanceDateInput" type="date" max="${escapeHtml(plannerTodayKey())}" value="${escapeHtml(plannerValidDateKey(attendanceDate) ? attendanceDate : plannerTodayKey())}" /></label></div>
+      ${state.subjects.filter((s) => !s.archived).length ? state.subjects.filter((s) => !s.archived).map((subject) => {
+        const req = savedThreshold > 0 && subject.total ? calcAttendanceThreshold(subject.attended, subject.total, savedThreshold) : null;
+        return `
         <div class="row-item att-row">
           <div><strong>${escapeHtml(subject.name)}</strong>
-            <div class="muted">${subject.total ? `${calcSubjectAttendancePct(subject)}% · ${escapeHtml(subject.attended)}/${escapeHtml(subject.total)} classes` : 'No classes yet'}</div></div>
+            <div class="muted">${subject.total ? `${calcSubjectAttendancePct(subject)}% · ${escapeHtml(subject.attended)}/${escapeHtml(subject.total)} classes` : 'No classes yet'}${req && req.mustAttend > 0 ? ` · attend next ${req.mustAttend} to reach ${escapeHtml(savedThreshold)}%` : req && req.safeToMiss !== null ? ` · can miss ${req.safeToMiss} and stay ≥ ${escapeHtml(savedThreshold)}%` : ''}</div></div>
           <span class="chip-row att-actions">
-            <button type="button" class="chip-btn" data-att-sub="${escapeHtml(subject.id)}">+ Present today</button>
-            <button type="button" class="chip-btn" data-abs-sub="${escapeHtml(subject.id)}">+ Absent today</button>
-            <button type="button" class="chip-btn" data-leave-sub="${escapeHtml(subject.id)}">+ Leave today</button>
+            <button type="button" class="chip-btn" data-att-sub="${escapeHtml(subject.id)}">Present</button>
+            <button type="button" class="chip-btn" data-abs-sub="${escapeHtml(subject.id)}">Absent</button>
+            <button type="button" class="chip-btn" data-leave-sub="${escapeHtml(subject.id)}">Leave</button>
+            <button type="button" class="chip-btn" data-cancelled-sub="${escapeHtml(subject.id)}">Cancelled</button>
           </span>
-        </div>`).join('')
+        </div>`; }).join('')
         : emptyStateHtml('No subjects yet', 'Add a subject above, then mark Present/Absent here. Each mark is saved with today\'s real date.')}
       <div class="section-head att-month-head">
         <h3 class="section-title att-subtitle">${escapeHtml(plannerMonthLabel(attendanceMonth))}</h3>
@@ -821,7 +855,8 @@ function renderAcademics() {
       ${attHistory.length ? attHistory.map((record) => `
         <div class="row-item"><div><strong>${escapeHtml(record.subjectName)}</strong>
           <div class="muted">${escapeHtml(plannerFormatDate(record.dateKey))}</div></div>
-          <span class="type-chip ${record.status === 'present' ? 'chip-class' : 'chip-deadline'}">${escapeHtml(record.status)}</span></div>`).join('')
+          <span class="chip-row"><span class="type-chip ${record.status === 'present' ? 'chip-class' : 'chip-deadline'}">${escapeHtml(record.status)}</span>
+          <button type="button" class="chip-btn planner-delete" data-delete-attendance="${escapeHtml(record.id)}" aria-label="Delete this attendance record">Delete</button></span></div>`).join('')
         : '<p class="muted">No dated attendance history yet. Marks you save from today will appear here.</p>'}
       <h3 class="section-title att-subtitle">Attendance threshold</h3>
       ${thresholdResult ? `
@@ -903,8 +938,11 @@ function renderAcademics() {
           <button type="button" class="btn-primary" id="saveMarkBtn">Save mark</button>
         </div>
         ${sub.marks.length ? [...sub.marks].reverse()
-          .map((m) => `<div class="row-item"><span>${escapeHtml(m.exam)} <small class="mark-date">${escapeHtml(markTypeLabel(m.type))} · weight ${escapeHtml(Number(m.weight) > 0 ? m.weight : 1)}</small>${getAssessmentDateKey(m) ? `<small class="mark-date">${escapeHtml(getAssessmentDateKey(m))}</small>` : ''}</span><strong>${escapeHtml(m.score)}/${escapeHtml(m.max)} · ${escapeHtml(calcAssessmentPercentage(m))}%</strong></div>`)
+          .map((m) => `<div class="row-item"><span>${escapeHtml(m.exam)} <small class="mark-date">${escapeHtml(markTypeLabel(m.type))} · weight ${escapeHtml(Number(m.weight) > 0 ? m.weight : 1)}</small>${getAssessmentDateKey(m) ? `<small class="mark-date">${escapeHtml(getAssessmentDateKey(m))}</small>` : ''}</span><span class="chip-row"><strong>${escapeHtml(m.score)}/${escapeHtml(m.max)} · ${escapeHtml(calcAssessmentPercentage(m))}%</strong>
+          <button type="button" class="chip-btn" data-edit-mark="${escapeHtml(m.id)}">Edit</button>
+          <button type="button" class="chip-btn planner-delete" data-delete-mark="${escapeHtml(m.id)}">Delete</button></span></div>`)
           .join('') : '<p class="muted">No marks for this subject yet.</p>'}
+        ${editingMarkId ? '<p class="muted">Editing a mark — change the fields above and tap Save mark. <button type="button" class="text-link" id="cancelEditMarkBtn">Cancel edit</button></p>' : ''}
 
         <div class="form-row">
           <input class="input" id="chapterTitleInput" placeholder="Add chapter..." aria-label="New chapter title" />
@@ -915,7 +953,9 @@ function renderAcademics() {
             (c) => `
             <div class="row-item">
               <span style="${c.done ? 'text-decoration:line-through;opacity:0.6' : ''}">${escapeHtml(c.title)} ${c.tough ? '· Tough' : ''}</span>
-              <button type="button" class="chip-btn" data-toggle-ch="${escapeHtml(c.id)}">${c.done ? 'Done' : 'Complete'}</button>
+              <span class="chip-row"><button type="button" class="chip-btn" data-toggle-ch="${escapeHtml(c.id)}">${c.done ? 'Done' : 'Complete'}</button>
+              <button type="button" class="chip-btn" data-rename-ch="${escapeHtml(c.id)}">Rename</button>
+              <button type="button" class="chip-btn planner-delete" data-delete-ch="${escapeHtml(c.id)}">Delete</button></span>
             </div>`
           )
           .join('') : '<p class="muted">No chapters yet.</p>'}
@@ -929,13 +969,13 @@ function renderAcademics() {
 
 function plannerTypeLabel(type) {
   return {
-    task: 'Task', homework: 'Homework', deadline: 'Deadline',
+    task: 'Task', homework: 'Homework', deadline: 'Deadline', assignment: 'Assignment',
     event: 'Event', class: 'Class',
   }[type] || 'Item';
 }
 
 function plannerIsTaskType(type) {
-  return ['task', 'homework', 'deadline'].includes(type);
+  return ['task', 'homework', 'deadline', 'assignment'].includes(type);
 }
 
 function renderPlannerItemButtons(item) {
@@ -947,6 +987,8 @@ function renderPlannerItemButtons(item) {
           aria-pressed="${item.starred}"
           aria-label="${item.starred ? 'Unstar' : 'Star'} ${escapeHtml(item.title)}">${item.starred ? '★' : '☆'}</button>
         <button type="button" class="chip-btn" data-toggle-hw="${escapeHtml(item.id)}">${item.done ? 'Reopen' : 'Done'}</button>` : ''}
+      <button type="button" class="chip-btn" data-edit-planner="${escapeHtml(item.type)}:${escapeHtml(item.id)}"
+        aria-label="Edit ${escapeHtml(item.title)}">Edit</button>
       <button type="button" class="chip-btn planner-delete"
         data-delete-planner="${escapeHtml(item.type)}:${escapeHtml(item.id)}"
         aria-label="Delete ${escapeHtml(item.title)}">Delete</button>
@@ -1006,16 +1048,16 @@ function renderPlannerQuickCreate(selectedKey) {
   const isTask = plannerIsTaskType(type);
   const dateValue = plannerDraft.date || selectedKey;
   const subjectOptions = [`<option value="">General / no subject</option>`,
-    ...state.subjects.map((subject) =>
+    ...state.subjects.filter((s) => !s.archived).map((subject) =>
       `<option value="${escapeHtml(subject.id)}" ${plannerDraft.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`)].join('');
   return `
     <section class="card planner-quick" aria-label="Quick create">
       <div class="section-head">
-        <h2 class="section-title">Quick create</h2>
+        <h2 class="section-title">${plannerEditing ? 'Edit item' : 'Quick create'}</h2>
         <button type="button" class="text-link" id="plannerCancelBtn">Close</button>
       </div>
       <div class="chip-row planner-type-row" role="group" aria-label="What to add">
-        ${['task', 'homework', 'deadline', 'event', 'class'].map((option) => `
+        ${['task', 'homework', 'deadline', 'assignment', 'event', 'class'].map((option) => `
           <button type="button" class="filter-chip ${type === option ? 'active' : ''}"
             data-quick-type="${option}" aria-pressed="${type === option}">${plannerTypeLabel(option)}</button>`).join('')}
       </div>
@@ -1071,7 +1113,7 @@ function renderPlannerQuickCreate(selectedKey) {
         : isTask
           ? 'Date is optional. Without a date it stays in the unified list as “No due date saved”, never placed on a guessed day.'
           : 'Events appear on the calendar and in Upcoming events on their real date.'}</p>
-      <button type="button" class="btn-primary planner-save" id="plannerSaveBtn">Save ${escapeHtml(plannerTypeLabel(type).toLowerCase())}</button>
+      <button type="button" class="btn-primary planner-save" id="plannerSaveBtn">${plannerEditing ? 'Save changes' : `Save ${escapeHtml(plannerTypeLabel(type).toLowerCase())}`}</button>
     </section>`;
 }
 
@@ -1085,7 +1127,9 @@ function renderPlanner() {
   const todoToday = plannerTodoToday(state, todayKey);
   const upcoming = plannerUpcomingEvents(state, todayKey, 5);
   const undatedEvents = plannerUndatedEvents(state);
-  const unifiedAll = plannerUnifiedItems(state, plannerFilter, todayKey);
+  const unifiedAll = plannerFilter === 'done'
+    ? plannerUnifiedItems(state, 'all', todayKey).filter((item) => item.done)
+    : plannerUnifiedItems(state, plannerFilter, todayKey);
   const unified = plannerPriorityFilter
     ? unifiedAll.filter((item) => item.raw?.priority === plannerPriorityFilter)
     : unifiedAll;
@@ -1228,8 +1272,8 @@ function renderPlanner() {
     <section class="card" id="section-planner-items" tabindex="-1" aria-label="All planner items">
       <h2 class="section-title">Timetable · Homework · Tasks · Deadlines · Events</h2>
       <div class="chip-row planner-filter-row" role="group" aria-label="Filter planner items">
-        ${[['all', 'All'], ['class', 'Classes'], ['homework', 'Homework'],
-           ['task', 'Tasks'], ['deadline', 'Deadlines'], ['event', 'Events']]
+        ${[['all', 'All'], ['class', 'Classes'], ['homework', 'Homework'], ['assignment', 'Assignments'],
+           ['task', 'Tasks'], ['deadline', 'Deadlines'], ['event', 'Events'], ['done', 'Completed']]
           .map(([filter, label]) => `
           <button type="button" class="filter-chip ${plannerFilter === filter ? 'active' : ''}"
             data-planner-filter="${filter}" aria-pressed="${plannerFilter === filter}">${label}</button>`).join('')}
@@ -1484,7 +1528,7 @@ function noteMetaLabel(note) {
 }
 
 function renderNoteCard(note) {
-  const searchText = [note.title, note.body, (note.tags || []).join(' ')]
+  const searchText = [note.title, note.body, (note.tags || []).join(' '), note.date || '', state.subjects.find((s) => s.id === note.subjectId)?.name || '']
     .join(' ').toLocaleLowerCase();
   return `
     <article class="note-card ${note.pinned ? 'is-pinned' : ''}"
@@ -1513,13 +1557,15 @@ function renderNotes() {
   if (!plannerValidDateKey(dailyNoteDate)) dailyNoteDate = todayKey;
   const notes = state.notes || [];
   const tags = allNoteTags(notes);
-  const visible = searchNotes(notes, '', noteTagFilter);
+  const subjectNameById = new Map(state.subjects.map((s) => [s.id, s.name]));
+  const visible = searchNotes(notes, '', noteTagFilter)
+    .filter((note) => !noteSubjectFilter || note.subjectId === noteSubjectFilter);
   const editing = editingNoteId
     ? notes.find((note) => note.id === editingNoteId) : null;
   const daily = dailyNoteForDate(notes, dailyNoteDate);
   const recentDaily = recentDailyNotes(notes, 7);
   const subjectOptions = ['<option value="">No subject</option>',
-    ...state.subjects.map((subject) =>
+    ...state.subjects.filter((s) => !s.archived).map((subject) =>
       `<option value="${escapeHtml(subject.id)}" ${noteDraft.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`)].join('');
 
   return `
@@ -1603,8 +1649,12 @@ function renderNotes() {
 
     <section class="card" aria-label="All notes">
       <h2 class="section-title">Your notes</h2>
-      <input class="input" id="noteSearchInput" placeholder="Search title, text or tags…"
+      <input class="input" id="noteSearchInput" placeholder="Search title, text, tags, subject or date…"
         aria-label="Search notes" value="${escapeHtml(noteSearchQuery)}" />
+      <select class="select" id="noteSubjectFilterSelect" aria-label="Filter notes by subject">
+        <option value="">All subjects</option>
+        ${state.subjects.filter((s) => !s.archived).map((s) => `<option value="${escapeHtml(s.id)}" ${noteSubjectFilter === s.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
+      </select>
       ${tags.length ? `<div class="chip-row note-tag-filter">
         <button type="button" class="filter-chip ${!noteTagFilter ? 'active' : ''}"
           data-note-tag-filter="" aria-pressed="${!noteTagFilter}">All tags</button>
@@ -3582,7 +3632,7 @@ function renderProfile() {
         <div><strong>Help & Support</strong><span>Install, daily use, backup, offline, accounts and troubleshooting</span></div>
         <button type="button" class="btn-secondary" data-home-tab="help-support">Open help</button>
       </div>
-      <p class="muted profile-note"><strong>About INVICTUS:</strong> your personal life-management app — premium black/purple, local-first and offline-capable, built for your academics and daily life. AI is local-only until a provider is connected with your approval. ${state.preferences.onboardingCompleted ? 'Welcome setup completed.' : 'Welcome setup not marked complete.'}</p>
+      <p class="muted profile-note"><strong>About INVICTUS (${escapeHtml(typeof INVICTUS_VERSION !== 'undefined' ? INVICTUS_VERSION : '')}):</strong> your personal life-management app — premium black/purple, local-first and offline-capable, built for your academics and daily life. AI is local-only until a provider is connected with your approval. ${state.preferences.onboardingCompleted ? 'Welcome setup completed.' : 'Welcome setup not marked complete.'}</p>
       <div class="chip-row">
         <button type="button" class="btn-secondary" id="replayWelcomeBtn2">Replay welcome</button>
         <button type="button" class="btn-secondary" data-open-more="true">More options</button>
@@ -4220,6 +4270,7 @@ function renderAiFeature() {
           title: item.title,
           meta: `Suggested: ${item.suggestedSubject || 'add a subject'} / #${item.suggestedTag}`,
         })), '')}` : ''}
+      <p class="muted">${escapeHtml(aiSummariseNotes(aiState).text).replace(/\n/g, '<br />')}</p>
       <div class="chip-row">${saveBtn('notes-index', 'Save notes index as note')}
         <button type="button" class="btn-secondary" data-home-tab="notes">Open Notes</button></div>`;
   } else if (feature.id === 'quiz-generator') {
@@ -4809,7 +4860,7 @@ function bindEvents() {
     btn.onclick = () => performDbOperation(
       () => InvictusDB.attendance.create({
         subjectId: btn.dataset.attSub,
-        date: todayDateString(),
+        date: plannerValidDateKey(attendanceDate) ? attendanceDate : todayDateString(),
         status: 'present',
       }),
       'Attendance saved.'
@@ -4819,7 +4870,7 @@ function bindEvents() {
     btn.onclick = () => performDbOperation(
       () => InvictusDB.attendance.create({
         subjectId: btn.dataset.absSub,
-        date: todayDateString(),
+        date: plannerValidDateKey(attendanceDate) ? attendanceDate : todayDateString(),
         status: 'absent',
       }),
       'Attendance saved.'
@@ -4869,8 +4920,32 @@ function bindEvents() {
   document.querySelectorAll('[data-leave-sub]').forEach((btn) => {
     btn.onclick = () => performDbOperation(
       () => InvictusDB.attendance.create({
-        subjectId: btn.dataset.leaveSub, date: todayDateString(), status: 'leave',
+        subjectId: btn.dataset.leaveSub, date: plannerValidDateKey(attendanceDate) ? attendanceDate : todayDateString(), status: 'leave',
       }), 'Leave recorded. It does not count in your attendance percentage.');
+  });
+  const attendanceDateInput = document.getElementById('attendanceDateInput');
+  if (attendanceDateInput) attendanceDateInput.onchange = () => {
+    if (plannerValidDateKey(attendanceDateInput.value) &&
+        attendanceDateInput.value <= plannerTodayKey()) {
+      attendanceDate = attendanceDateInput.value;
+      setAppStatus(`Attendance date set to ${plannerFormatDate(attendanceDate)}. Tap Present/Absent/Leave/Cancelled to save for that day.`);
+    } else setAppStatus('Choose today or a past date for attendance.', true);
+    renderApp();
+  };
+  document.querySelectorAll('[data-cancelled-sub]').forEach((btn) => {
+    btn.onclick = () => performDbOperation(
+      () => InvictusDB.attendance.create({
+        subjectId: btn.dataset.cancelledSub,
+        date: plannerValidDateKey(attendanceDate) ? attendanceDate : todayDateString(),
+        status: 'cancelled',
+      }), 'Cancelled class recorded. It does not count in your percentage.');
+  });
+  document.querySelectorAll('[data-delete-attendance]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Delete this attendance record? Subject totals will update.')) return;
+      performDbOperation(() => InvictusDB.attendance.remove(btn.dataset.deleteAttendance),
+        'Attendance record deleted.');
+    };
   });
   const subjectSearchInput = document.getElementById('subjectSearchInput');
   if (subjectSearchInput) {
@@ -5212,10 +5287,15 @@ function bindEvents() {
         return;
       }
       targetCalc.touched = false;
-      commit(addExamScore(state, selectedSubjectId, exam, score, max, date || null, {
+      const markPatch = { exam, score, max, date: date || null,
         type: document.getElementById('examTypeSelect')?.value,
-        weight: document.getElementById('examWeightInput')?.value,
-      }), 'Mark saved.');
+        weight: document.getElementById('examWeightInput')?.value };
+      if (editingMarkId) {
+        const id = editingMarkId; editingMarkId = '';
+        commit(updateExamScore(state, selectedSubjectId, id, markPatch), 'Mark updated.');
+      } else {
+        commit(addExamScore(state, selectedSubjectId, exam, score, max, date || null, markPatch), 'Mark saved.');
+      }
     };
   }
 
@@ -5232,6 +5312,44 @@ function bindEvents() {
 
   document.querySelectorAll('[data-toggle-ch]').forEach((btn) => {
     btn.onclick = () => commit(toggleChapterStatus(state, selectedSubjectId, btn.dataset.toggleCh));
+  });
+  document.querySelectorAll('[data-edit-mark]').forEach((btn) => {
+    btn.onclick = () => {
+      const subject = state.subjects.find((s) => s.id === selectedSubjectId);
+      const mark = subject?.marks.find((m) => m.id === btn.dataset.editMark);
+      if (!mark) return;
+      editingMarkId = mark.id; renderApp();
+      const set = (id, value) => { const el = document.getElementById(id); if (el) el.value = value ?? ''; };
+      set('examNameInput', mark.exam); set('examScoreInput', mark.score);
+      set('examMaxInput', mark.max); set('examDateInput', getAssessmentDateKey(mark) || '');
+      set('examTypeSelect', mark.type || 'custom'); set('examWeightInput', mark.weight || 1);
+      document.getElementById('examNameInput')?.focus();
+    };
+  });
+  const cancelEditMarkBtn = document.getElementById('cancelEditMarkBtn');
+  if (cancelEditMarkBtn) cancelEditMarkBtn.onclick = () => { editingMarkId = ''; renderApp(); };
+  document.querySelectorAll('[data-delete-mark]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Delete this mark? Averages will update.')) return;
+      if (editingMarkId === btn.dataset.deleteMark) editingMarkId = '';
+      commit(deleteExamScore(state, selectedSubjectId, btn.dataset.deleteMark), 'Mark deleted.');
+    };
+  });
+  document.querySelectorAll('[data-rename-ch]').forEach((btn) => {
+    btn.onclick = () => {
+      const subject = state.subjects.find((s) => s.id === selectedSubjectId);
+      const chapter = subject?.chapters.find((c) => c.id === btn.dataset.renameCh);
+      const title = window.prompt('Chapter name', chapter?.title || '');
+      if (title === null) return;
+      if (!title.trim()) { setAppStatus('Chapter name cannot be empty.', true); renderApp(); return; }
+      commit(renameChapter(state, selectedSubjectId, btn.dataset.renameCh, title), 'Chapter renamed.');
+    };
+  });
+  document.querySelectorAll('[data-delete-ch]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Delete this chapter?')) return;
+      commit(deleteChapter(state, selectedSubjectId, btn.dataset.deleteCh), 'Chapter deleted.');
+    };
   });
 
   const noteArea = document.getElementById('subjectNoteArea');
@@ -5280,6 +5398,7 @@ function bindEvents() {
   if (plannerCancelBtn) {
     plannerCancelBtn.onclick = () => {
       capturePlannerDraft();
+      plannerEditing = null;
       plannerQuickOpen = false;
       renderApp();
     };
@@ -5288,6 +5407,7 @@ function bindEvents() {
     btn.onclick = () => {
       capturePlannerDraft();
       plannerQuickType = btn.dataset.quickType;
+      if (plannerEditing && plannerEditing.type !== plannerQuickType) plannerEditing = null;
       renderApp();
     };
   });
@@ -5347,8 +5467,9 @@ function bindEvents() {
       }
       let nextState = null;
       let message = '';
+      const editing = plannerEditing;
       if (plannerIsTaskType(plannerQuickType)) {
-        nextState = addPlannerTask(state, {
+        const taskInput = {
           kind: plannerQuickType,
           title,
           subjectId: subject?.id || null,
@@ -5359,18 +5480,20 @@ function bindEvents() {
           subtasks: subtasks.split('\n'),
           recurrence: plannerDraft.taskRecurrence,
           attachment: plannerAttachment,
-        });
-        message = `${plannerTypeLabel(plannerQuickType)} saved.`;
+        };
+        nextState = editing ? updatePlannerItem(state, editing.type, editing.id, taskInput)
+          : addPlannerTask(state, taskInput);
+        message = editing ? 'Changes saved.' : `${plannerTypeLabel(plannerQuickType)} saved.`;
       } else if (plannerQuickType === 'event') {
         if (!plannerValidDateKey(date)) return fail('Choose a real date for the event.');
-        nextState = addPlannerEvent(state, {
-          title, date, type: 'Event', startTime: time || null, endTime: endTime || null,
-        });
-        message = 'Event saved.';
+        const eventInput = { title, date, type: 'Event', startTime: time || null, endTime: endTime || null };
+        nextState = editing ? updatePlannerItem(state, 'event', editing.id, eventInput)
+          : addPlannerEvent(state, eventInput);
+        message = editing ? 'Changes saved.' : 'Event saved.';
       } else {
         if (!plannerValidDateKey(date)) return fail('Choose the weekday for this class.');
         if (!plannerValidTime(time)) return fail('Choose a start time for this class.');
-        nextState = addPlannerClass(state, {
+        const classInput = {
           title,
           subjectId: subject?.id || null,
           tag: subject?.name || 'Class',
@@ -5380,11 +5503,14 @@ function bindEvents() {
           endTime: endTime || null,
           room: plannerDraft.room, teacher: plannerDraft.teacher,
           kind: plannerDraft.classKind, recurrence: plannerDraft.classRecurrence,
-        });
-        message = plannerDraft.classRecurrence === 'daily' ? 'Saved for every day.' : plannerDraft.classRecurrence === 'once' ? 'Saved for that date only.' : `Class saved for every ${PLANNER_WEEKDAYS[plannerWeekday(date)]}.`;
+        };
+        nextState = editing ? updatePlannerItem(state, 'class', editing.id, classInput)
+          : addPlannerClass(state, classInput);
+        message = editing ? 'Changes saved.' : plannerDraft.classRecurrence === 'daily' ? 'Saved for every day.' : plannerDraft.classRecurrence === 'once' ? 'Saved for that date only.' : `Class saved for every ${PLANNER_WEEKDAYS[plannerWeekday(date)]}.`;
       }
       plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '', room: '', teacher: '', classKind: 'class', classRecurrence: 'weekly', taskRecurrence: 'none' };
       plannerAttachment = null;
+      plannerEditing = null;
       plannerQuickOpen = false;
       if (plannerValidDateKey(date)) {
         plannerSelectedDate = date;
@@ -5441,6 +5567,39 @@ function bindEvents() {
       const title = input?.value || '';
       if (!title.trim()) return;
       commit(addPlannerSubtask(state, btn.dataset.addSubtask, title), 'Subtask saved.');
+    };
+  });
+  document.querySelectorAll('[data-edit-planner]').forEach((btn) => {
+    btn.onclick = () => {
+      const value = btn.dataset.editPlanner;
+      const splitAt = value.indexOf(':');
+      const type = value.slice(0, splitAt); const id = value.slice(splitAt + 1);
+      const item = plannerUnifiedItems(state, 'all', plannerTodayKey())
+        .find((entry) => entry.type === type && entry.id === id);
+      if (!item) return;
+      const raw = item.raw || {};
+      plannerEditing = { type, id };
+      plannerQuickType = type;
+      plannerQuickOpen = true;
+      plannerAttachment = raw.attachment || null;
+      plannerDraft = {
+        title: raw.title || '',
+        date: type === 'class'
+          ? (plannerValidDateKey(raw.date) ? raw.date
+            : plannerAddDays(plannerTodayKey(), ((raw.dayOfWeek ?? plannerWeekday(plannerTodayKey())) - plannerWeekday(plannerTodayKey()) + 7) % 7))
+          : (item.dateKey || ''),
+        time: raw.startTime || raw.dueTime || '',
+        endTime: raw.endTime || '',
+        subjectId: raw.subjectId || '',
+        priority: raw.priority || 'Medium',
+        subtasks: plannerSubtasks(raw).map((s) => s.title).join('\n'),
+        room: raw.room || '', teacher: raw.teacher || '',
+        classKind: raw.kind === 'break' ? 'break' : 'class',
+        classRecurrence: raw.recurrence && ['weekly','daily','once'].includes(raw.recurrence) ? raw.recurrence : 'weekly',
+        taskRecurrence: raw.recurrence && TASK_RECURRENCES.includes(raw.recurrence) ? raw.recurrence : 'none',
+      };
+      renderApp();
+      document.getElementById('plannerTitleInput')?.focus();
     };
   });
   document.querySelectorAll('[data-delete-planner]').forEach((btn) => {
@@ -5679,6 +5838,10 @@ function bindEvents() {
       renderApp();
     };
   });
+  const noteSubjectFilterSelect = document.getElementById('noteSubjectFilterSelect');
+  if (noteSubjectFilterSelect) noteSubjectFilterSelect.onchange = () => {
+    captureNoteDrafts(); noteSubjectFilter = noteSubjectFilterSelect.value; renderApp();
+  };
   document.querySelectorAll('[data-note-tag]').forEach((btn) => {
     btn.onclick = () => {
       captureNoteDrafts();

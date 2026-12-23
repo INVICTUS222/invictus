@@ -167,7 +167,7 @@ function plannerTypeLabelSafe(kind) {
 // One honest report from real marks, attendance, homework and goals.
 // No grading rule is assumed: percentages are plain score/max maths.
 function menuBuildReport(state, todayKey) {
-  const subjects = state?.subjects || [];
+  const subjects = (state?.subjects || []).filter((s) => !s.archived);
   const rows = subjects.map((subject) => {
     const marks = subject.marks || [];
     const scored = marks.reduce((sum, mark) => sum + (Number(mark.score) || 0), 0);

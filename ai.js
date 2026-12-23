@@ -31,7 +31,7 @@ function aiFeatureById(id) {
 
 function aiSubjectStats(state) {
   const pending = (state?.homework || []).filter((task) => !task.done);
-  return (state?.subjects || []).map((subject) => {
+  return (state?.subjects || []).filter((s) => !s.archived).map((subject) => {
     const marks = subject.marks || [];
     const chapters = subject.chapters || [];
     const subjectPending = pending.filter((task) =>
@@ -79,7 +79,7 @@ function aiWeakSubjects(state) {
         row.chaptersLeft ? `${row.chaptersLeft} chapter${row.chaptersLeft === 1 ? '' : 's'} not completed` : '',
         row.toughChapters.length ? `Tough: ${row.toughChapters.join(', ')}` : '',
         row.pendingWork ? `${row.pendingWork} pending task${row.pendingWork === 1 ? '' : 's'}` : '',
-        row.attendancePct !== null && row.attendancePct < 75
+        row.attendancePct !== null && Number(state?.preferences?.attendanceThresholdPct) > 0 && row.attendancePct < Number(state.preferences.attendanceThresholdPct)
           ? `Attendance ${row.attendancePct}% (${row.attended}/${row.totalClasses})` : '',
       ].filter(Boolean),
     })),
@@ -671,4 +671,28 @@ function aiBackendUrlValid(value) {
     return url.protocol === 'https:' && !url.username && !url.password &&
       !url.search && !url.hash;
   } catch { return false; }
+}
+
+// Step 29: local extractive summary — picks the most central sentences
+// from HARI's own notes. No invented content, no cloud AI.
+function aiSummariseNotes(state, maxSentences = 5) {
+  const notes = (state?.notes || []).filter((n) => String(n.body || '').trim());
+  const sentences = [];
+  notes.forEach((note) => {
+    String(note.body).replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim()).filter((s) => s.length >= 25)
+      .forEach((text) => sentences.push({ text, noteTitle: note.title || 'Note' }));
+  });
+  if (!sentences.length) return { total: notes.length, lines: [],
+    text: 'No note sentences to summarise yet. Write a note with a few full sentences and this local summary will pick its key lines — it never invents content.' };
+  const freq = new Map();
+  const words = (s) => s.toLocaleLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 3);
+  sentences.forEach(({ text }) => words(text).forEach((w) => freq.set(w, (freq.get(w) || 0) + 1)));
+  const scored = sentences.map((s, i) => ({ ...s, i,
+    score: words(s.text).reduce((sum, w) => sum + (freq.get(w) || 0), 0) / Math.max(1, words(s.text).length) }));
+  const picked = [...scored].sort((a, b) => b.score - a.score).slice(0, maxSentences)
+    .sort((a, b) => a.i - b.i);
+  return { total: notes.length, lines: picked,
+    text: [`Local summary of ${notes.length} note(s) — key sentences picked from your own words:`,
+      ...picked.map((s) => `• ${s.text} (${s.noteTitle})`)].join('\n') };
 }

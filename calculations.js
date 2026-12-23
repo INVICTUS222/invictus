@@ -7,7 +7,7 @@ function calcSubjectAverage(subject) {
 function calcOverallPercentage(subjects) {
   // A subject with no marks yet is "no data", not 0%. Including it would
   // punish the average merely for organising a new subject.
-  const graded = (subjects || []).filter((s) => s.marks && s.marks.length);
+  const graded = (subjects || []).filter((s) => !s.archived && s.marks && s.marks.length);
   if (!graded.length) return 0;
   const sum = graded.reduce((acc, s) => acc + calcSubjectAverage(s), 0);
   return Number((sum / graded.length).toFixed(1));
@@ -23,7 +23,7 @@ function calcSyllabusCompletion(subject) {
 }
 
 function findWeakestSubject(subjects) {
-  const graded = (subjects || []).filter((s) => s.marks && s.marks.length);
+  const graded = (subjects || []).filter((s) => !s.archived && s.marks && s.marks.length);
   if (!graded.length) return null;
   return [...graded].sort((a, b) => calcSubjectAverage(a) - calcSubjectAverage(b))[0];
 }
@@ -49,7 +49,7 @@ function getAssessmentDateKey(mark) {
 function buildAcademicIntervals(subjects) {
   const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const groups = new Map();
-  (subjects || []).forEach((subject) => {
+  (subjects || []).filter((s) => !s.archived).forEach((subject) => {
     (subject.marks || []).forEach((mark) => {
       const pct = calcAssessmentPercentage(mark);
       if (pct === null) return;
@@ -143,7 +143,7 @@ function gradeForPercentage(pct, bands) {
 // unless every graded subject maps to a band with points, so a
 // partial rule never produces a misleading GPA/CGPA number.
 function calcGradePointAverage(subjects, bands) {
-  const graded = (subjects || []).filter((s) => s.marks && s.marks.length);
+  const graded = (subjects || []).filter((s) => !s.archived && s.marks && s.marks.length);
   if (!graded.length || !Array.isArray(bands) || !bands.length) return null;
   let total = 0;
   for (const subject of graded) {
@@ -188,6 +188,7 @@ function attendanceHistory(records, subjects, limit = 14) {
       id: record.id,
       dateKey: record.date,
       status: record.status,
+      subjectId: record.subjectId,
       subjectName: nameById.get(record.subjectId) || 'Subject removed',
     }));
 }
@@ -212,7 +213,7 @@ function calcWeightedSubjectAverage(subject) {
 }
 function marksByType(subjects) {
   const groups = new Map();
-  for (const subject of subjects || []) {
+  for (const subject of (subjects || []).filter((s) => !s.archived)) {
     for (const mark of subject.marks || []) {
       const pct = calcAssessmentPercentage(mark);
       if (pct === null) continue;
@@ -228,7 +229,7 @@ function marksByType(subjects) {
 // Credit-weighted CGPA using ONLY HARI's bands + subject credits.
 // Null unless every graded subject has credits > 0 and maps to points.
 function calcCreditCgpa(subjects, bands) {
-  const graded = (subjects || []).filter((s) => s.marks && s.marks.length);
+  const graded = (subjects || []).filter((s) => !s.archived && s.marks && s.marks.length);
   if (!graded.length || !bands?.length) return null;
   let points = 0; let credits = 0;
   for (const subject of graded) {

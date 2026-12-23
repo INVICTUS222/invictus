@@ -143,7 +143,9 @@ const DASHBOARD_WIDGETS = [
   { id: 'ai', label: 'INVICTUS AI card' },
   { id: 'homework', label: 'Homework & tasks' },
   { id: 'grades', label: 'Grades' },
+  { id: 'life', label: 'Habits, goals & expenses' },
 ];
+const INVICTUS_VERSION = 'Step 29';
 function dashboardWidgetsNormalize(value) {
   const out = {};
   for (const widget of DASHBOARD_WIDGETS) {
