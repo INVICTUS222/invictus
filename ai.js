@@ -640,3 +640,23 @@ function aiLocalReply(state, todayKey, query) {
   return { featureId: 'explain-topic', text:
     `AI not connected, so I will not invent an explanation for “${template.topic}”. I built a study template${template.related.notes.length ? ` and found ${template.related.notes.length} related saved note(s)` : ''} — opening Explain Any Topic.` };
 }
+
+// Step 25 — secure AI backend: identified, never simulated. The app
+// must never hold a provider API key; a backend owned by HARI holds
+// the key, checks the Firebase user, rate-limits and logs nothing
+// private. Until that backend exists and HARI approves it, INVICTUS
+// AI stays local-only and says so.
+const AI_BACKEND_SETUP_STEPS = [
+  'Create your own backend (e.g. Firebase Cloud Functions) — never put an AI API key in this app or in GitHub.',
+  'Store the provider API key only in the backend secret manager.',
+  'Backend verifies the signed-in Firebase user on every request and rate-limits per user.',
+  'Backend sends only the categories you switched on in AI share toggles, and only after your explicit consent.',
+  'Paste the backend HTTPS URL in Settings, then ask Muse to wire and test the connection with you.',
+];
+function aiBackendUrlValid(value) {
+  if (!value) return true;
+  try {
+    const url = new URL(String(value));
+    return url.protocol === 'https:' && !url.username && !url.password;
+  } catch { return false; }
+}

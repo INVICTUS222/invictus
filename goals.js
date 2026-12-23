@@ -64,6 +64,7 @@ function goalCleanInput(input = {}) {
     target: Math.max(0, goalCleanNumber(input.target) ?? 0),
     unit: String(input.unit || '').trim().slice(0, 30) || null,
     targetDate: plannerValidDateKey(input.targetDate) ? input.targetDate : null,
+    category: String(input.category || '').trim().slice(0, 60),
   };
 }
 
@@ -314,6 +315,10 @@ function goalBadges(state, todayKey) {
       plannerValidDateKey(record.date) && record.date <= todayKey)
     .map((record) => record.date)).size;
   const pomodoros = Number(state?.completedPomodoros) || 0;
+  const breakSessions = (state?.focusSessions || [])
+    .filter((session) => session.mode !== 'focus' && session.status === 'completed').length;
+  const leaveDays = new Set((state?.attendanceRecords || [])
+    .filter((record) => record.status === 'leave').map((record) => record.date)).size;
   const xp = Number(state?.points) || 0;
   const streaks = goalStreaks(state, todayKey);
 
@@ -339,6 +344,9 @@ function goalBadges(state, todayKey) {
     badge('pomodoro-10', 'Focus Flow', pomodoros, 10, 'Pomodoros completed'),
     badge('xp-500', 'XP Explorer', xp, 500, 'XP earned'),
     badge('xp-1000', 'XP Legend', xp, 1000, 'XP earned'),
+    // Step 25 healthy achievements: rest counts, streaks never punish.
+    badge('planned-rest', 'Planned Rest', breakSessions, 5, 'breaks completed'),
+    badge('honest-leave', 'Honest Leave', leaveDays, 1, 'leave day recorded honestly'),
   ];
 }
 

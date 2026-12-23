@@ -40,7 +40,7 @@ let voiceInterim = '';
 let voiceRecognition = null;
 let progressPeriod = 'week';
 let editingGoalId = '';
-let goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
+let goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '', category: '' };
 let lifeTimer = {
   mode: 'focus', minutes: 25, remainingSeconds: 25 * 60,
   running: false, endsAt: null, startedAt: null, sessionId: null,
@@ -2035,6 +2035,16 @@ function renderProgress() {
         : '<p class="muted">No goals yet. Add your first real goal in Goals and its progress will appear here.</p>'}
     </section>
 
+    <section class="card" aria-label="Subject category analytics">
+      <h2 class="section-title">By Subject Category</h2>
+      ${analyticsByCategory(state.subjects).length
+        ? analyticsByCategory(state.subjects).map((row) => `
+        <div class="row-item"><div><strong>${escapeHtml(row.category)}</strong>
+          <div class="muted">${row.subjects} subject${row.subjects === 1 ? '' : 's'} with marks</div></div>
+          <strong>${escapeHtml(row.averagePct)}%</strong></div>`).join('')
+        : '<p class="muted">Add a category to your subjects in Study and marks, then category averages will appear here from real data.</p>'}
+    </section>
+
     <section class="card" aria-label="Monthly and yearly reports">
       <h2 class="section-title">Monthly Report</h2>
       <p class="muted">Dated records only — undated completions/marks are never placed on a guessed month.</p>
@@ -2148,6 +2158,8 @@ function renderGoals() {
       <div class="form-row">
         <label class="planner-field"><span>Target date (optional)</span>
           <input class="input" id="goalDateInput" type="date" value="${escapeHtml(goalDraft.targetDate)}" /></label>
+        <label class="planner-field"><span>Category (optional)</span>
+          <input class="input" id="goalCategoryInput" placeholder="Study, health, life..." value="${escapeHtml(goalDraft.category)}" /></label>
         <button type="button" class="btn-primary goals-save" id="addGoalBtn">${editingGoalId ? 'Save goal' : 'Add goal'}</button>
         ${editingGoalId ? '<button type="button" class="btn-secondary goals-save" id="cancelEditGoalBtn">Cancel</button>' : ''}
       </div>
@@ -2163,7 +2175,7 @@ function renderGoals() {
           <div class="goal-main">
             <div class="goal-head">
               <strong>${escapeHtml(goal.title)}</strong>
-              <span class="type-chip">${escapeHtml(progress.status)}</span>
+              <span class="type-chip">${escapeHtml(progress.status)}${goal.category ? ` · ${escapeHtml(goal.category)}` : ''}</span>
             </div>
             <p class="muted">${escapeHtml(progress.current)} / ${escapeHtml(progress.target)}${escapeHtml(unit)}${progress.complete ? ' · Target reached ✓' : ` · ${escapeHtml(progress.remaining)}${escapeHtml(unit)} to go`} · ${escapeHtml(progress.dateLabel)}</p>
             <div class="progress-track" role="img" aria-label="Goal progress ${escapeHtml(progress.pct)} percent">
@@ -2198,7 +2210,7 @@ function renderGoals() {
           </div>
         </article>`).join('')}
       </div>
-      <p class="muted goals-note">Badges are calculated from your current saved records, so each one shows the real numbers behind it.</p>
+      <p class="muted goals-note">Badges are calculated from your current saved records, so each one shows the real numbers behind it. Healthy rule: rest counts (Planned Rest), honest leave counts, and a missed day never removes XP or badges — streaks are encouragement, not punishment.</p>
     </section>
 
     <section class="card" aria-label="How XP works">
@@ -3331,6 +3343,21 @@ function renderProfile() {
       <p class="muted profile-note">Background push notifications are not switched on yet, so INVICTUS will not claim to push reminders to your phone. Reminders appear inside the app from your real records.</p>
       <button type="button" class="btn-secondary" data-home-tab="notifications">Open Notifications</button>
 
+      <h3 class="menu-more-title">Academic year</h3>
+      <div class="form-row">
+        <label class="planner-field">Current academic year
+          <input class="input" id="settingsYearInput" maxlength="40" placeholder="e.g. 2026-27"
+            value="${escapeHtml(profile.academicYear)}" /></label>
+        <button type="button" class="btn-secondary" id="saveSettingsYearBtn">Save year</button>
+      </div>
+      <h3 class="menu-more-title">Real AI backend (secure setup)</h3>
+      <p class="muted profile-note">Cloud AI is not connected. It needs your own backend holding the API key in a secret manager — never a key in this app. Saving the backend HTTPS URL here only records it for the wiring step with Muse.</p>
+      <div class="form-row">
+        <label class="planner-field">Backend HTTPS URL (optional)
+          <input class="input" id="aiBackendUrlInput" type="url" maxlength="300" placeholder="https://your-backend.example.com"
+            value="${escapeHtml(state.preferences.aiBackendUrl || '')}" /></label>
+        <button type="button" class="btn-secondary" id="saveAiBackendBtn">Save URL</button>
+      </div>
       <h3 class="menu-more-title">Language</h3>
       <label class="planner-field">Preferred language
         <select class="select" id="languageSelect">
@@ -3620,6 +3647,7 @@ function renderReports() {
       <div class="chip-row report-actions">
         <button type="button" class="btn-primary" id="downloadReportBtn">Download report</button>
         <button type="button" class="btn-secondary" id="printReportBtn">Print / Save PDF</button>
+        <button type="button" class="btn-secondary" id="shareReportBtn">Share report</button>
         <button type="button" class="btn-secondary" id="exportBackupReportBtn">Export backup</button>
       </div>
     </section>`;
@@ -3896,6 +3924,12 @@ function renderAiPanel() {
       </div>
       ${aiHistoryHtml()}
       ${aiShareHtml()}
+      <details class="ai-backend-setup">
+        <summary>Real cloud AI — secure backend setup (not connected)</summary>
+        <p class="muted">INVICTUS will never hold an AI API key in the app. Real AI needs your own secure backend; until it exists and you approve it, every answer above is a local generator and nothing is simulated.</p>
+        <ol class="assistant-list">${AI_BACKEND_SETUP_STEPS.map((step) => `<li><span>${escapeHtml(step)}</span></li>`).join('')}</ol>
+        <p class="muted">Backend URL saved: <strong>${state.preferences.aiBackendUrl ? escapeHtml(state.preferences.aiBackendUrl) : 'none yet'}</strong> — saving a URL alone does not connect AI; wiring + testing happens with Muse after the backend is deployed. Full guide: AI-BACKEND-SETUP.md in the project.</p>
+      </details>
     </section>`;
 }
 
@@ -4460,6 +4494,13 @@ function bindEvents() {
     link.download = `invictus-report-${plannerTodayKey()}.txt`;
     link.click();
     URL.revokeObjectURL(url);
+  };
+  const shareReportBtn = document.getElementById('shareReportBtn');
+  if (shareReportBtn) shareReportBtn.onclick = async () => {
+    const message = await shareText('INVICTUS report',
+      menuReportText(menuBuildReport(state, plannerTodayKey())),
+      `invictus-report-${plannerTodayKey()}.txt`);
+    if (message) { setAppStatus(message); renderApp(); }
   };
   const printReportBtn = document.getElementById('printReportBtn');
   if (printReportBtn) printReportBtn.onclick = () => window.print();
@@ -5289,7 +5330,7 @@ function bindEvents() {
 
   const goalInputIds = {
     title: 'goalTitleInput', current: 'goalCurrentInput',
-    target: 'goalTargetInput', unit: 'goalUnitInput', targetDate: 'goalDateInput',
+    target: 'goalTargetInput', unit: 'goalUnitInput', targetDate: 'goalDateInput', category: 'goalCategoryInput',
   };
   const captureGoalDraft = () => {
     if (!document.getElementById('goalTitleInput')) return;
@@ -5315,7 +5356,7 @@ function bindEvents() {
         ? updateGoal(state, editingGoalId, goalDraft)
         : addGoal(state, goalDraft);
       editingGoalId = '';
-      goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
+      goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '', category: '' };
       commit(nextState, wasEditing ? 'Goal saved.' : 'Goal added.');
     };
   }
@@ -5323,7 +5364,7 @@ function bindEvents() {
   if (cancelEditGoalBtn) {
     cancelEditGoalBtn.onclick = () => {
       editingGoalId = '';
-      goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
+      goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '', category: '' };
       renderApp();
     };
   }
@@ -5344,6 +5385,7 @@ function bindEvents() {
         target: String(goal.target ?? ''),
         unit: goal.unit || '',
         targetDate: goal.targetDate || '',
+        category: goal.category || '',
       };
       renderApp();
       document.getElementById('goalTitleInput')?.focus();
@@ -5356,7 +5398,7 @@ function bindEvents() {
       if (!window.confirm(`Delete goal "${goal.title}"?`)) return;
       if (editingGoalId === goal.id) {
         editingGoalId = '';
-        goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '' };
+        goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '', category: '' };
       }
       commit(deleteGoal(state, goal.id), 'Goal deleted.');
     };
@@ -5914,6 +5956,29 @@ function bindEvents() {
       ...state.preferences, accent: settingsNormalizeAccent(btn.dataset.accent),
     } }, `Accent set to ${settingsAccentById(btn.dataset.accent).label}.`);
   });
+  const saveSettingsYearBtn = document.getElementById('saveSettingsYearBtn');
+  if (saveSettingsYearBtn) {
+    saveSettingsYearBtn.onclick = () => {
+      try {
+        commit(updateProfileSettings(state, {
+          academicYear: document.getElementById('settingsYearInput').value,
+        }), 'Academic year saved.');
+      } catch (error) { setAppStatus(error.message, true); renderApp(); }
+    };
+  }
+  const saveAiBackendBtn = document.getElementById('saveAiBackendBtn');
+  if (saveAiBackendBtn) {
+    saveAiBackendBtn.onclick = () => {
+      const url = document.getElementById('aiBackendUrlInput').value.trim();
+      if (!aiBackendUrlValid(url)) {
+        setAppStatus('Enter an HTTPS backend URL without a username/password, or leave it blank. No API key ever goes in INVICTUS.', true);
+        renderApp(); return;
+      }
+      commit({ ...state, preferences: { ...state.preferences, aiBackendUrl: url } },
+        url ? 'Backend URL saved. AI is still not connected until the backend is deployed and wired with Muse.'
+            : 'Backend URL cleared. AI stays local-only.');
+    };
+  }
   const languageSelect = document.getElementById('languageSelect');
   if (languageSelect) {
     languageSelect.onchange = () => commit({ ...state, preferences: {

@@ -610,3 +610,20 @@ function progressReportText(state, todayKey) {
   });
   return lines.join('\n');
 }
+
+// Step 25 — subject-category analytics from real marks only.
+function analyticsByCategory(subjects) {
+  const groups = new Map();
+  for (const subject of subjects || []) {
+    if (!subject.marks?.length) continue;
+    const category = String(subject.category || '').trim() || 'Uncategorised';
+    const group = groups.get(category) || { category, subjects: 0, totalPct: 0 };
+    group.subjects += 1;
+    group.totalPct += calcWeightedSubjectAverage(subject) ?? calcSubjectAverage(subject);
+    groups.set(category, group);
+  }
+  return [...groups.values()].map((g) => ({
+    category: g.category, subjects: g.subjects,
+    averagePct: Number((g.totalPct / g.subjects).toFixed(1)),
+  })).sort((a, b) => b.averagePct - a.averagePct);
+}

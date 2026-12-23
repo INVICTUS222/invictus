@@ -400,6 +400,13 @@ function invictusValidateSettings(snapshot, errors) {
         errors.push(`Preference ${field} must be on/off choices.`);
       }
     }
+    if (preferences.aiBackendUrl !== undefined &&
+        (typeof preferences.aiBackendUrl !== 'string' ||
+         preferences.aiBackendUrl.length > 300 ||
+         (preferences.aiBackendUrl &&
+          !/^https:\/\/[^\s]+$/.test(preferences.aiBackendUrl)))) {
+      errors.push('Preference aiBackendUrl must be an HTTPS URL or empty.');
+    }
     if (preferences.aiHistory !== undefined &&
         (!Array.isArray(preferences.aiHistory) || preferences.aiHistory.length > 30 ||
          preferences.aiHistory.some((entry) => !invictusIsObject(entry) ||
@@ -709,6 +716,10 @@ function invictusValidateSnapshot(snapshot) {
     if (goal.xpAwarded !== null && goal.xpAwarded !== undefined &&
         typeof goal.xpAwarded !== 'boolean') {
       errors.push(`Goal "${goal.id}" xpAwarded must be true or false.`);
+    }
+    if (goal.category !== undefined &&
+        (typeof goal.category !== 'string' || goal.category.length > 60)) {
+      errors.push(`Goal "${goal.id}" category must be short text.`);
     }
   }
 
@@ -2458,7 +2469,7 @@ const InvictusDB = {
       }
     }
     for (const field of ['onboardingCompleted', 'onboardingCompletedAt',
-      'accent', 'language', 'aiShare', 'aiHistory', 'notificationPrefs', 'dashboardWidgets']) {
+      'accent', 'language', 'aiShare', 'aiHistory', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
       if (!invictusHasOwn(state.preferences || {}, field) &&
           currentSettings.preferences?.[field] !== undefined) {
         convertedSettings.preferences[field] =
