@@ -20,6 +20,17 @@ const AI_FEATURES = [
   { id: 'flashcards', label: 'AI Flashcards', mode: 'local' },
   { id: 'doubt-solver', label: 'AI Doubt Solver', mode: 'template' },
   { id: 'revision-assistant', label: 'AI Revision Assistant', mode: 'local' },
+  // Step 31 intelligence modules (local, authorised data only)
+  { id: 'morning-briefing', label: 'Morning Briefing', mode: 'local' },
+  { id: 'daily-planner', label: 'AI Daily Planner', mode: 'local' },
+  { id: 'smart-reminders', label: 'Smart Reminders', mode: 'local' },
+  { id: 'smart-rescheduler', label: 'Smart Rescheduler', mode: 'local' },
+  { id: 'life-coach', label: 'AI Life Coach', mode: 'local' },
+  { id: 'goal-coach', label: 'Goal Coach', mode: 'local' },
+  { id: 'focus-mode', label: 'Focus Mode', mode: 'local' },
+  { id: 'ai-insights', label: 'AI Insights', mode: 'local' },
+  { id: 'ai-memory', label: 'AI Smart Memory', mode: 'local' },
+  { id: 'weekly-review', label: 'Weekly Review', mode: 'local' },
 ];
 
 const AI_NOT_CONNECTED_TEXT =
@@ -497,13 +508,16 @@ function aiStudyAssistant(state, todayKey) {
 // Toggles control which of HARI's saved data the LOCAL generators may
 // read. Nothing leaves the device either way; turning a category off
 // removes it from every generator input (verified in tests).
-const AI_SHARE_KEYS = ['subjects', 'marks', 'attendance', 'tasks', 'notes'];
+const AI_SHARE_KEYS = ['subjects', 'marks', 'attendance', 'tasks', 'notes', 'habits', 'goals', 'focus'];
 const AI_SHARE_LABELS = {
   subjects: 'Subjects & chapters',
   marks: 'Marks',
   attendance: 'Attendance',
   tasks: 'Tasks & homework',
   notes: 'Notes',
+  habits: 'Habits',
+  goals: 'Goals',
+  focus: 'Focus sessions',
 };
 const AI_DEPENDENCY_TEXT =
   'Dependency for real cloud AI: an approved AI provider account/API ' +
@@ -514,7 +528,8 @@ const AI_DEPENDENCY_TEXT =
 function aiShareNormalize(value) {
   const source = value && typeof value === 'object' ? value : {};
   return Object.fromEntries(AI_SHARE_KEYS.map((key) =>
-    [key, typeof source[key] === 'boolean' ? source[key] : true]));
+    [key, typeof source[key] === 'boolean' ? source[key]
+      : !['habits', 'goals', 'focus'].includes(key)]));
 }
 
 function aiScopedState(state) {
@@ -542,6 +557,10 @@ function aiScopedState(state) {
     timetable: share.tasks ? (state?.timetable || []) : [],
     notes: share.notes ? (state?.notes || []) : [],
     attendanceRecords: share.attendance ? (state?.attendanceRecords || []) : [],
+    habits: share.habits ? (state?.habits || []) : [],
+    goals: share.goals ? (state?.goals || []) : [],
+    focusSessions: share.focus ? (state?.focusSessions || []) : [],
+    aiMemory: aiMemoryNormalize(state?.preferences?.aiMemory),
   };
 }
 
@@ -696,3 +715,211 @@ function aiSummariseNotes(state, maxSentences = 5) {
     text: [`Local summary of ${notes.length} note(s) — key sentences picked from your own words:`,
       ...picked.map((s) => `• ${s.text} (${s.noteTitle})`)].join('\n') };
 }
+
+// ---- Step 31: premium AI intelligence system (local-first) ----
+// Architecture: pure generators over aiScopedState() (authorised
+// categories only) + Smart Memory preferences the user explicitly
+// saved. No cloud call is made; a saved backend URL alone never
+// sends data. Reschedule/memory changes return new state and are
+// applied by the UI only after explicit confirmation.
+const AI_MEMORY_MAX = 20;
+function aiMemoryNormalize(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((e) => e && typeof e === 'object' &&
+      typeof e.text === 'string' && e.text.trim())
+    .map((e, i) => ({ id: typeof e.id === 'string' && e.id ? e.id.slice(0, 100) : `mem-${i}`,
+      text: e.text.trim().slice(0, 200),
+      at: typeof e.at === 'string' ? e.at.slice(0, 40) : '' }))
+    .slice(-AI_MEMORY_MAX);
+}
+function aiMemoryAdd(state, text, atIso) {
+  const clean = String(text || '').trim().slice(0, 200);
+  if (!clean) return state;
+  const mem = aiMemoryNormalize(state?.preferences?.aiMemory);
+  if (mem.some((e) => e.text.toLocaleLowerCase() === clean.toLocaleLowerCase())) return state;
+  const at = atIso || new Date().toISOString();
+  mem.push({ id: `mem-${at}-${mem.length}`, text: clean, at });
+  return { ...state, preferences: { ...state.preferences,
+    aiMemory: mem.slice(-AI_MEMORY_MAX) } };
+}
+function aiMemoryEdit(state, id, text) {
+  const clean = String(text || '').trim().slice(0, 200);
+  if (!clean) return state;
+  return { ...state, preferences: { ...state.preferences,
+    aiMemory: aiMemoryNormalize(state?.preferences?.aiMemory)
+      .map((e) => e.id === id ? { ...e, text: clean } : e) } };
+}
+function aiMemoryRemove(state, id) {
+  return { ...state, preferences: { ...state.preferences,
+    aiMemory: aiMemoryNormalize(state?.preferences?.aiMemory)
+      .filter((e) => e.id !== id) } };
+}
+function aiMemoryClear(state) {
+  return { ...state, preferences: { ...state.preferences, aiMemory: [] } };
+}
+
+function aiConflicts(state, todayKey) {
+  const items = (typeof plannerDayItems === 'function'
+    ? plannerDayItems(state, todayKey) : [])
+    .filter((i) => !i.done && i.startMinutes !== null && i.startMinutes !== undefined);
+  const out = [];
+  for (let a = 0; a < items.length; a += 1) {
+    for (let b = a + 1; b < items.length; b += 1) {
+      const A = items[a]; const B = items[b];
+      const endOf = (i) => i.endMinutes ??
+        plannerTimeToMinutes(i.raw?.endTime) ?? (i.startMinutes + 60);
+      const aEnd = endOf(A); const bEnd = endOf(B);
+      if (A.startMinutes < bEnd && B.startMinutes < aEnd) {
+        out.push({ a: A.title, b: B.title,
+          text: `“${A.title}” overlaps “${B.title}” today — move one or shorten it.` });
+      }
+    }
+  }
+  return out;
+}
+function aiRescheduleProposals(state, todayKey) {
+  const tomorrow = plannerAddDays(todayKey, 1);
+  return assistantPrioritise(state, todayKey)
+    .filter(({ item }) => item.dateKey && item.dateKey < todayKey)
+    .slice(0, 8)
+    .map(({ item, reasons }) => ({ id: item.id, title: item.title,
+      from: item.dateKey, to: tomorrow, reasons }));
+}
+// Only called by UI after the user confirms the exact list.
+function aiApplyReschedule(state, ids, toDateKey) {
+  const set = new Set(ids || []);
+  if (!set.size || !plannerValidDateKey(toDateKey)) return state;
+  return { ...state, homework: (state.homework || []).map((t) =>
+    set.has(t.id) && !t.done ? { ...t, dueDate: toDateKey } : t) };
+}
+function aiSmartReminders(state, todayKey) {
+  const out = [];
+  assistantPrioritise(state, todayKey).slice(0, 5).forEach(({ item, reasons }) =>
+    out.push({ kind: 'work', title: item.title, meta: reasons.join(', ') || item.dueLabel }));
+  (typeof menuUpcomingExams === 'function' ? menuUpcomingExams(state, todayKey) : [])
+    .slice(0, 3).forEach((e) => out.push({ kind: 'exam', title: e.title,
+      meta: e.dateKey ? `${assistantDaysBetween(todayKey, e.dateKey)} day(s) left` : 'Date saved in Exams' }));
+  (state.habits || []).filter((h) => !h.archived &&
+      !(h.checkIns || []).includes(todayKey)).slice(0, 3)
+    .forEach((h) => out.push({ kind: 'habit', title: h.title, meta: 'Habit not checked in today' }));
+  aiConflicts(state, todayKey).forEach((c) =>
+    out.push({ kind: 'conflict', title: 'Schedule conflict', meta: c.text }));
+  return out;
+}
+function aiMorningBriefing(state, todayKey) {
+  const plan = typeof assistantPlanDay === 'function'
+    ? assistantPlanDay(state, todayKey) : { classes: [], focus: [], overdue: [], pendingCount: 0 };
+  const weak = aiWeakSubjects(state).weakest[0] || null;
+  const reminders = aiSmartReminders(state, todayKey);
+  const lines = [
+    plan.classes.length ? `${plan.classes.length} class(es) today: ${plan.classes.map((c) => c.title).join(', ')}.` : 'No classes saved for today.',
+    plan.focus.length ? `First focus: ${plan.focus[0].item.title} (${plan.focus[0].reasons.join(', ')}).` : 'No pending work prioritised — add a task or enjoy a clear day.',
+    plan.overdue.length ? `${plan.overdue.length} overdue item(s) need attention.` : 'Nothing overdue.',
+    weak ? `Study attention: ${weak.name} at ${weak.averagePct}%.` : 'Add marks to unlock subject attention guidance.',
+  ];
+  const mem = aiMemoryNormalize(state.aiMemory || state.preferences?.aiMemory);
+  if (mem.length) lines.push(`Remembered preference: ${mem[mem.length - 1].text}`);
+  return { dateKey: todayKey, lines, reminders,
+    pendingCount: plan.pendingCount, conflicts: aiConflicts(state, todayKey) };
+}
+function aiDailyPlanner(state, todayKey) {
+  return { priorities: assistantPrioritise(state, todayKey).slice(0, 8),
+    conflicts: aiConflicts(state, todayKey),
+    reschedule: aiRescheduleProposals(state, todayKey),
+    briefing: aiMorningBriefing(state, todayKey),
+    studyPlan: aiStudyPlan(state, todayKey) };
+}
+function aiPeriodStats(state, todayKey, days) {
+  const start = plannerAddDays(todayKey, -(days - 1));
+  const inRange = (k) => k && k >= start && k <= todayKey;
+  const habits = (state.habits || []).filter((h) => !h.archived);
+  const habitCheckIns = habits.reduce((n, h) =>
+    n + (h.checkIns || []).filter(inRange).length, 0);
+  const focus = (state.focusSessions || []).filter((s) =>
+    s.mode === 'focus' && inRange(s.date));
+  const focusMinutes = Math.round(focus.reduce((n, s) =>
+    n + (Number(s.durationSeconds) || 0), 0) / 60);
+  const doneTasks = (state.homework || []).filter((t) => t.done &&
+    inRange(String(t.completedAt || '').slice(0, 10))).length;
+  return { days, start, habits: habits.length, habitCheckIns,
+    habitPossible: habits.length * days, focusSessions: focus.length,
+    focusMinutes, doneTasks };
+}
+function aiLifeCoach(state, todayKey) {
+  const week = aiPeriodStats(state, todayKey, 7);
+  const month = aiPeriodStats(state, todayKey, 30);
+  const goals = (state.goals || []).map((g) => ({
+    title: g.title, pct: Number(g.target) > 0
+      ? Math.min(100, Math.round((Number(g.current) / Number(g.target)) * 100)) : null,
+    targetDate: g.targetDate || null }));
+  const recs = [];
+  if (!week.habits) recs.push('Switch on Habits sharing and add a habit to get consistency coaching.');
+  else if (week.habitCheckIns < week.habits * 3) recs.push('Habit check-ins are low this week — pick one tiny habit and do it today.');
+  else recs.push('Habit consistency is building — keep the same time each day.');
+  if (!week.focusMinutes) recs.push('No focus minutes this week — try one 25-minute Focus Mode block.');
+  else recs.push(`${week.focusMinutes} focus minutes this week — protect that routine.`);
+  if (goals.some((g) => g.pct !== null && g.pct < 50)) recs.push('A goal is under 50% — break it into one small step today (Goal Coach).');
+  return { week, month, goals, recommendations: recs };
+}
+function aiInsights(state, todayKey) {
+  const perf = aiPerformance(state, todayKey);
+  const coach = aiLifeCoach(state, todayKey);
+  const upcoming7 = (state.homework || []).filter((t) => !t.done &&
+    plannerTaskDateKey(t) && plannerTaskDateKey(t) >= todayKey &&
+    plannerTaskDateKey(t) <= plannerAddDays(todayKey, 7)).length;
+  const warnings = [];
+  if (perf.overdue) warnings.push(`${perf.overdue} overdue item(s) — workload risk.`);
+  if (upcoming7 >= 8) warnings.push(`${upcoming7} items due in 7 days — heavy workload, start the top 3 now.`);
+  aiConflicts(state, todayKey).forEach((c) => warnings.push(c.text));
+  return { performance: perf, coach, upcoming7, warnings,
+    lines: [...perf.insights, ...coach.recommendations] };
+}
+function aiWeeklyReview(state, todayKey) {
+  const coach = aiLifeCoach(state, todayKey);
+  const ins = aiInsights(state, todayKey);
+  return { week: coach.week, lines: [
+    `${coach.week.doneTasks} task(s) completed, ${coach.week.focusMinutes} focus minutes, ${coach.week.habitCheckIns} habit check-in(s) in 7 days.`,
+    ...ins.lines.slice(0, 4),
+    ins.warnings.length ? `Watch: ${ins.warnings.join(' ')}` : 'No workload warnings.',
+  ] };
+}
+function aiFocusMode(state, todayKey) {
+  const plan = aiStudyPlan(state, todayKey);
+  const first = plan.sessions[0] || null;
+  return { first, sessions: plan.sessions,
+    text: first ? `Focus on “${first.title}” for ${first.minutes} minutes. Phone aside, one tab, then a 5-minute break.`
+      : 'Add a task, chapter or exam and Focus Mode will pick your first block.' };
+}
+// Extend natural-language router for Step 31 modules.
+const aiLocalReplyBase = aiLocalReply;
+aiLocalReply = function aiLocalReply31(state, todayKey, query) {
+  const lower = String(query || '').toLocaleLowerCase();
+  const scoped = aiScopedState(state);
+  const has = (...w) => w.some((x) => lower.includes(x));
+  const memMatch = String(query || '').match(/^remember(?: that)?\s+(.+)$/i);
+  if (memMatch) return { featureId: 'ai-memory', memoryText: memMatch[1].trim().slice(0, 200),
+    text: `I can remember “${memMatch[1].trim().slice(0, 200)}” on this phone only — confirm in AI Smart Memory to save it.` };
+  if (has('morning briefing', 'briefing')) { const b = aiMorningBriefing(scoped, todayKey);
+    return { featureId: 'morning-briefing', text: b.lines.join(' ') }; }
+  if (has('reschedule', 'overdue')) { const r = aiRescheduleProposals(scoped, todayKey);
+    return { featureId: 'smart-rescheduler', text: r.length
+      ? `${r.length} overdue item(s) can move to tomorrow — you confirm before anything changes.` : 'Nothing overdue to reschedule.' }; }
+  if (has('reminder')) return { featureId: 'smart-reminders',
+    text: `${aiSmartReminders(scoped, todayKey).length} smart reminder(s) from your authorised data.` };
+  if (has('weekly review', 'week review')) return { featureId: 'weekly-review',
+    text: aiWeeklyReview(scoped, todayKey).lines.join(' ') };
+  if (has('life coach', 'habit', 'routine')) return { featureId: 'life-coach',
+    text: aiLifeCoach(scoped, todayKey).recommendations.join(' ') };
+  if (has('goal coach', 'my goal')) return { featureId: 'goal-coach',
+    text: aiLifeCoach(scoped, todayKey).goals.length
+      ? aiLifeCoach(scoped, todayKey).goals.map((g) => `${g.title}: ${g.pct === null ? 'no target' : `${g.pct}%`}`).join(' · ')
+      : 'No goals shared/saved yet — switch on Goals sharing or add a goal.' };
+  if (has('focus mode', 'focus now')) return { featureId: 'focus-mode',
+    text: aiFocusMode(scoped, todayKey).text };
+  if (has('insight', 'pattern', 'workload')) { const i = aiInsights(scoped, todayKey);
+    return { featureId: 'ai-insights', text: [...i.lines, ...i.warnings].slice(0, 3).join(' ') || 'Add real data for insights.' }; }
+  if (has('daily planner', 'plan my day', 'conflict')) { const d = aiDailyPlanner(scoped, todayKey);
+    return { featureId: 'daily-planner', text: d.priorities.length
+      ? `Top priority: ${d.priorities[0].item.title}. ${d.conflicts.length} conflict(s) found.` : 'No pending work to prioritise yet.' }; }
+  return aiLocalReplyBase(state, todayKey, query);
+};

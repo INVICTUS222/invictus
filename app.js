@@ -102,6 +102,7 @@ let aiFeatureId = 'study-assistant';
 let aiTopicDraft = '';
 let aiDoubtDraft = '';
 let aiPromptDraft = ''; // Step 21 AI prompt box (history itself is saved)
+let aiMemoryDraft = ''; // Step 31 Smart Memory input
 // Step 28 subject-combination wizard draft (session-only until Save).
 let comboDraft = null;
 let comboSearchQuery = '';
@@ -4204,7 +4205,7 @@ function aiShareHtml() {
   const share = aiShareNormalize(state.preferences.aiShare);
   return `
     <strong class="assistant-subtitle">Data the local AI tools may use</strong>
-    <p class="muted">Only switched-on categories are read by the 12 local generators. Everything stays on this phone either way — turning a category off removes it from generator inputs completely.</p>
+    <p class="muted">Only switched-on categories are read by the local AI generators. Everything stays on this phone either way — turning a category off removes it from generator inputs completely.</p>
     ${AI_SHARE_KEYS.map((key) => toggleRowHtml(AI_SHARE_LABELS[key],
       share[key] ? 'Used by local AI tools' : 'Not used by local AI tools',
       share[key], `data-ai-share="${key}"`)).join('')}`;
@@ -4242,6 +4243,15 @@ function renderAiPanel() {
         <span class="type-chip chip-event">Local only</span>
       </div>
       <p class="muted ai-local-note">${escapeHtml(AI_NOT_CONNECTED_TEXT)}</p>
+      <div class="ai-hero" aria-label="How may I help you today">
+        <span class="ai-hero-orb" aria-hidden="true">✦</span>
+        <div><strong>How may I help you today, ${escapeHtml(state.profile?.name || 'HARI')}?</strong>
+        <p class="muted">${escapeHtml(aiMorningBriefing(aiScopedState(state), plannerTodayKey()).lines[1] || '')}</p></div>
+      </div>
+      <div class="ai-module-grid" role="group" aria-label="AI intelligence modules">
+        ${[['morning-briefing','☀','Morning Briefing'],['daily-planner','▦','Daily Planner'],['smart-reminders','◔','Smart Reminders'],['smart-rescheduler','⇄','Rescheduler'],['life-coach','♥','Life Coach'],['goal-coach','◎','Goal Coach'],['focus-mode','◉','Focus Mode'],['ai-insights','↗','AI Insights'],['ai-memory','✎','Smart Memory'],['weekly-review','▤','Weekly Review']]
+          .map(([id,icon,label]) => `<button type="button" class="ai-module-btn" data-ai-feature="${id}"><span aria-hidden="true">${icon}</span>${label}</button>`).join('')}
+      </div>
       <p class="muted">${escapeHtml(AI_DEPENDENCY_TEXT)}</p>
       <div class="assistant-bar">
         <input class="input" id="aiPromptInput" maxlength="500"
@@ -4250,7 +4260,7 @@ function renderAiPanel() {
         <button type="button" class="btn-primary" id="aiPromptSendBtn">Send</button>
       </div>
       <div class="chip-row" role="group" aria-label="Suggested AI prompts">
-        ${['Plan my day', 'Weak subject', 'Revision schedule', 'Exam preparation', 'My performance']
+        ${['Morning briefing', 'Plan my day', 'Weak subject', 'Weekly review', 'Focus mode', 'AI insights']
           .map((prompt) => `<button type="button" class="filter-chip" data-ai-prompt="${escapeHtml(prompt)}">${escapeHtml(prompt)}</button>`).join('')}
       </div>
       ${aiHistoryHtml()}
@@ -4478,6 +4488,75 @@ function renderAiFeature() {
       ${schedule.length ? `<div class="chip-row">${saveBtn('revision', 'Save revision schedule as note')}
         <button type="button" class="btn-secondary" data-ai-feature="flashcards">Flashcards</button>
         <button type="button" class="btn-secondary" data-ai-feature="quiz-generator">Quiz me</button></div>` : ''}`;
+  } else if (feature.id === 'morning-briefing') {
+    const b = aiMorningBriefing(aiState, todayKey);
+    body = `<div class="ai-hero"><span class="ai-hero-orb" aria-hidden="true">☀</span><div><strong>Good morning, ${escapeHtml(state.profile?.name || 'HARI')}</strong><p class="muted">${escapeHtml(plannerFormatDate(todayKey))} · from your authorised data only</p></div></div>
+      ${aiListHtml(b.lines.map((title) => ({ title })), 'Add real data for your briefing.')}
+      <strong class="assistant-subtitle">Smart reminders</strong>
+      ${aiListHtml(b.reminders.map((r) => ({ title: r.title, meta: r.meta })), 'No reminders from authorised data.')}
+      <div class="chip-row">${saveBtn('briefing', 'Save briefing as note')}<button type="button" class="btn-secondary" data-ai-feature="daily-planner">Open Daily Planner</button></div>`;
+  } else if (feature.id === 'daily-planner') {
+    const d = aiDailyPlanner(aiState, todayKey);
+    body = `<p class="muted">Prioritised by deadline, priority, stars and subtasks. Conflicts are flagged; nothing moves without your confirmation.</p>
+      <strong class="assistant-subtitle">Top priorities</strong>
+      ${aiListHtml(d.priorities.map(({item,reasons}) => ({ title: item.title, meta: reasons.join(', ') || item.dueLabel })), 'No pending work — add tasks in Planner.')}
+      <strong class="assistant-subtitle">Conflicts</strong>
+      ${aiListHtml(d.conflicts.map((c) => ({ title: c.text })), 'No overlapping timed items today.')}
+      <strong class="assistant-subtitle">Study blocks</strong>
+      ${aiListHtml(d.studyPlan.sessions.map((x) => ({ title: `${x.minutes} min · ${x.title}`, meta: x.reason })), 'Add subjects/tasks for study blocks.')}
+      <div class="chip-row"><button type="button" class="btn-secondary" data-ai-feature="smart-rescheduler">Smart Rescheduler</button><button type="button" class="btn-secondary" data-home-tab="planner">Open Planner</button></div>`;
+  } else if (feature.id === 'smart-reminders') {
+    const r = aiSmartReminders(aiState, todayKey);
+    body = `<p class="muted">Context reminders from authorised work, exams, habits and conflicts. Background push still needs push infrastructure — these show inside INVICTUS.</p>
+      ${aiListHtml(r.map((x) => ({ title: x.title, meta: `${x.kind} · ${x.meta}` })), 'No reminders yet. Add work, exams or switch on Habits sharing.')}`;
+  } else if (feature.id === 'smart-rescheduler') {
+    const r = aiRescheduleProposals(aiState, todayKey);
+    body = `<p class="muted">Overdue items proposed for tomorrow (${escapeHtml(plannerFormatDate(plannerAddDays(todayKey,1)))}). Nothing changes until you confirm the exact list.</p>
+      ${aiListHtml(r.map((x) => ({ title: x.title, meta: `Was due ${x.from} · ${x.reasons.join(', ')}` })), 'Nothing overdue — great, no rescheduling needed.')}
+      ${r.length ? '<div class="chip-row"><button type="button" class="btn-primary" id="aiRescheduleBtn">Confirm: move these to tomorrow</button></div>' : ''}`;
+  } else if (feature.id === 'life-coach' || feature.id === 'weekly-review') {
+    const c = aiLifeCoach(aiState, todayKey);
+    const review = aiWeeklyReview(aiState, todayKey);
+    body = `<div class="stats-grid profile-stats">
+        <div class="stat-box"><p class="stat-label">7-day focus</p><p class="stat-value">${c.week.focusMinutes}m</p><p class="stat-sub">${c.week.focusSessions} sessions</p></div>
+        <div class="stat-box"><p class="stat-label">Habits 7d</p><p class="stat-value">${c.week.habitCheckIns}</p><p class="stat-sub">${c.week.habits} habits shared</p></div>
+        <div class="stat-box highlight"><p class="stat-label">Done 7d</p><p class="stat-value">${c.week.doneTasks}</p><p class="stat-sub">30d focus ${c.month.focusMinutes}m</p></div></div>
+      ${feature.id === 'weekly-review' ? aiListHtml(review.lines.map((title) => ({ title })), '') : ''}
+      <strong class="assistant-subtitle">Coach recommendations</strong>
+      ${aiListHtml(c.recommendations.map((title) => ({ title })), '')}
+      <p class="muted">Habits/Goals/Focus sharing is off by default — switch it on below only if you want coaching from that data.</p>
+      <div class="chip-row">${saveBtn('weekly-review', 'Save weekly review as note')}<button type="button" class="btn-secondary" data-home-tab="life">Open Life</button></div>`;
+  } else if (feature.id === 'goal-coach') {
+    const c = aiLifeCoach(aiState, todayKey);
+    body = `<p class="muted">Long-term objectives from your shared goals. Progress is your entered current/target — never invented.</p>
+      ${aiListHtml(c.goals.map((g) => ({ title: g.title, meta: `${g.pct === null ? 'No target set' : `${g.pct}% complete`}${g.targetDate ? ` · target ${g.targetDate}` : ''}` })), 'No goals shared yet. Switch on Goals below or add a goal in Progress.')}
+      ${aiListHtml(c.recommendations.map((title) => ({ title })), '')}
+      <div class="chip-row"><button type="button" class="btn-secondary" data-home-tab="progress">Open Goals</button></div>`;
+  } else if (feature.id === 'focus-mode') {
+    const f = aiFocusMode(aiState, todayKey);
+    body = `<div class="ai-hero"><span class="ai-hero-orb" aria-hidden="true">◉</span><div><strong>Focus Mode</strong><p class="muted">${escapeHtml(f.text)}</p></div></div>
+      ${aiListHtml(f.sessions.map((x) => ({ title: `${x.minutes} min · ${x.title}`, meta: x.reason })), 'Add a task/chapter/exam first.')}
+      <div class="chip-row"><button type="button" class="btn-primary" data-home-tab="life">Start Focus timer</button></div>`;
+  } else if (feature.id === 'ai-insights') {
+    const ins = aiInsights(aiState, todayKey);
+    body = `<div class="stats-grid profile-stats">
+        <div class="stat-box"><p class="stat-label">Overall</p><p class="stat-value">${ins.performance.overallPct === null ? '—' : `${ins.performance.overallPct}%`}</p><p class="stat-sub">Academic</p></div>
+        <div class="stat-box"><p class="stat-label">Due in 7d</p><p class="stat-value">${ins.upcoming7}</p><p class="stat-sub">${ins.performance.overdue} overdue</p></div>
+        <div class="stat-box highlight"><p class="stat-label">Focus 7d</p><p class="stat-value">${ins.coach.week.focusMinutes}m</p><p class="stat-sub">Productivity</p></div></div>
+      <strong class="assistant-subtitle">Patterns (real numbers)</strong>
+      ${aiListHtml(ins.lines.map((title) => ({ title })), 'Add marks, tasks, habits or focus sessions.')}
+      <strong class="assistant-subtitle">Workload warnings</strong>
+      ${aiListHtml(ins.warnings.map((title) => ({ title })), 'No warnings from authorised data.')}`;
+  } else if (feature.id === 'ai-memory') {
+    const mem = aiMemoryNormalize(state.preferences.aiMemory);
+    body = `<p class="muted">Only preferences you explicitly save here (max ${AI_MEMORY_MAX}, 200 characters each) are remembered on this phone and included in your backup. Inspect, edit or clear any time. Nothing is sent anywhere.</p>
+      <div class="form-row"><input class="input" id="aiMemoryInput" maxlength="200" placeholder="e.g. I study best in the morning" aria-label="Preference to remember" value="${escapeHtml(aiMemoryDraft)}" />
+      <button type="button" class="btn-primary" id="aiMemoryAddBtn">Remember</button></div>
+      ${mem.length ? mem.map((e) => `<div class="row-item"><div><strong>${escapeHtml(e.text)}</strong><div class="muted">${escapeHtml(e.at ? e.at.slice(0,10) : '')}</div></div>
+        <span class="chip-row"><button type="button" class="chip-btn" data-ai-memory-edit="${escapeHtml(e.id)}">Edit</button>
+        <button type="button" class="chip-btn" data-ai-memory-remove="${escapeHtml(e.id)}">Remove</button></span></div>`).join('')
+        : '<p class="muted">No saved preferences yet. Add one above, or type “remember I prefer morning study” in AI chat.</p>'}
+      ${mem.length ? '<div class="chip-row"><button type="button" class="btn-secondary" id="aiMemoryClearBtn">Clear all AI memory</button></div>' : ''}`;
   }
 
   return `
@@ -4646,13 +4725,19 @@ function bindEvents() {
     if (!query) { setAppStatus('Type a question first.', true); renderApp(); return; }
     const reply = aiLocalReply(state, plannerTodayKey(), query);
     aiPromptDraft = '';
+    // Step 31: Smart Memory saves only after explicit confirmation.
+    let nextState = state;
+    if (reply.memoryText && window.confirm(
+        `Remember this on this phone only?\n\n“${reply.memoryText}”`)) {
+      nextState = aiMemoryAdd(state, reply.memoryText);
+    }
     if (reply.featureId) {
       aiFeatureId = reply.featureId;
       if (reply.featureId === 'explain-topic') aiTopicDraft = query;
       activeTab = 'ai-feature';
       activeSectionId = 'invictus-ai';
     }
-    commit(aiHistoryAppend(state, [
+    commit(aiHistoryAppend(nextState, [
       { role: 'user', featureId: reply.featureId, text: query },
       { role: 'assistant', featureId: reply.featureId, text: reply.text },
     ]));
@@ -4706,6 +4791,47 @@ function bindEvents() {
       subtasks: [`Focus ${plan.sessions[0].minutes} minutes`, 'Check mistakes / mark Done'],
     }), 'First study block added as a task for today.');
   };
+  // Step 31 bindings: reschedule + Smart Memory (confirm first).
+  const aiRescheduleBtn = document.getElementById('aiRescheduleBtn');
+  if (aiRescheduleBtn) aiRescheduleBtn.onclick = () => {
+    const todayKey = plannerTodayKey();
+    const proposals = aiRescheduleProposals(aiScopedState(state), todayKey);
+    if (!proposals.length) return;
+    if (!window.confirm(`Move ${proposals.length} overdue item(s) to tomorrow?\n\n${proposals.map((x) => `• ${x.title}`).join('\n')}`)) return;
+    commit(aiApplyReschedule(state, proposals.map((x) => x.id),
+      plannerAddDays(todayKey, 1)), 'Overdue items moved to tomorrow.');
+  };
+  const aiMemoryInput = document.getElementById('aiMemoryInput');
+  if (aiMemoryInput) aiMemoryInput.oninput = () => { aiMemoryDraft = aiMemoryInput.value; };
+  const aiMemoryAddBtn = document.getElementById('aiMemoryAddBtn');
+  if (aiMemoryAddBtn) aiMemoryAddBtn.onclick = () => {
+    const text = document.getElementById('aiMemoryInput')?.value.trim() || '';
+    if (!text) { setAppStatus('Type a preference first.', true); renderApp(); return; }
+    if (!window.confirm(`Remember this on this phone only?\n\n“${text}”`)) return;
+    aiMemoryDraft = '';
+    commit(aiMemoryAdd(state, text), 'Saved to AI Smart Memory on this phone.');
+  };
+  document.querySelectorAll('[data-ai-memory-edit]').forEach((btn) => {
+    btn.onclick = () => {
+      const entry = aiMemoryNormalize(state.preferences.aiMemory)
+        .find((e) => e.id === btn.dataset.aiMemoryEdit);
+      if (!entry) return;
+      const text = window.prompt('Edit remembered preference:', entry.text);
+      if (text === null || !text.trim()) return;
+      commit(aiMemoryEdit(state, entry.id, text), 'AI memory updated.');
+    };
+  });
+  document.querySelectorAll('[data-ai-memory-remove]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Remove this remembered preference?')) return;
+      commit(aiMemoryRemove(state, btn.dataset.aiMemoryRemove), 'AI memory entry removed.');
+    };
+  });
+  const aiMemoryClearBtn = document.getElementById('aiMemoryClearBtn');
+  if (aiMemoryClearBtn) aiMemoryClearBtn.onclick = () => {
+    if (!window.confirm('Clear ALL AI Smart Memory on this phone? Other data stays.')) return;
+    commit(aiMemoryClear(state), 'AI Smart Memory cleared.');
+  };
   document.querySelectorAll('[data-ai-save]').forEach((btn) => {
     btn.onclick = () => {
       const todayKey = plannerTodayKey();
@@ -4736,6 +4862,12 @@ function bindEvents() {
         title = `Explain: ${template.topic}`;
         bodyText = aiExplainNoteText(template);
         tags = ['doubt', 'explain'];
+      } else if (kind === 'briefing') {
+        title = `Morning briefing · ${plannerFormatShortDate(todayKey)}`;
+        bodyText = aiMorningBriefing(aiScopedState(state), todayKey).lines.join('\n');
+      } else if (kind === 'weekly-review') {
+        title = `Weekly review · ${plannerFormatShortDate(todayKey)}`;
+        bodyText = aiWeeklyReview(aiScopedState(state), todayKey).lines.join('\n');
       } else if (kind === 'doubt') {
         const template = aiDoubtTemplate(aiScopedState(state), aiDoubtDraft);
         if (!template.question) { setAppStatus('Type your doubt first.', true); renderApp(); return; }

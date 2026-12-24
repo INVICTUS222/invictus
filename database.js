@@ -35,8 +35,9 @@ const DEFAULT_INVICTUS_DB = {
     // in the existing preferences record; no new store/version).
     accent: 'violet',
     language: 'en',
-    aiShare: { subjects: true, marks: true, attendance: true, tasks: true, notes: true },
+    aiShare: { subjects: true, marks: true, attendance: true, tasks: true, notes: true, habits: false, goals: false, focus: false },
     aiHistory: [],
+    aiMemory: [],
     notificationPrefs: {
       exams: true, homework: true, deadlines: true, timetable: true,
       study: true, attendance: true, ai: true, habits: true, life: true,
@@ -228,6 +229,21 @@ function invictusSanitizeAiHistory(value, errors) {
   return out.slice(-30);
 }
 
+function invictusSanitizeAiMemory(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { errors.push('preferences.aiMemory must be a list.'); return []; }
+  const out = [];
+  value.forEach((entry, index) => {
+    if (!invictusIsObject(entry) || typeof entry.text !== 'string' ||
+        !entry.text.trim() || entry.text.length > 200) {
+      errors.push(`preferences.aiMemory[${index}] is not a valid saved preference.`); return;
+    }
+    out.push({ id: typeof entry.id === 'string' ? entry.id.slice(0, 100) : '',
+      at: typeof entry.at === 'string' ? entry.at.slice(0, 40) : '',
+      text: entry.text.trim().slice(0, 200) });
+  });
+  return out.slice(-20);
+}
 function invictusPhotoDataUrlValid(value) {
   return typeof value === 'string' && value.length <= 9500 &&
     /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
@@ -411,7 +427,7 @@ function invictusValidateSettings(snapshot, errors) {
       errors.push('Preference language is not a known language preference.');
     }
     for (const [field, keys] of [
-      ['aiShare', ['subjects', 'marks', 'attendance', 'tasks', 'notes']],
+      ['aiShare', ['subjects', 'marks', 'attendance', 'tasks', 'notes', 'habits', 'goals', 'focus']],
       ['notificationPrefs', ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai', 'habits', 'life']],
       ['dashboardWidgets', ['focus', 'stats', 'next', 'average', 'counters', 'watch', 'ai', 'homework', 'grades', 'life']],
     ]) {
@@ -432,6 +448,12 @@ function invictusValidateSettings(snapshot, errors) {
            !['user', 'assistant'].includes(entry.role) ||
            typeof entry.text !== 'string' || entry.text.length > 400))) {
       errors.push('Preference aiHistory must be at most 30 short saved messages.');
+    }
+    if (preferences.aiMemory !== undefined &&
+        (!Array.isArray(preferences.aiMemory) || preferences.aiMemory.length > 20 ||
+         preferences.aiMemory.some((entry) => !invictusIsObject(entry) ||
+           typeof entry.text !== 'string' || entry.text.length > 200))) {
+      errors.push('Preference aiMemory must be at most 20 short saved preferences.');
     }
     // Step 28: subject combination (optional; older data has none).
     if (preferences.subjectCombination !== undefined) {
@@ -1118,10 +1140,15 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       ? preferencesInput.language
       : (preferencesInput.language === undefined ? 'en'
         : (errors.push('preferences.language is not a known language preference.'), 'en')),
-    aiShare: invictusSanitizeBoolMap(preferencesInput.aiShare,
-      ['subjects', 'marks', 'attendance', 'tasks', 'notes'],
-      'preferences.aiShare', errors),
+    aiShare: (() => { const m = invictusSanitizeBoolMap(preferencesInput.aiShare,
+      ['subjects', 'marks', 'attendance', 'tasks', 'notes', 'habits', 'goals', 'focus'],
+      'preferences.aiShare', errors);
+      // Step 31 privacy: new categories default OFF unless explicitly on.
+      for (const k of ['habits', 'goals', 'focus']) {
+        if (!preferencesInput.aiShare || preferencesInput.aiShare[k] === undefined) m[k] = false;
+      } return m; })(),
     aiHistory: invictusSanitizeAiHistory(preferencesInput.aiHistory, errors),
+    aiMemory: invictusSanitizeAiMemory(preferencesInput.aiMemory, errors),
     notificationPrefs: invictusSanitizeBoolMap(preferencesInput.notificationPrefs,
       ['exams', 'homework', 'deadlines', 'timetable', 'study', 'attendance', 'ai', 'habits', 'life'],
       'preferences.notificationPrefs', errors),
@@ -1658,8 +1685,9 @@ function invictusSnapshotToLegacyState(snapshot) {
       onboardingCompletedAt: null,
       accent: 'violet',
       language: 'en',
-      aiShare: { subjects: true, marks: true, attendance: true, tasks: true, notes: true },
+      aiShare: { subjects: true, marks: true, attendance: true, tasks: true, notes: true, habits: false, goals: false, focus: false },
       aiHistory: [],
+      aiMemory: [],
       dashboardWidgets: {},
       notificationPrefs: {
         exams: true, homework: true, deadlines: true, timetable: true,
@@ -2449,7 +2477,7 @@ function invictusPreviewImportData(data) {
         studentId: settingsById.profile?.studentId || '',
         exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : '',
         aiBackendUrl: settingsById.preferences?.aiBackendUrl || '',
-        aiShare: ['subjects', 'marks', 'attendance', 'tasks', 'notes']
+        aiShare: ['subjects', 'marks', 'attendance', 'tasks', 'notes', 'habits', 'goals', 'focus']
           .map((key) => `${key} ${share[key] === false ? 'off' : 'on'}`).join(', '),
       },
       warnings,
@@ -2559,7 +2587,7 @@ const InvictusDB = {
       }
     }
     for (const field of ['onboardingCompleted', 'onboardingCompletedAt',
-      'accent', 'language', 'aiShare', 'aiHistory', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
+      'accent', 'language', 'aiShare', 'aiHistory', 'aiMemory', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
       if (!invictusHasOwn(state.preferences || {}, field) &&
           currentSettings.preferences?.[field] !== undefined) {
         convertedSettings.preferences[field] =

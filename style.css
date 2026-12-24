@@ -1524,3 +1524,19 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 .setup-step .chip-btn{min-height:44px}
 .combo-row .combo-pick{min-height:44px;display:flex;align-items:center}
 @media (max-width:560px){.setup-step{flex-wrap:wrap}.setup-step .chip-btn{width:100%}}
+
+/* Step 31 — AI intelligence: original premium purple/black, mobile-first */
+.ai-hero{display:flex;gap:14px;align-items:center;padding:16px;border-radius:20px;margin:12px 0;
+  background:linear-gradient(135deg,rgba(124,58,237,.38),rgba(76,29,149,.18) 55%,rgba(0,0,0,.25));
+  border:1px solid rgba(167,139,250,.35);box-shadow:0 12px 32px rgba(88,28,135,.35)}
+.ai-hero-orb{flex:0 0 auto;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;
+  font-size:24px;color:#fff;background:radial-gradient(circle at 32% 28%,#e9d5ff,#8b5cf6 45%,#4c1d95);
+  box-shadow:0 0 24px rgba(167,139,250,.65)}
+.ai-module-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:12px 0}
+.ai-module-btn{min-height:52px;border-radius:16px;border:1px solid rgba(167,139,250,.3);
+  background:linear-gradient(145deg,rgba(109,40,217,.32),rgba(24,12,45,.85));color:inherit;
+  font:inherit;font-weight:650;display:flex;align-items:center;gap:9px;padding:10px 12px;text-align:left;cursor:pointer}
+.ai-module-btn span{color:#c4b5fd;font-size:18px}
+.ai-module-btn:active{transform:scale(.98)}
+@media(min-width:640px){.ai-module-grid{grid-template-columns:repeat(3,1fr)}}
+@media(prefers-reduced-motion:reduce){.ai-module-btn:active{transform:none}}
