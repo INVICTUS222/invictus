@@ -113,7 +113,9 @@ async function staleWhileRevalidate(event, shellUrl) {
     })
     .catch(() => cachedResponse);
   event.waitUntil(networkResponse.catch(() => null));
-  return cachedResponse || networkResponse;
+  // Step 30: JS/CSS network-first (cache fallback offline) so a
+  // publish never mixes new HTML with old scripts for one load.
+  return networkResponse;
 }
 
 self.addEventListener('fetch', (event) => {

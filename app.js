@@ -344,7 +344,7 @@ function renderHome() {
   const firstName = String(state.profile.name || 'HARI').trim().split(/\s+/)[0];
   const avgPct = calcOverallPercentage(state.subjects);
   const att = calcOverallAttendance(state.subjects);
-  const hasMarks = state.subjects.some((s) => s.marks.length);
+  const hasMarks = state.subjects.some((s) => !s.archived && s.marks.length);
   const pendingHomework = state.homework.filter((h) => !h.done);
   const stats = homeTodayStats(state, todayKey, nowMinutes);
   const next = plannerNextItem(state, todayKey, nowMinutes);
@@ -506,7 +506,7 @@ function renderHome() {
       </div>
       <div class="chip-row">
         <button type="button" class="chip-btn" data-home-section="attendance">Mark attendance</button>
-        <button type="button" class="chip-btn" data-home-tab="notes">Notes + AI</button>
+        <button type="button" class="chip-btn" data-home-tab="notes">AI</button>
         <button type="button" class="chip-btn" data-home-tab="goals">Goals</button>
         <button type="button" class="chip-btn" data-home-tab="reports">Report / PDF</button>
       </div>
@@ -536,7 +536,7 @@ function renderHome() {
     <section class="card" aria-label="Grades">
       <div class="section-head">
         <h2 class="section-title">Grades</h2>
-        <button type="button" class="text-link" data-home-tab="academics">See Academics</button>
+        <button type="button" class="text-link" data-home-tab="academics">See Study</button>
       </div>
       ${gradeCards.length ? `<div class="home-card-grid">
         ${gradeCards.map(({ subject, avg, last }) => `
@@ -545,7 +545,7 @@ function renderHome() {
             <strong>${escapeHtml(subject.name)}</strong>
             <p>Last: ${escapeHtml(last.exam)} · ${escapeHtml(last.score)}/${escapeHtml(last.max)}</p>
           </button>`).join('')}
-      </div>` : '<p class="muted">No grades yet. Add marks in Academics and your real subject cards will appear here.</p>'}
+      </div>` : '<p class="muted">No grades yet. Add marks in Study and your real subject cards will appear here.</p>'}
     </section>` : ''}
   `;
 }
@@ -754,7 +754,7 @@ function renderAcademics() {
   const savedGrading = parseGradingBands(state.preferences.gradingBands || '');
   const gpa = calcGradePointAverage(state.subjects, savedGrading.bands);
   const overallAvg = calcOverallPercentage(state.subjects);
-  const overallGrade = state.subjects.some((x) => x.marks.length)
+  const overallGrade = state.subjects.some((x) => !x.archived && x.marks.length)
     ? gradeForPercentage(overallAvg, savedGrading.bands) : null;
   const weakRow = aiWeakSubjects(state).weakest[0] || null;
   if (!/^\d{4}-\d{2}$/.test(attendanceMonth)) {
@@ -868,7 +868,7 @@ function renderAcademics() {
     <section class="card" id="section-grading" tabindex="-1" aria-label="Your grading rule">
       <h2 class="section-title">Grades & GPA — your rule only</h2>
       <p class="muted">INVICTUS does not assume any college grading, GPA or CGPA formula. Type your own bands, one per line as <strong>minimum% grade points</strong> (points optional), for example <strong>90 A+ 4</strong>. Until you save a rule, only plain percentages are shown.</p>
-      ${savedGrading.bands.length ? `<p class="target-result">Overall: <strong>${state.subjects.some((x) => x.marks.length) ? `${escapeHtml(overallAvg)}%` : 'no marks yet'}</strong>${overallGrade ? ` · Grade <strong>${escapeHtml(overallGrade.grade)}</strong> by your rule` : ''}${gpa !== null ? ` · GPA (unweighted, your points): <strong>${escapeHtml(gpa)}</strong>` : ' · GPA not shown until every graded subject maps to a band with points'}${calcCreditCgpa(state.subjects, savedGrading.bands) !== null ? ` · CGPA (credit-weighted): <strong>${escapeHtml(calcCreditCgpa(state.subjects, savedGrading.bands))}</strong>` : ' · CGPA needs credits on every graded subject'}.</p>
+      ${savedGrading.bands.length ? `<p class="target-result">Overall: <strong>${state.subjects.some((x) => !x.archived && x.marks.length) ? `${escapeHtml(overallAvg)}%` : 'no marks yet'}</strong>${overallGrade ? ` · Grade <strong>${escapeHtml(overallGrade.grade)}</strong> by your rule` : ''}${gpa !== null ? ` · GPA (unweighted, your points): <strong>${escapeHtml(gpa)}</strong>` : ' · GPA not shown until every graded subject maps to a band with points'}${calcCreditCgpa(state.subjects, savedGrading.bands) !== null ? ` · CGPA (credit-weighted): <strong>${escapeHtml(calcCreditCgpa(state.subjects, savedGrading.bands))}</strong>` : ' · CGPA needs credits on every graded subject'}.</p>
       ${marksByType(state.subjects).length ? `<p class="muted">By type: ${marksByType(state.subjects).map((g) => `${escapeHtml(g.label)} ${escapeHtml(g.averagePct)}% (${g.count})`).join(' · ')}</p>` : ''}` : '<p class="muted">No grading rule saved yet — no grade or GPA is invented.</p>'}
       <textarea class="textarea" id="gradingBandsInput" rows="4" placeholder="90 A+ 4&#10;80 A 3.7&#10;70 B 3&#10;0 F 0" aria-label="Your grading bands, one per line">${escapeHtml(gradingText)}</textarea>
       ${grading.errors.length && gradingDraft !== null ? `<p class="muted" role="alert">${escapeHtml(grading.errors.join(' '))}</p>` : ''}
@@ -2221,7 +2221,7 @@ function renderProgress() {
             ? `Tasks ${escapeHtml(row.taskDone)}/${escapeHtml(row.taskTotal)} done (${escapeHtml(row.taskPct)}%)`
             : 'No tasks saved for this subject'} · Chapters ${escapeHtml(row.chaptersDone)}/${escapeHtml(row.chaptersTotal)} · ${row.attendancePct === null ? 'No attendance yet' : `${escapeHtml(row.attendancePct)}% attendance`}</p>
         </div>`).join('')
-        : '<p class="muted">No subjects yet. Add your first real subject in Academics and its task, chapter and marks progress will appear here.</p>'}
+        : '<p class="muted">No subjects yet. Add your first real subject in Study and its task, chapter and marks progress will appear here.</p>'}
       <p class="muted">Overall attendance: ${attendance.total
         ? `${escapeHtml(attendance.attended)}/${escapeHtml(attendance.total)} (${escapeHtml(attendance.pct)}%)`
         : 'no attendance saved yet'}.</p>
@@ -2243,7 +2243,7 @@ function renderProgress() {
             </tbody>
           </table>
         </details>`
-        : '<p class="muted">No dated marks yet. Add a dated assessment in Academics and your real monthly trend will appear here.</p>'}
+        : '<p class="muted">No dated marks yet. Add a dated assessment in Study and your real monthly trend will appear here.</p>'}
       ${undatedMarks ? `<p class="muted">${escapeHtml(undatedMarks.count)} assessment${undatedMarks.count === 1 ? '' : 's'} without a saved date (average ${escapeHtml(undatedMarks.average)}%) ${undatedMarks.count === 1 ? 'is' : 'are'} left out of the trend rather than placed on a guessed month.</p>` : ''}
     </section>
 
@@ -2426,7 +2426,7 @@ function renderGoals() {
       ${schedule.completedElsewhere.length ? `
         <p class="muted goals-subhead">Also completed today</p>
         <ol class="timeline">${schedule.completedElsewhere.map((item) => renderGoalScheduleItem(item, true)).join('')}</ol>` : ''}
-      <p class="muted goals-note">Tasks, homework and deadlines can be marked Done here. Classes and events are shown as Scheduled — attendance is marked in Academics, so INVICTUS does not invent a class “done” state.</p>
+      <p class="muted goals-note">Tasks, homework and deadlines can be marked Done here. Classes and events are shown as Scheduled — attendance is marked in Study, so INVICTUS does not invent a class “done” state.</p>
     </section>
 
     <section class="card" aria-label="Your goals">
@@ -4546,6 +4546,7 @@ function bindEvents() {
       menuOpen = false;
       pendingFocusId = '';
       stopVoiceInput();
+      if (activeTab !== btn.dataset.tab) window.scrollTo?.(0, 0);
       activeTab = btn.dataset.tab;
       activeSectionId = navDefaultSectionId(activeTab);
       renderApp();
@@ -4920,6 +4921,7 @@ function bindEvents() {
       onboardingOpen = false;
       pendingFocusId = '';
       stopVoiceInput();
+      if (activeTab !== btn.dataset.homeTab) window.scrollTo?.(0, 0);
       activeTab = btn.dataset.homeTab;
       activeSectionId = navDefaultSectionId(activeTab);
       renderApp();
