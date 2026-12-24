@@ -63,6 +63,7 @@ const NAV_PRIMARY = [
 // Organised "More": everything else real, grouped once, no repeats
 // of the primary list and no generic duplicate links.
 const NAV_MORE = [
+  { id: 'subject-combination', label: 'My Subject Combination', caption: 'Board, class, stream & subjects', tab: 'academics', focusId: 'section-subject-combination', icon: 'subjects' },
   { id: 'planner', label: 'Planner', caption: 'Tasks, homework, deadlines', tab: 'planner', focusId: 'section-planner-items', plannerFilter: 'all', icon: 'planner' },
   { id: 'exams', label: 'Exams', caption: 'Upcoming exams', tab: 'exams', focusId: '', icon: 'exams' },
   { id: 'goals', label: 'Goals', caption: 'Goals & achievements', tab: 'goals', focusId: '', icon: 'goals' },

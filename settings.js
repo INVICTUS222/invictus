@@ -145,7 +145,7 @@ const DASHBOARD_WIDGETS = [
   { id: 'grades', label: 'Grades' },
   { id: 'life', label: 'Habits, goals & expenses' },
 ];
-const INVICTUS_VERSION = 'Step 29';
+const INVICTUS_VERSION = 'Step 30';
 function dashboardWidgetsNormalize(value) {
   const out = {};
   for (const widget of DASHBOARD_WIDGETS) {

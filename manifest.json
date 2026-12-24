@@ -9,7 +9,10 @@
   "background_color": "#0b0714",
   "theme_color": "#0b0714",
   "lang": "en",
-  "categories": ["productivity", "education"],
+  "categories": [
+    "productivity",
+    "education"
+  ],
   "description": "HARI’s personal life-management and student productivity app for academics, attendance, marks, timetable, tasks, habits and goals.",
   "icons": [
     {
@@ -29,6 +32,36 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "shortcuts": [
+    {
+      "name": "Study — my subjects",
+      "short_name": "Study",
+      "url": "./index.html?tab=academics",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Planner",
+      "short_name": "Planner",
+      "url": "./index.html?tab=planner",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }

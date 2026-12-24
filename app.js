@@ -107,13 +107,46 @@ let comboDraft = null;
 let comboSearchQuery = '';
 let comboShowAllStreams = false;
 let comboShowRecommendations = false;
+// Step 30: Android Chrome install prompt (real event only; iOS has
+// no such event, so instructions are shown instead). Never faked.
+let deferredInstallPrompt = null;
+let installOutcome = '';
+window.addEventListener?.('beforeinstallprompt', (event) => {
+  event.preventDefault(); deferredInstallPrompt = event;
+  if (state && activeTab === 'profile') renderApp();
+});
+window.addEventListener?.('appinstalled', () => {
+  deferredInstallPrompt = null; installOutcome = 'installed';
+  if (state) renderApp();
+});
+function invictusIsStandalone() {
+  return window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true;
+}
+function invictusPlatformLabel() {
+  const ua = navigator.userAgent || '';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'iPhone/iPad';
+  return 'this device';
+}
+// Step 30: ?tab= deep links (Android manifest shortcuts + sharing).
+(function applyTabDeepLink() {
+  try {
+    const tab = new URLSearchParams(location.search).get('tab');
+    const allowed = ['home','academics','notes','progress','profile','planner'];
+    if (allowed.includes(tab)) activeTab = tab;
+  } catch (e) { /* ignore */ }
+})();
 function comboDraftFromState() {
   const combo = state.preferences.subjectCombination || {};
   const byId = new Map(state.subjects.map((s) => [s.id, s]));
   return {
-    country: combo.country || 'India', board: combo.board || '',
+    country: combo.country || '',
+    board: combo.board || (SUBJECT_BOARDS.find((b) =>
+      String(state.profile.educationSystem || '').toLowerCase().includes(b.split(' ')[0].toLowerCase())) || ''),
     institution: combo.institution || state.profile.institution || '',
-    level: combo.level || state.profile.className || '',
+    level: combo.level || state.profile.className ||
+      (SUBJECT_LEVELS.find((l) => String(state.profile.classDivision || '').includes(l)) || ''),
     stream: combo.stream || '', academicYear: combo.academicYear || state.profile.academicYear || '',
     picks: (combo.subjectIds || []).map((id) => byId.get(id)).filter(Boolean)
       .map((s) => ({ name: s.name, category: s.category || '',
@@ -276,6 +309,34 @@ function applyTheme() {
 // "Hey <real name>", purple Today's focus card, real
 // current/in-progress/completed stats, Next real item, then only
 // the important grouped sections. No sample name/content.
+// Step 30: real-data setup checklist. Shows only until the core
+// setup is done, so example-data confusion has one clear path:
+// profile -> subject combination -> marks -> timetable.
+function setupChecklistHtml() {
+  const combo = state.preferences.subjectCombination || {};
+  const activeSubjects = state.subjects.filter((s) => !s.archived);
+  const steps = [
+    { done: profileSetupProgress(state.profile).percent >= 60,
+      label: 'Fill your profile (college, class, year)', tab: 'profile', cta: 'Open Profile' },
+    { done: (combo.subjectIds || []).length > 0 || activeSubjects.length > 0,
+      label: 'Choose your subject combination in Study', tab: 'academics', cta: 'Choose subjects' },
+    { done: activeSubjects.some((s) => s.marks.length),
+      label: 'Add your real marks — percentage updates itself', tab: 'academics', cta: 'Add marks' },
+    { done: (state.timetableEntries || []).length > 0,
+      label: 'Add your class timetable', tab: 'planner', cta: 'Open Planner' },
+  ];
+  if (steps.every((s) => s.done)) return '';
+  const doneCount = steps.filter((s) => s.done).length;
+  return `<section class="card setup-checklist" aria-label="Set up your real data">
+    <div class="section-head"><h2 class="section-title">Set up your real data</h2>
+    <span class="muted">${doneCount}/${steps.length} done</span></div>
+    <p class="muted">Everything in INVICTUS comes from data you enter — there is no example data to remove. Finish these steps and Home, Study, Progress and AI all use your real numbers.</p>
+    ${steps.map((s) => `<div class="row-item setup-step ${s.done ? 'is-done' : ''}">
+      <div><strong>${s.done ? '✓' : '○'} ${escapeHtml(s.label)}</strong></div>
+      ${s.done ? '' : `<button type="button" class="chip-btn" data-home-tab="${s.tab}">${s.cta}</button>`}
+    </div>`).join('')}
+  </section>`;
+}
 function renderHome() {
   const todayKey = plannerTodayKey();
   const now = new Date();
@@ -327,6 +388,8 @@ function renderHome() {
           : escapeHtml(profileInitials(state.profile.name))}</button>
     </section>
 
+    ${setupChecklistHtml()}
+
     <details class="card widget-customize">
       <summary>Customize dashboard</summary>
       <p class="muted">Show or hide Home widgets. Hiding never deletes data.</p>
@@ -341,7 +404,7 @@ function renderHome() {
       <p class="muted">Clean personal setup — no sample marks or fake progress. Add your first real subject, then your timetable and tasks.</p>
       <p class="muted">Profile setup: ${profileSetupProgress(state.profile).percent}% complete${profileSetupProgress(state.profile).missingLabels.length ? ` — still to add: ${escapeHtml(profileSetupProgress(state.profile).missingLabels.join(', '))}` : ''}.</p>
       <div class="chip-row">
-        <button type="button" class="btn-primary" data-home-tab="academics">Add first subject</button>
+        <button type="button" class="btn-primary" data-home-tab="academics">Choose my subjects</button>
         <button type="button" class="btn-secondary" data-home-tab="profile">Profile setup</button>
       </div>
     </div>` : ''}
@@ -557,7 +620,9 @@ function renderSubjectCombination() {
         <button type="button" class="btn-secondary" id="comboToggleAll">${comboShowAllStreams ? 'Show my stream + languages' : 'Show all streams'}</button>
       </div>
       <p class="muted">6–9. Tick subjects and choose compulsory / optional / elective. ${draft.stream && !comboShowAllStreams ? `Showing ${escapeHtml(draft.stream)} + Languages.` : 'Showing every stream.'}</p>
-      <div class="combo-list">
+      ${!draft.stream && !comboShowAllStreams && !comboSearchQuery
+        ? '<p class="muted"><strong>Catalogue is not your subjects.</strong> Select your stream above (step 5) and the subject list for that stream will appear here. Nothing is added until you tick subjects and tap Save.</p>'
+        : `<p class="muted">Catalogue — not your subjects until you tick and Save (${draft.picks.length} selected).</p><div class="combo-list">
         ${catalogue.filter((e) => comboShowAllStreams || !draft.stream ||
             e.streams.includes(draft.stream) || e.category === 'Language')
           .map((entry) => {
@@ -569,7 +634,7 @@ function renderSubjectCombination() {
                 ${SUBJECT_SELECTION_TYPES.map((t) => opt(t, pick?.selectionType || 'optional')).join('')}
               </select></div>`;
           }).join('') || emptyStateHtml('No catalogue subjects match', 'Try another search, show all streams, or add a custom subject below.')}
-      </div>
+      </div>`}
       ${draft.picks.filter((p) => !SUBJECT_CATALOGUE.some((e) =>
           subjectNormalizeName(e.name) === subjectNormalizeName(p.name))).length ? `
       <p class="muted">Your custom subjects in this combination:</p>
@@ -717,6 +782,7 @@ function renderAcademics() {
         <span class="muted">${state.subjects.length} subject${state.subjects.length === 1 ? '' : 's'} · unlimited custom subjects</span>
       </div>
       <div class="chip-row study-hub-row">
+        <button type="button" class="filter-chip" data-scroll-to="section-subject-combination">My combination</button>
         <button type="button" class="filter-chip" data-home-section="subjects">Subjects</button>
         <button type="button" class="filter-chip" data-home-section="marksheets">Marksheets</button>
         <button type="button" class="filter-chip" data-home-section="attendance">Attendance</button>
@@ -755,6 +821,7 @@ function renderAcademics() {
 
     <div class="card" id="section-subjects" tabindex="-1">
       <h2 class="section-title">Subjects</h2>
+      <p class="muted">Full set for your class/stream: use My Subject Combination above. Just one extra subject: quick-add here.</p>
       <div class="form-row">
         <input class="input" id="subjectSearchInput" placeholder="Search subjects..." aria-label="Search subjects" value="${escapeHtml(subjectSearchQuery)}" />
       </div>
@@ -3019,7 +3086,7 @@ function renderOnboarding() {
       <h2 class="ob-headline">Think Less.<br />Do More.</h2>
       <p class="muted onboarding-text">Hey ${escapeHtml(draft.name || state.profile.name || 'HARI')} — your academics, timetable, tasks, notes and goals in one private place. Real data only, saved on this phone, works offline.</p>
       <button type="button" class="btn-primary onboarding-cta" id="onboardingStartBtn">Get Started</button>
-      <button type="button" class="btn-secondary ob-signin" id="onboardingSignInBtn">Sign In</button>
+      <button type="button" class="btn-secondary ob-signin" id="onboardingSignInBtn">Sign In (setup needed)</button>
       <p class="muted ob-signin-note">${accountConfigured
         ? 'Sign In opens your INVICTUS account in Profile.'
         : 'Account is not connected yet — Sign In shows the honest setup state in Profile. Nothing is sent anywhere.'}</p>
@@ -3087,7 +3154,7 @@ function renderOnboarding() {
         <button type="button" class="btn-secondary" id="onboardingBackBtn">Back</button>
         <button type="button" class="btn-primary onboarding-cta-inline" id="onboardingFinishBtn">Finish setup</button>
       </div>
-      <button type="button" class="btn-secondary onboarding-wide" id="onboardingFinishSubjectsBtn">Finish + add first subject</button>
+      <button type="button" class="btn-secondary onboarding-wide" id="onboardingFinishSubjectsBtn">Finish + choose my subjects</button>
       ${skipBtn}`;
   }
 
@@ -3115,6 +3182,7 @@ function finishOnboarding(nextTab) {
   onboardingOpen = false;
   onboardingDraft = null;
   activeTab = nextTab;
+  if (nextTab === 'academics') pendingFocusId = 'section-subject-combination';
   commit(nextState, 'Profile saved on this device. Welcome to INVICTUS.');
 }
 
@@ -3627,6 +3695,17 @@ function renderProfile() {
         <button type="button" class="btn-secondary" data-scroll-to="section-backup">Reset / restore</button>
       </div>
 
+      <h3 class="menu-more-title">Install app (iPhone & Android)</h3>
+      <div class="profile-setting-row">
+        <div><strong>${invictusIsStandalone() || installOutcome === 'installed' ? 'INVICTUS is installed on this device' : `Install on ${escapeHtml(invictusPlatformLabel())}`}</strong>
+        <span>${invictusIsStandalone() || installOutcome === 'installed'
+          ? 'You are using the installed home-screen app. Data stays on this device and works offline.'
+          : deferredInstallPrompt
+            ? 'Chrome is ready to install INVICTUS as a home-screen app (not a Play Store app).'
+            : 'iPhone Safari: Share → Add to Home Screen. Android Chrome: menu ⋮ → Install app / Add to Home screen. This is a home-screen web app, not an App Store / Play Store app.'}</span></div>
+        ${deferredInstallPrompt && !invictusIsStandalone()
+          ? '<button type="button" class="btn-primary" id="installAppBtn">Install INVICTUS</button>' : ''}
+      </div>
       <h3 class="menu-more-title">Help & about</h3>
       <div class="profile-setting-row">
         <div><strong>Help & Support</strong><span>Install, daily use, backup, offline, accounts and troubleshooting</span></div>
@@ -6570,6 +6649,21 @@ function bindEvents() {
         `${label} reminders ${prefs[key] ? 'hidden' : 'shown'} in Notifications.`);
     };
   });
+  const installAppBtn = document.getElementById('installAppBtn');
+  if (installAppBtn) installAppBtn.onclick = async () => {
+    if (!deferredInstallPrompt) return;
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      installOutcome = choice?.outcome === 'accepted' ? 'accepted' : 'dismissed';
+      setAppStatus(installOutcome === 'accepted'
+        ? 'Installing INVICTUS on this device…' : 'Install cancelled. You can install any time from Chrome menu ⋮ → Install app.',
+        installOutcome !== 'accepted');
+    } catch (e) { setAppStatus('Install prompt could not open. Use Chrome menu ⋮ → Install app.', true); }
+    renderApp();
+  };
   document.querySelectorAll('[data-scroll-to]').forEach((btn) => {
     btn.onclick = () => {
       const target = document.getElementById(btn.dataset.scrollTo);

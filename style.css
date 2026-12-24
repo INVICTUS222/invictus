@@ -1517,3 +1517,10 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 
 /* Step 29 */
 .home-avatar-img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
+
+/* Step 30: setup checklist + Android/iPhone polish */
+.setup-checklist{border-color:rgba(167,139,250,.45)}
+.setup-step.is-done{opacity:.75}
+.setup-step .chip-btn{min-height:44px}
+.combo-row .combo-pick{min-height:44px;display:flex;align-items:center}
+@media (max-width:560px){.setup-step{flex-wrap:wrap}.setup-step .chip-btn{width:100%}}
