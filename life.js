@@ -341,6 +341,7 @@ function expenseCleanInput(input = {}) {
     category: lifeCleanText(input.category, 60),
     date: input.date,
     note: lifeCleanText(input.note, 500),
+    accountId: typeof input.accountId === 'string' ? input.accountId.slice(0, 100) : '',
   };
 }
 

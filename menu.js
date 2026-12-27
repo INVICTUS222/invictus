@@ -19,9 +19,8 @@ const MENU_MAIN_SECTIONS = [
   { id: 'reports', label: 'Reports', tab: 'reports', focusId: '' },
 ];
 
-// Extra real screens that must stay reachable from the menu even
-// though the 5-item bottom bar (Home, Study, AI, Progress, Profile)
-// no longer lists them.
+// Extra real screens reachable from the menu; the Step 33 bottom bar
+// is Today/Academics/Planner/Life/More (master list).
 const MENU_MORE_SECTIONS = [
   { id: 'planner', label: 'Planner', tab: 'planner', focusId: '', plannerFilter: 'all' },
   { id: 'notes', label: 'Notes + AI', tab: 'notes', focusId: '' },
@@ -33,12 +32,14 @@ const MENU_MORE_SECTIONS = [
   { id: 'more', label: 'More', tab: 'more', focusId: '' },
 ];
 
+// Step 33: HARI master-list five sections. Existing screens/deep
+// links are preserved: AI/Progress/Profile/etc. live under More/Menu.
 const MENU_BOTTOM_NAV = [
-  { id: 'home', label: 'Home', tab: 'home' },
-  { id: 'study', label: 'Study', tab: 'academics' },
-  { id: 'ai', label: 'AI', tab: 'notes' },
-  { id: 'progress', label: 'Progress', tab: 'progress' },
-  { id: 'profile', label: 'Profile', tab: 'profile' },
+  { id: 'today', label: 'Today', tab: 'home' },
+  { id: 'academics', label: 'Academics', tab: 'academics' },
+  { id: 'planner', label: 'Planner', tab: 'planner' },
+  { id: 'life', label: 'Life', tab: 'life' },
+  { id: 'more', label: 'More', tab: 'more' },
 ];
 
 // Step 19 — ONE navigation model for sidebar (tablet/desktop),
@@ -48,26 +49,27 @@ const MENU_BOTTOM_NAV = [
 // Academics (both on the academics screen) are never confusing:
 // Study = subjects/chapters, Academics = marksheets/target.
 const NAV_PRIMARY = [
-  { id: 'home', label: 'Home', caption: 'Today at a glance', tab: 'home', focusId: '', icon: 'home' },
-  { id: 'study', label: 'Study', caption: 'Subjects & chapters', tab: 'academics', focusId: 'section-subjects', icon: 'subjects' },
-  { id: 'academics', label: 'Academics', caption: 'Marksheets & target', tab: 'academics', focusId: 'section-marksheets', icon: 'marksheets' },
-  { id: 'attendance', label: 'Attendance', caption: 'Classes & threshold', tab: 'academics', focusId: 'section-attendance', icon: 'attendance' },
-  { id: 'timetable-calendar', label: 'Timetable & Calendar', caption: 'Classes, events, month', tab: 'planner', focusId: 'section-calendar', plannerFilter: 'all', icon: 'calendar' },
-  { id: 'invictus-ai', label: 'INVICTUS AI', caption: 'Notes & local AI tools', tab: 'notes', focusId: '', icon: 'ai' },
-  { id: 'progress', label: 'Progress', caption: 'Analytics & trends', tab: 'progress', focusId: '', icon: 'analytics' },
-  { id: 'profile', label: 'Profile', caption: 'You & your account', tab: 'profile', focusId: '', icon: 'profile' },
-  { id: 'notifications', label: 'Notifications', caption: 'Reminders in app', tab: 'notifications', focusId: '', icon: 'notifications' },
-  { id: 'settings', label: 'Settings', caption: 'Theme & preferences', tab: 'profile', focusId: 'section-settings', icon: 'settings' },
+  { id: 'today', label: 'Today', caption: 'Your day at a glance', tab: 'home', focusId: '', icon: 'home' },
+  { id: 'academics', label: 'Academics', caption: 'Subjects, marks, attendance', tab: 'academics', focusId: '', icon: 'subjects' },
+  { id: 'planner', label: 'Planner', caption: 'Calendar, tasks, timetable', tab: 'planner', focusId: '', plannerFilter: 'all', icon: 'planner' },
+  { id: 'life', label: 'Life', caption: 'Habits, finance, journal, focus', tab: 'life', focusId: '', icon: 'life' },
+  { id: 'more', label: 'More', caption: 'AI, progress, profile, tools', tab: 'more', focusId: '', icon: 'more' },
 ];
 
 // Organised "More": everything else real, grouped once, no repeats
 // of the primary list and no generic duplicate links.
 const NAV_MORE = [
+  { id: 'invictus-ai', label: 'INVICTUS AI', caption: 'Assistant, tutor, notes', tab: 'notes', focusId: '', icon: 'ai' },
+  { id: 'progress', label: 'Progress', caption: 'Analytics & trends', tab: 'progress', focusId: '', icon: 'analytics' },
+  { id: 'profile', label: 'Profile', caption: 'You & your account', tab: 'profile', focusId: '', icon: 'profile' },
+  { id: 'notifications', label: 'Notifications', caption: 'Reminders in app', tab: 'notifications', focusId: '', icon: 'notifications' },
+  { id: 'settings', label: 'Settings', caption: 'Theme, lock & preferences', tab: 'profile', focusId: 'section-settings', icon: 'settings' },
+  { id: 'study', label: 'Study subjects', caption: 'Subjects & chapters', tab: 'academics', focusId: 'section-subjects', icon: 'subjects' },
+  { id: 'attendance', label: 'Attendance', caption: 'Classes & threshold', tab: 'academics', focusId: 'section-attendance', icon: 'attendance' },
+  { id: 'timetable-calendar', label: 'Timetable & Calendar', caption: 'Classes, events, month', tab: 'planner', focusId: 'section-calendar', plannerFilter: 'all', icon: 'calendar' },
   { id: 'subject-combination', label: 'My Subject Combination', caption: 'Board, class, stream & subjects', tab: 'academics', focusId: 'section-subject-combination', icon: 'subjects' },
-  { id: 'planner', label: 'Planner', caption: 'Tasks, homework, deadlines', tab: 'planner', focusId: 'section-planner-items', plannerFilter: 'all', icon: 'planner' },
   { id: 'exams', label: 'Exams', caption: 'Upcoming exams', tab: 'exams', focusId: '', icon: 'exams' },
   { id: 'goals', label: 'Goals', caption: 'Goals & achievements', tab: 'goals', focusId: '', icon: 'goals' },
-  { id: 'life', label: 'Life + Focus', caption: 'Timer, habits, budget', tab: 'life', focusId: '', icon: 'life' },
   { id: 'reports', label: 'Reports', caption: 'Your real report', tab: 'reports', focusId: '', icon: 'reports' },
   { id: 'tasks-deadlines', label: 'Tasks & Deadlines', caption: 'Pending work first', tab: 'tasks-deadlines', focusId: '', icon: 'tasks-deadlines' },
   { id: 'backup-sync', label: 'Backup & Sync', caption: 'Export, import, rollback', tab: 'backup-sync', focusId: '', icon: 'backup-sync' },
@@ -77,7 +79,7 @@ const NAV_MORE = [
   { id: 'tools', label: 'Tools', caption: 'Calculator and stopwatch', tab: 'tools', focusId: '', icon: 'tools' },
   { id: 'search', label: 'Search', caption: 'Search everything saved', tab: 'search', focusId: '', icon: 'search' },
   { id: 'saved', label: 'Saved', caption: 'Pinned and starred', tab: 'saved', focusId: '', icon: 'saved' },
-  { id: 'more', label: 'More', caption: 'All extra options', tab: 'more', focusId: '', icon: 'more' },
+  { id: 'recycle-bin', label: 'Recycle Bin', caption: 'Restore deleted items', tab: 'recycle-bin', focusId: '', icon: 'recycle-bin' },
 ];
 
 const NAV_ALL = [...NAV_PRIMARY, ...NAV_MORE];
@@ -85,28 +87,34 @@ const NAV_ALL = [...NAV_PRIMARY, ...NAV_MORE];
 // Which primary/secondary item represents a screen when navigation
 // happened some other way (bottom bar, in-page button, Alerts).
 const NAV_TAB_DEFAULT = {
-  home: 'home', academics: 'study', planner: 'timetable-calendar',
-  notes: 'invictus-ai', 'ai-feature': 'invictus-ai',
-  progress: 'progress', profile: 'profile',
+  home: 'today', academics: 'academics', planner: 'planner',
+  life: 'life', more: 'more', notes: 'invictus-ai',
+  'ai-feature': 'invictus-ai', progress: 'progress', profile: 'profile',
   notifications: 'notifications', exams: 'exams', goals: 'goals',
-  life: 'life', reports: 'reports', more: 'more',
-  'tasks-deadlines': 'tasks-deadlines', 'backup-sync': 'backup-sync',
-  'help-support': 'help-support', wellness: 'wellness', inbox: 'inbox',
-  tools: 'tools', search: 'search', saved: 'saved',
+  reports: 'reports', 'tasks-deadlines': 'tasks-deadlines',
+  'backup-sync': 'backup-sync', 'help-support': 'help-support',
+  wellness: 'wellness', inbox: 'inbox', tools: 'tools',
+  search: 'search', saved: 'saved', 'recycle-bin': 'recycle-bin',
 };
 
 function navDefaultSectionId(tab) {
   return NAV_TAB_DEFAULT[tab] || '';
 }
 
-// Mobile bottom bar (Home/Study/AI/Progress/Profile, preserved):
+// Mobile bottom bar (Today/Academics/Planner/Life/More):
 // which bottom tab lights up for a given screen. Screens with no
 // bottom home return '' so nothing is highlighted incorrectly.
 // AI feature screens light AI (previously nothing lit up).
 function navBottomTab(tab) {
   return {
-    home: 'home', academics: 'academics', notes: 'notes',
-    'ai-feature': 'notes', progress: 'progress', profile: 'profile',
+    home: 'home', academics: 'academics', planner: 'planner',
+    'tasks-deadlines': 'planner', exams: 'planner',
+    life: 'life', goals: 'life', wellness: 'life',
+    more: 'more', notes: 'more', 'ai-feature': 'more',
+    progress: 'more', profile: 'more', notifications: 'more',
+    reports: 'more', 'backup-sync': 'more', 'help-support': 'more',
+    inbox: 'more', tools: 'more', search: 'more', saved: 'more',
+    'recycle-bin': 'more',
   }[tab] || '';
 }
 

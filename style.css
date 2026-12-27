@@ -1549,3 +1549,14 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin:.75rem 0}
 .form-grid label{display:flex;flex-direction:column;gap:.35rem}
 @media (max-width:480px){.form-grid{grid-template-columns:1fr}}
+
+/* Step 33: five-section nav, Quick Add, lock, favourites */
+.quick-add-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:.6rem;margin:.75rem 0}
+.quick-add-item{min-height:56px;border-radius:16px;font-weight:650}
+.lock-card{text-align:center;display:flex;flex-direction:column;gap:.75rem;align-items:stretch}
+.lock-card .chat-orb{align-self:center}
+.lock-card .chip-row{justify-content:center}
+.fav-btn{align-self:center;min-width:44px;min-height:44px;font-size:1.05rem;color:#c4b5fd}
+.more-list{display:grid;grid-template-columns:1fr auto;align-items:center}
+@media (max-width:480px){.quick-add-grid{grid-template-columns:repeat(2,1fr)}}
+@media (prefers-reduced-motion:reduce){.quick-add-item{transition:none}}

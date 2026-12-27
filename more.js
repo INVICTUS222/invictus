@@ -8,6 +8,9 @@
 // support email/phone is invented.
 
 const MORE_ITEMS = [
+  { id: 'invictus-ai', label: 'INVICTUS AI', tab: 'notes', focusId: '' },
+  { id: 'progress', label: 'Progress', tab: 'progress', focusId: '' },
+  { id: 'profile', label: 'Profile', tab: 'profile', focusId: '' },
   { id: 'notifications', label: 'Notifications', tab: 'notifications', focusId: '' },
   { id: 'tasks-deadlines', label: 'Tasks & Deadlines', tab: 'tasks-deadlines', focusId: '' },
   { id: 'target-calculator', label: 'Target Calculator', tab: 'academics', focusId: 'section-target-calculator' },
@@ -19,6 +22,7 @@ const MORE_ITEMS = [
   { id: 'tools', label: 'Tools', tab: 'tools', focusId: '' },
   { id: 'search', label: 'Search', tab: 'search', focusId: '' },
   { id: 'saved', label: 'Saved', tab: 'saved', focusId: '' },
+  { id: 'recycle-bin', label: 'Recycle Bin', tab: 'recycle-bin', focusId: '' },
   { id: 'help-support', label: 'Help & Support', tab: 'help-support', focusId: '' },
 ];
 
@@ -163,7 +167,7 @@ const MORE_HELP_TOPICS = [
   {
     id: 'daily',
     title: 'Use INVICTUS every day',
-    body: 'Home shows today at a glance. Study holds subjects, marksheets, attendance and the target calculator. AI holds notes and local commands. Progress shows analytics from your real records. Profile holds settings, backup and your account. The Menu button opens Main sections, and More holds notifications, tasks, achievements, backup, settings and this help.',
+    body: 'Today shows your day at a glance. Academics holds subjects, marksheets, attendance and the target calculator. Planner holds calendar, tasks and timetable. Life holds habits, finance, journal and focus. More holds AI, progress, profile, notifications, tools, search, saved, recycle bin, backup, settings and this help.',
   },
   {
     id: 'backup',

@@ -41,6 +41,15 @@ const DEFAULT_INVICTUS_DB = {
     aiMemory: [],
     wellnessLogs: [],
     inboxItems: [],
+    financeAccounts: [],
+    financeRecurring: [],
+    financeSavings: [],
+    recycleBin: [],
+    recentSections: [],
+    favouriteSections: [],
+    appLock: null,
+    journalLockEnabled: false,
+    lastBackupAt: null,
     notificationPrefs: {
       exams: true, homework: true, deadlines: true, timetable: true,
       study: true, attendance: true, ai: true, habits: true, life: true,
@@ -288,6 +297,120 @@ function invictusSanitizeInboxItems(value, errors) {
   });
   return out.slice(-200);
 }
+
+// Step 33: additive preference lists/objects (finance, recycle bin,
+// recent/favourite sections, app lock hash, last backup). No new
+// store/version; older backups load empty/null and nothing is invented.
+// The app-lock PIN itself is never stored — only salt + SHA-256 hash.
+function invictusSanitizeFinanceAccounts(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { errors.push('preferences.financeAccounts must be a list.'); return []; }
+  const out = [];
+  value.forEach((entry, index) => {
+    if (!invictusIsObject(entry) || typeof entry.name !== 'string' || !entry.name.trim() ||
+        entry.name.length > 80 || !['cash','bank','wallet','card','other'].includes(entry.type || 'cash') ||
+        !Number.isFinite(Number(entry.openingBalance ?? 0)) || Math.abs(Number(entry.openingBalance ?? 0)) > 1e12) {
+      errors.push(`preferences.financeAccounts[${index}] is not a valid account.`); return;
+    }
+    out.push({ id: typeof entry.id === 'string' ? entry.id.slice(0,100) : '',
+      name: entry.name.trim().slice(0,80), type: entry.type || 'cash',
+      openingBalance: Math.round(Number(entry.openingBalance ?? 0)*100)/100,
+      archived: entry.archived === true });
+  });
+  return out.slice(-30);
+}
+function invictusSanitizeFinanceRecurring(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { errors.push('preferences.financeRecurring must be a list.'); return []; }
+  const out = [];
+  value.forEach((entry, index) => {
+    if (!invictusIsObject(entry) || typeof entry.title !== 'string' || !entry.title.trim() ||
+        entry.title.length > 200 || !['expense','income'].includes(entry.kind || 'expense') ||
+        !Number.isFinite(Number(entry.amount)) || Number(entry.amount) <= 0 ||
+        typeof entry.category !== 'string' || !entry.category.trim() || entry.category.length > 60 ||
+        !Number.isInteger(entry.dayOfMonth) || entry.dayOfMonth < 1 || entry.dayOfMonth > 28 ||
+        (entry.lastPostedMonth !== undefined && entry.lastPostedMonth !== null &&
+          !/^\d{4}-\d{2}$/.test(entry.lastPostedMonth))) {
+      errors.push(`preferences.financeRecurring[${index}] is not a valid recurring entry.`); return;
+    }
+    out.push({ id: typeof entry.id === 'string' ? entry.id.slice(0,100) : '',
+      title: entry.title.trim().slice(0,200), kind: entry.kind || 'expense',
+      amount: Math.round(Number(entry.amount)*100)/100,
+      category: entry.category.trim().slice(0,60),
+      accountId: typeof entry.accountId === 'string' ? entry.accountId.slice(0,100) : '',
+      dayOfMonth: entry.dayOfMonth, active: entry.active !== false,
+      lastPostedMonth: entry.lastPostedMonth || null });
+  });
+  return out.slice(-100);
+}
+function invictusSanitizeFinanceSavings(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { errors.push('preferences.financeSavings must be a list.'); return []; }
+  const out = [];
+  value.forEach((entry, index) => {
+    if (!invictusIsObject(entry) || typeof entry.title !== 'string' || !entry.title.trim() ||
+        entry.title.length > 120 || !Number.isFinite(Number(entry.target)) || Number(entry.target) <= 0 ||
+        !Number.isFinite(Number(entry.saved ?? 0)) || Number(entry.saved ?? 0) < 0 ||
+        (entry.targetDate !== undefined && entry.targetDate !== null && entry.targetDate !== '' &&
+          !invictusValidDateString(entry.targetDate))) {
+      errors.push(`preferences.financeSavings[${index}] is not a valid savings goal.`); return;
+    }
+    out.push({ id: typeof entry.id === 'string' ? entry.id.slice(0,100) : '',
+      title: entry.title.trim().slice(0,120),
+      target: Math.round(Number(entry.target)*100)/100,
+      saved: Math.round(Number(entry.saved ?? 0)*100)/100,
+      targetDate: entry.targetDate || null });
+  });
+  return out.slice(-50);
+}
+function invictusSanitizeRecycleBin(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { errors.push('preferences.recycleBin must be a list.'); return []; }
+  const kinds = ['task','note','goal','habit','expense','inbox','wellness'];
+  const out = [];
+  value.forEach((entry, index) => {
+    if (!invictusIsObject(entry) || !kinds.includes(entry.kind) ||
+        !invictusIsObject(entry.record) ||
+        (entry.label !== undefined && (typeof entry.label !== 'string' || entry.label.length > 200))) {
+      errors.push(`preferences.recycleBin[${index}] is not a valid recycle item.`); return;
+    }
+    out.push({ id: typeof entry.id === 'string' ? entry.id.slice(0,140) : '',
+      kind: entry.kind, label: String(entry.label || entry.kind).slice(0,200),
+      deletedAt: typeof entry.deletedAt === 'string' ? entry.deletedAt.slice(0,40) : '',
+      record: invictusClone(entry.record) });
+  });
+  return out.slice(-100);
+}
+function invictusSanitizeRecentSections(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { errors.push('preferences.recentSections must be a list.'); return []; }
+  const out = [];
+  value.forEach((entry, index) => {
+    if (!invictusIsObject(entry) || typeof entry.id !== 'string' || !entry.id ||
+        entry.id.length > 60 || typeof entry.tab !== 'string' || entry.tab.length > 40) {
+      errors.push(`preferences.recentSections[${index}] is not valid.`); return;
+    }
+    out.push({ id: entry.id, label: String(entry.label || entry.id).slice(0,80),
+      tab: entry.tab, focusId: String(entry.focusId || '').slice(0,80),
+      at: typeof entry.at === 'string' ? entry.at.slice(0,40) : '' });
+  });
+  return out.slice(0,8);
+}
+function invictusSanitizeFavouriteSections(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((id) => typeof id !== 'string' || !id || id.length > 60)) {
+    errors.push('preferences.favouriteSections must be a list of section ids.'); return [];
+  }
+  return [...new Set(value)].slice(0,12);
+}
+function invictusSanitizeAppLock(value, errors) {
+  if (value === undefined || value === null) return null;
+  if (!invictusIsObject(value) || !/^[0-9a-f]{32}$/.test(value.salt || '') ||
+      !/^[0-9a-f]{64}$/.test(value.hash || '')) {
+    errors.push('preferences.appLock is invalid.'); return null;
+  }
+  return { salt: value.salt, hash: value.hash };
+}
 function invictusPhotoDataUrlValid(value) {
   return typeof value === 'string' && value.length <= 9500 &&
     /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
@@ -506,6 +629,22 @@ function invictusValidateSettings(snapshot, errors) {
     if (preferences.inboxItems !== undefined &&
         (!Array.isArray(preferences.inboxItems) || preferences.inboxItems.length > 200)) {
       errors.push('Preference inboxItems must be at most 200 items.');
+    }
+    for (const [field, cap] of [['financeAccounts',30],['financeRecurring',100],
+        ['financeSavings',50],['recycleBin',100],['recentSections',8],
+        ['favouriteSections',12]]) {
+      if (preferences[field] !== undefined &&
+          (!Array.isArray(preferences[field]) || preferences[field].length > cap)) {
+        errors.push(`Preference ${field} must be at most ${cap} items.`);
+      }
+    }
+    if (preferences.journalLockEnabled !== undefined &&
+        typeof preferences.journalLockEnabled !== 'boolean') {
+      errors.push('Preference journalLockEnabled must be true or false.');
+    }
+    if (preferences.lastBackupAt !== undefined && preferences.lastBackupAt !== null &&
+        !invictusValidDateTime(preferences.lastBackupAt)) {
+      errors.push('Preference lastBackupAt must be a date/time or not set.');
     }
     if (preferences.aiShareConsentVersion !== undefined &&
         preferences.aiShareConsentVersion !== 1) {
@@ -1216,6 +1355,15 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     aiShareConsentVersion: 1,
     wellnessLogs: invictusSanitizeWellnessLogs(preferencesInput.wellnessLogs, errors),
     inboxItems: invictusSanitizeInboxItems(preferencesInput.inboxItems, errors),
+    financeAccounts: invictusSanitizeFinanceAccounts(preferencesInput.financeAccounts, errors),
+    financeRecurring: invictusSanitizeFinanceRecurring(preferencesInput.financeRecurring, errors),
+    financeSavings: invictusSanitizeFinanceSavings(preferencesInput.financeSavings, errors),
+    recycleBin: invictusSanitizeRecycleBin(preferencesInput.recycleBin, errors),
+    recentSections: invictusSanitizeRecentSections(preferencesInput.recentSections, errors),
+    favouriteSections: invictusSanitizeFavouriteSections(preferencesInput.favouriteSections, errors),
+    appLock: invictusSanitizeAppLock(preferencesInput.appLock, errors),
+    journalLockEnabled: preferencesInput.journalLockEnabled === true,
+    lastBackupAt: preferencesInput.lastBackupAt ?? null,
     aiHistory: invictusSanitizeAiHistory(preferencesInput.aiHistory, errors),
     aiMemory: invictusSanitizeAiMemory(preferencesInput.aiMemory, errors),
     notificationPrefs: invictusSanitizeBoolMap(preferencesInput.notificationPrefs,
@@ -1702,6 +1850,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       date: invictusStrictString(expense, 'date', path, errors,
         { required: true, fallback: '' }),
       note: invictusStrictString(expense, 'note', path, errors, { fallback: '' }),
+      accountId: typeof expense.accountId === 'string' ? expense.accountId.slice(0, 100) : '',
       createdAt: expense.createdAt || now,
       updatedAt: expense.updatedAt || expense.createdAt || now,
     };
@@ -1760,6 +1909,15 @@ function invictusSnapshotToLegacyState(snapshot) {
       aiMemory: [],
       wellnessLogs: [],
       inboxItems: [],
+      financeAccounts: [],
+      financeRecurring: [],
+      financeSavings: [],
+      recycleBin: [],
+      recentSections: [],
+      favouriteSections: [],
+      appLock: null,
+      journalLockEnabled: false,
+      lastBackupAt: null,
       dashboardWidgets: {},
       notificationPrefs: {
         exams: true, homework: true, deadlines: true, timetable: true,
@@ -1899,6 +2057,7 @@ function invictusNormalizeImportedSnapshot(input) {
       ...expense,
       kind: expense.kind ?? 'expense',
       note: typeof expense.note === 'string' ? expense.note : '',
+      accountId: typeof expense.accountId === 'string' ? expense.accountId.slice(0, 100) : '',
     } : expense);
   snapshot.settings = snapshot.settings.map((setting) => {
     if (setting.id === 'preferences' && invictusIsObject(setting.value)) {
@@ -1908,6 +2067,15 @@ function invictusNormalizeImportedSnapshot(input) {
           budgetMonthlyLimit: null,
           wellnessLogs: [],
           inboxItems: [],
+          financeAccounts: [],
+          financeRecurring: [],
+          financeSavings: [],
+          recycleBin: [],
+          recentSections: [],
+          favouriteSections: [],
+          appLock: null,
+          journalLockEnabled: false,
+          lastBackupAt: null,
           onboardingCompleted: false,
           onboardingCompletedAt: null,
           ...setting.value,
@@ -2661,7 +2829,7 @@ const InvictusDB = {
       }
     }
     for (const field of ['onboardingCompleted', 'onboardingCompletedAt',
-      'accent', 'language', 'aiShare', 'aiShareConsentVersion', 'aiHistory', 'aiMemory', 'wellnessLogs', 'inboxItems', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
+      'accent', 'language', 'aiShare', 'aiShareConsentVersion', 'aiHistory', 'aiMemory', 'wellnessLogs', 'inboxItems', 'financeAccounts', 'financeRecurring', 'financeSavings', 'recycleBin', 'recentSections', 'favouriteSections', 'appLock', 'journalLockEnabled', 'lastBackupAt', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
       if (!invictusHasOwn(state.preferences || {}, field) &&
           currentSettings.preferences?.[field] !== undefined) {
         convertedSettings.preferences[field] =

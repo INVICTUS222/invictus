@@ -56,7 +56,7 @@ let editingHabitId = '';
 let habitDraft = { title: '', note: '', targetDaysPerWeek: '7' };
 let expenseMonth = '';
 let editingExpenseId = '';
-let expenseDraft = { kind: 'expense', title: '', amount: '', category: '', date: '', note: '' };
+let expenseDraft = { kind: 'expense', title: '', amount: '', category: '', date: '', note: '', accountId: '' };
 let budgetDraft = null;
 let journalDate = '';
 let journalDraft = '';
@@ -95,7 +95,7 @@ let menuOpen = false;
 let pendingFocusId = '';
 // Step 19: which navigation item is current, so sidebar, Menu
 // sheet and bottom bar highlight in sync (deep links included).
-let activeSectionId = 'home';
+let activeSectionId = 'today';
 let examDraft = { title: '', subjectId: '', date: '', time: '' };
 // Step 17 INVICTUS AI UI state (session-only drafts).
 let aiFeatureId = 'study-assistant';
@@ -110,6 +110,21 @@ let calcResult = '';
 let calcError = '';
 let stopwatch = { running: false, startedAt: null, elapsedMs: 0, laps: [] };
 let stopwatchInterval = null;
+// Step 33 session UI: quick-add sheet, tools drafts, lock session.
+let quickAddOpen = false;
+let toolDraft = { pctPart:'', pctWhole:'', attAttended:'', attTotal:'', attTarget:'75',
+  birthDate:'', countdownDate:'', countdownLabel:'', convValue:'', convFrom:'km', convTo:'mile',
+  tempValue:'', tempFrom:'c' };
+let toolResult = '';
+let toolError = '';
+let appUnlocked = false; // session only; PIN never kept
+let journalUnlocked = false;
+let lockError = '';
+let onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+let updateAvailable = false;
+window.addEventListener?.('online', () => { onlineNow = true; if (state) renderApp(); });
+window.addEventListener?.('offline', () => { onlineNow = false; if (state) renderApp(); });
+window.addEventListener?.('invictus-update-available', () => { updateAvailable = true; if (state) renderApp(); });
 // Step 28 subject-combination wizard draft (session-only until Save).
 let comboDraft = null;
 let comboSearchQuery = '';
@@ -155,8 +170,10 @@ function invictusPlatformLabel() {
 (function applyTabDeepLink() {
   try {
     const tab = new URLSearchParams(location.search).get('tab');
-    const allowed = ['home','academics','notes','progress','profile','planner'];
+    const allowed = ['home','academics','notes','progress','profile','planner','life','more','goals','exams','reports','notifications','tasks-deadlines','backup-sync','help-support','wellness','inbox','tools','search','saved','recycle-bin'];
+    const aliases = { today:'home', study:'academics', ai:'notes' };
     if (allowed.includes(tab)) activeTab = tab;
+    else if (aliases[tab]) activeTab = aliases[tab];
   } catch (e) { /* ignore */ }
 })();
 function comboDraftFromState() {
@@ -2799,6 +2816,11 @@ function renderLife() {
         <label class="planner-field"><span>Date</span>
           <input class="input" id="expenseDateInput" type="date"
             value="${escapeHtml(expenseDraft.date)}" /></label>
+        <label class="planner-field"><span>Account (optional)</span>
+          <select class="select" id="expenseAccountSelect">
+            <option value="">No account</option>
+            ${extrasFinanceAccounts(state).filter((a) => !a.archived).map((a) => `<option value="${escapeHtml(a.id)}" ${expenseDraft.accountId === a.id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}
+          </select></label>
       </div>
       <div class="form-row">
         <label class="planner-field"><span>Note (optional)</span>
@@ -2826,17 +2848,92 @@ function renderLife() {
       </div>
     </section>
 
+    <section class="card" aria-label="Finance accounts, recurring and savings">
+      <div class="section-head"><h2 class="section-title">Accounts, Recurring & Savings</h2>
+        <span class="muted">Local only</span></div>
+      <p class="muted">Accounts are labels you create (Cash, Bank, Wallet…) with your opening balance. Balances update from entries you link to an account. INVICTUS never connects to a bank.</p>
+      ${extrasAccountBalances(state).length ? extrasAccountBalances(state).map((a) => `
+        <div class="row-item"><div><strong>${escapeHtml(a.name)}</strong>
+          <div class="muted">${escapeHtml(a.type)}${a.archived ? ' · archived' : ''} · opening ${escapeHtml(lifeFormatMoney(a.openingBalance))}</div></div>
+          <span class="life-amount">${escapeHtml(lifeFormatMoney(a.balance))}</span>
+          <span class="planner-item-actions">
+            <button type="button" class="chip-btn" data-finance-account-archive="${escapeHtml(a.id)}">${a.archived ? 'Unarchive' : 'Archive'}</button>
+            <button type="button" class="chip-btn planner-delete" data-finance-account-delete="${escapeHtml(a.id)}">Delete</button>
+          </span></div>`).join('')
+        : '<p class="muted">No accounts yet. Add Cash or Bank below if you want balances.</p>'}
+      <div class="form-grid">
+        <label>Account name<input class="input" id="finAccountName" maxlength="80" placeholder="e.g. Cash"></label>
+        <label>Type<select class="input" id="finAccountType">
+          <option value="cash">Cash</option><option value="bank">Bank</option>
+          <option value="wallet">Wallet</option><option value="card">Card</option><option value="other">Other</option></select></label>
+        <label>Opening balance ₹<input class="input" id="finAccountOpening" type="number" step="any" inputmode="decimal" placeholder="0"></label>
+      </div>
+      <div class="chip-row"><button type="button" class="btn-primary" id="addFinanceAccountBtn">Add account</button></div>
+      <h3 class="menu-more-title">Recurring entries</h3>
+      <p class="muted">Monthly entries you define. Nothing posts automatically — tap “Post due” and confirm, so no surprise entries.</p>
+      ${extrasFinanceRecurring(state).length ? extrasFinanceRecurring(state).map((r) => `
+        <div class="row-item"><div><strong>${escapeHtml(r.title)}</strong>
+          <div class="muted">${escapeHtml(r.kind)} · ${escapeHtml(lifeFormatMoney(r.amount))} · ${escapeHtml(r.category)} · day ${escapeHtml(r.dayOfMonth)}${r.active === false ? ' · paused' : ''}${r.lastPostedMonth ? ` · last posted ${escapeHtml(r.lastPostedMonth)}` : ''}</div></div>
+          <span class="planner-item-actions">
+            <button type="button" class="chip-btn" data-finance-recurring-toggle="${escapeHtml(r.id)}">${r.active === false ? 'Resume' : 'Pause'}</button>
+            <button type="button" class="chip-btn planner-delete" data-finance-recurring-delete="${escapeHtml(r.id)}">Delete</button>
+          </span></div>`).join('')
+        : '<p class="muted">No recurring entries yet (for example pocket money or a subscription).</p>'}
+      <div class="form-grid">
+        <label>Title<input class="input" id="finRecTitle" maxlength="200" placeholder="e.g. Pocket money"></label>
+        <label>Amount ₹<input class="input" id="finRecAmount" type="number" min="0" step="any" inputmode="decimal"></label>
+        <label>Type<select class="input" id="finRecKind"><option value="expense">Expense</option><option value="income">Income</option></select></label>
+        <label>Category<input class="input" id="finRecCategory" maxlength="60" placeholder="Your category"></label>
+        <label>Day of month (1–28)<input class="input" id="finRecDay" type="number" min="1" max="28" inputmode="numeric" value="1"></label>
+        <label>Account<select class="input" id="finRecAccount"><option value="">No account</option>
+          ${extrasFinanceAccounts(state).filter((a) => !a.archived).map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`).join('')}</select></label>
+      </div>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="addFinanceRecurringBtn">Add recurring</button>
+        <button type="button" class="btn-secondary" id="postRecurringBtn">Post due this month (${extrasRecurringDue(state, todayKey).length})</button>
+      </div>
+      <h3 class="menu-more-title">Savings goals</h3>
+      ${extrasFinanceSavings(state).length ? extrasFinanceSavings(state).map((g) => {
+        const prog = extrasSavingsProgress(g);
+        return `<div class="analytics-subject">
+          <div class="row-item analytics-subject-head"><span>${escapeHtml(g.title)}</span>
+            <strong>${escapeHtml(lifeFormatMoney(g.saved))} / ${escapeHtml(lifeFormatMoney(g.target))} · ${prog.pct}%</strong></div>
+          <div class="progress-track" role="img" aria-label="${escapeHtml(g.title)} savings ${prog.pct} percent">
+            <div class="progress-fill" style="width:${prog.pct}%"></div></div>
+          <p class="muted">${escapeHtml(lifeFormatMoney(prog.remaining))} remaining${g.targetDate ? ` · by ${escapeHtml(plannerFormatDate(g.targetDate))}` : ''}</p>
+          <div class="chip-row">
+            <input class="input" type="number" min="0" step="any" inputmode="decimal" placeholder="Add ₹" aria-label="Add to ${escapeHtml(g.title)}" data-savings-amount="${escapeHtml(g.id)}">
+            <button type="button" class="chip-btn" data-savings-add="${escapeHtml(g.id)}">Add</button>
+            <button type="button" class="chip-btn planner-delete" data-savings-delete="${escapeHtml(g.id)}">Delete</button>
+          </div></div>`;
+      }).join('') : '<p class="muted">No savings goals yet. Add one below — progress comes only from amounts you enter.</p>'}
+      <div class="form-grid">
+        <label>Savings goal<input class="input" id="finSaveTitle" maxlength="120" placeholder="e.g. New cycle"></label>
+        <label>Target ₹<input class="input" id="finSaveTarget" type="number" min="0" step="any" inputmode="decimal"></label>
+        <label>Already saved ₹<input class="input" id="finSaveSaved" type="number" min="0" step="any" inputmode="decimal" placeholder="0"></label>
+        <label>Target date (optional)<input class="input" id="finSaveDate" type="date"></label>
+      </div>
+      <div class="chip-row"><button type="button" class="btn-primary" id="addFinanceSavingsBtn">Add savings goal</button></div>
+    </section>
+
     <section class="card" aria-label="Journal">
       <div class="section-head">
         <h2 class="section-title">Journal</h2>
         <span class="muted">${escapeHtml(journal.total)} entr${journal.total === 1 ? 'y' : 'ies'} · ${escapeHtml(journal.streak)}d streak</span>
       </div>
       <p class="muted">Your journal is your daily note — the same entry appears in Notes, so there is only one copy to keep.</p>
+      ${state.preferences.journalLockEnabled && state.preferences.appLock && !journalUnlocked ? `
+      <p class="muted">Journal lock is on. Enter your PIN to view or write journal entries this session.</p>
+      <div class="chip-row">
+        <input class="input" id="journalPinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="Journal PIN" placeholder="PIN">
+        <button type="button" class="btn-primary" id="journalUnlockBtn">Unlock journal</button>
+      </div>` : ''}
       <div class="form-row">
         <label class="planner-field"><span>Journal date</span>
           <input class="input" id="journalDateInput" type="date"
             value="${escapeHtml(journalDate)}" /></label>
       </div>
+      ${state.preferences.journalLockEnabled && state.preferences.appLock && !journalUnlocked ? '' : `
       <textarea class="textarea" id="journalInput" rows="4" maxlength="9000"
         placeholder="Write about today…" aria-label="Journal entry">${escapeHtml(journalDraftTouched ? journalDraft : (journalNote?.body || ''))}</textarea>
       <div class="chip-row note-actions">
@@ -2853,6 +2950,7 @@ function renderLife() {
             <span>${escapeHtml(note.body.slice(0, 140))}${note.body.length > 140 ? '…' : ''}</span>
           </button>`).join('')}`
         : '<p class="muted">No journal entries yet. Write your first one above — it will be saved with its real date.</p>'}
+      `}
     </section>
 
     <section class="card" aria-label="Personal goals">
@@ -2907,6 +3005,7 @@ function captureLifeDrafts() {
       category: document.getElementById('expenseCategoryInput')?.value || '',
       date: document.getElementById('expenseDateInput')?.value || '',
       note: document.getElementById('expenseNoteInput')?.value || '',
+      accountId: document.getElementById('expenseAccountSelect')?.value || '',
     };
   }
   const journalInput = document.getElementById('journalInput');
@@ -3716,6 +3815,26 @@ function renderProfile() {
         <button type="button" class="btn-secondary" data-scroll-to="section-account">Account security</button>
         <button type="button" class="btn-secondary" data-scroll-to="section-backup">Reset / restore</button>
       </div>
+      <h3 class="menu-more-title">App lock & journal lock</h3>
+      <p class="muted profile-note">${state.preferences.appLock
+        ? 'App lock is ON. INVICTUS asks for your PIN when it opens. Only a salted hash is saved — never the PIN itself. This locks the screen; it does not encrypt IndexedDB, and there is no PIN recovery, so keep backups.'
+        : 'Optional 4–8 digit PIN lock for this device. Only a salted hash is saved — never the PIN. It locks the screen (not IndexedDB encryption) and cannot be recovered if forgotten.'}</p>
+      <div class="form-grid">
+        <label>${state.preferences.appLock ? 'Current PIN' : 'New PIN (4–8 digits)'}<input class="input" id="lockSetPinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></label>
+        ${state.preferences.appLock ? '<label>New PIN (to change)<input class="input" id="lockNewPinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></label>' : ''}
+      </div>
+      <div class="chip-row">
+        ${state.preferences.appLock
+          ? '<button type="button" class="btn-primary" id="changeLockPinBtn">Change PIN</button><button type="button" class="btn-secondary" id="removeLockPinBtn">Remove app lock</button><button type="button" class="btn-secondary" id="lockNowBtn">Lock now</button>'
+          : '<button type="button" class="btn-primary" id="setLockPinBtn">Set app lock PIN</button>'}
+      </div>
+      ${toggleRowHtml('Journal lock', state.preferences.appLock
+        ? (state.preferences.journalLockEnabled ? 'On — journal needs PIN each session' : 'Off — journal opens without PIN')
+        : 'Set an app lock PIN first, then journal lock can use it',
+        Boolean(state.preferences.journalLockEnabled && state.preferences.appLock),
+        'id="journalLockToggleBtn"')}
+      <h3 class="menu-more-title">Offline, update & backup status</h3>
+      <p class="muted profile-note">${escapeHtml(extrasOnlineLabel(onlineNow))}. ${escapeHtml(extrasBackupStatus(state, plannerTodayKey()).label)} — ${escapeHtml(extrasBackupStatus(state, plannerTodayKey()).detail)}${updateAvailable ? ' A new version is ready: close and reopen INVICTUS to update.' : ''}</p>
 
       <h3 class="menu-more-title">Install app (iPhone & Android)</h3>
       <div class="profile-setting-row">
@@ -3877,6 +3996,7 @@ function menuIcon(id) {
     tools: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/>',
     saved: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+    'recycle-bin': '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
   };
   return `<svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[id] || paths.home}</svg>`;
 }
@@ -3942,6 +4062,8 @@ function openMenuSection(section) {
   activeSectionId = section.id;
   activeTab = section.tab;
   pendingFocusId = section.focusId || '';
+  state = extrasRecordRecent(state, section);
+  commit(state, '', { skipRender: true });
   renderApp();
 }
 
@@ -4055,7 +4177,14 @@ function moreSubtitle(id) {
     const n = extrasInboxItems(state).length;
     return n ? `${n} item${n === 1 ? '' : 's'} to sort` : 'Quick capture, sort later';
   }
-  if (id === 'tools') return 'Calculator and stopwatch, offline';
+  if (id === 'invictus-ai') return 'Assistant, tutor and notes — local, private';
+  if (id === 'progress') return 'Analytics from your real records';
+  if (id === 'profile') return 'You, account and settings';
+  if (id === 'recycle-bin') {
+    const n = extrasRecycleItems(state).length;
+    return n ? `${n} deleted item${n === 1 ? '' : 's'} you can restore` : 'Restore deleted items';
+  }
+  if (id === 'tools') return 'Calculators, countdown, converter, stopwatch';
   if (id === 'search') return 'Search everything you saved';
   if (id === 'saved') {
     const n = extrasSavedItems(state).length;
@@ -4064,10 +4193,36 @@ function moreSubtitle(id) {
   return 'Install, backup, offline and troubleshooting';
 }
 
+function appStatusCardHtml() {
+  const backup = extrasBackupStatus(state, plannerTodayKey());
+  return `<section class="card" aria-label="App status">
+    <div class="section-head"><h3 class="menu-more-title">App status</h3>
+      <span class="type-chip ${onlineNow ? 'chip-class' : 'chip-event'}">${escapeHtml(extrasOnlineLabel(onlineNow))}</span></div>
+    <p class="muted">${escapeHtml(backup.label)} — ${escapeHtml(backup.detail)}</p>
+    ${updateAvailable ? '<p class="muted">A new INVICTUS version is ready. Close and reopen INVICTUS to update — your data stays saved.</p>' : '<p class="muted">Offline shell is cached after first load; saved data lives in IndexedDB on this device.</p>'}
+    <div class="chip-row">
+      <button type="button" class="btn-secondary" data-export-backup="1">Export backup</button>
+      <button type="button" class="btn-secondary" data-home-tab="backup-sync">Backup & Sync</button>
+    </div>
+  </section>`;
+}
 function renderMore() {
+  const favourites = extrasFavouriteSections(state)
+    .map((id) => menuSectionById(id)).filter(Boolean);
+  const recent = extrasRecentSections(state)
+    .map((entry) => ({ entry, section: menuSectionById(entry.id) }))
+    .filter((row) => row.section);
+  const sectionChips = (rows, kind) => rows.length ? `<div class="chip-row">${rows.map((row) => {
+    const section = row.section || row;
+    return `<button type="button" class="chip-btn" data-menu-section="${escapeHtml(section.id)}">${kind === 'fav' ? '★ ' : ''}${escapeHtml(section.label)}</button>`;
+  }).join('')}</div>` : '';
   return `
+    ${appStatusCardHtml()}
+    ${favourites.length ? `<section class="card" aria-label="Favourite sections"><h3 class="menu-more-title">★ Favourite sections</h3>${sectionChips(favourites, 'fav')}</section>` : ''}
+    ${recent.length ? `<section class="card" aria-label="Recently viewed"><h3 class="menu-more-title">Recently viewed</h3>${sectionChips(recent, 'recent')}</section>` : ''}
     <section class="card more-card" aria-label="More">
       <h2 class="section-title more-title">More</h2>
+      <p class="muted">Tap ☆ on any row to favourite it. Favourites and recently viewed are saved on this phone only.</p>
       <nav class="more-list" aria-label="More options">
         ${MORE_ITEMS.map((item) => `
         <button type="button" class="more-row" data-more-item="${escapeHtml(item.id)}">
@@ -4075,7 +4230,10 @@ function renderMore() {
           <span class="more-row-main"><strong>${escapeHtml(item.label)}</strong>
             <small>${escapeHtml(moreSubtitle(item.id))}</small></span>
           <span class="more-chevron" aria-hidden="true">›</span>
-        </button>`).join('')}
+        </button>
+        <button type="button" class="chip-btn fav-btn" data-favourite-section="${escapeHtml(item.id)}"
+          aria-pressed="${extrasFavouriteSections(state).includes(item.id)}"
+          aria-label="${extrasFavouriteSections(state).includes(item.id) ? 'Remove' : 'Add'} ${escapeHtml(item.label)} ${extrasFavouriteSections(state).includes(item.id) ? 'from' : 'to'} favourites">${extrasFavouriteSections(state).includes(item.id) ? '★' : '☆'}</button>`).join('')}
       </nav>
       <p class="muted menu-sheet-note">Everything here uses your real saved data on this phone. No sample content.</p>
     </section>`;
@@ -4091,6 +4249,8 @@ function openMoreItem(item) {
     achievements: 'goals' }[item.id] || item.id;
   activeTab = item.tab;
   pendingFocusId = item.focusId || '';
+  state = extrasRecordRecent(state, { id: activeSectionId, label: item.label, tab: item.tab, focusId: item.focusId || '' });
+  commit(state, '', { skipRender: true });
   renderApp();
 }
 
@@ -4368,6 +4528,45 @@ function renderTools() {
       </div>
       ${stopwatch.laps.length ? `<ol class="muted">${stopwatch.laps.map((lap) =>
         `<li>${extrasFormatStopwatch(lap)}</li>`).join('')}</ol>` : ''}
+      <h3 class="menu-more-title">Percentage & marks calculator</h3>
+      <div class="form-grid">
+        <label>Obtained / part<input class="input" id="toolPctPart" type="number" step="any" inputmode="decimal" value="${escapeHtml(toolDraft.pctPart)}"></label>
+        <label>Maximum / total<input class="input" id="toolPctWhole" type="number" step="any" inputmode="decimal" value="${escapeHtml(toolDraft.pctWhole)}"></label>
+      </div>
+      <div class="chip-row"><button type="button" class="btn-primary" id="toolPctBtn">Calculate %</button></div>
+      <h3 class="menu-more-title">Attendance calculator</h3>
+      <div class="form-grid">
+        <label>Attended<input class="input" id="toolAttAttended" type="number" min="0" inputmode="numeric" value="${escapeHtml(toolDraft.attAttended)}"></label>
+        <label>Total classes<input class="input" id="toolAttTotal" type="number" min="0" inputmode="numeric" value="${escapeHtml(toolDraft.attTotal)}"></label>
+        <label>Your target %<input class="input" id="toolAttTarget" type="number" min="1" max="100" inputmode="decimal" value="${escapeHtml(toolDraft.attTarget)}"></label>
+      </div>
+      <div class="chip-row"><button type="button" class="btn-primary" id="toolAttBtn">Check attendance</button></div>
+      <h3 class="menu-more-title">Age calculator</h3>
+      <div class="form-grid"><label>Birth date<input class="input" id="toolBirthDate" type="date" value="${escapeHtml(toolDraft.birthDate)}"></label></div>
+      <div class="chip-row"><button type="button" class="btn-primary" id="toolAgeBtn">Calculate age</button></div>
+      <h3 class="menu-more-title">Countdown (exam / any date)</h3>
+      <div class="form-grid">
+        <label>Label<input class="input" id="toolCountdownLabel" maxlength="80" placeholder="e.g. Board exam" value="${escapeHtml(toolDraft.countdownLabel)}"></label>
+        <label>Date<input class="input" id="toolCountdownDate" type="date" value="${escapeHtml(toolDraft.countdownDate)}"></label>
+      </div>
+      <div class="chip-row"><button type="button" class="btn-primary" id="toolCountdownBtn">Count days</button></div>
+      <h3 class="menu-more-title">Unit converter</h3>
+      <div class="form-grid">
+        <label>Value<input class="input" id="toolConvValue" type="number" step="any" inputmode="decimal" value="${escapeHtml(toolDraft.convValue)}"></label>
+        <label>From<select class="input" id="toolConvFrom">${Object.entries(EXTRAS_UNITS).map(([id, u]) => `<option value="${id}" ${toolDraft.convFrom === id ? 'selected' : ''}>${u.label}</option>`).join('')}</select></label>
+        <label>To<select class="input" id="toolConvTo">${Object.entries(EXTRAS_UNITS).map(([id, u]) => `<option value="${id}" ${toolDraft.convTo === id ? 'selected' : ''}>${u.label}</option>`).join('')}</select></label>
+      </div>
+      <div class="chip-row"><button type="button" class="btn-primary" id="toolConvBtn">Convert</button></div>
+      <div class="form-grid">
+        <label>Temperature<input class="input" id="toolTempValue" type="number" step="any" inputmode="decimal" value="${escapeHtml(toolDraft.tempValue)}"></label>
+        <label>From<select class="input" id="toolTempFrom">
+          <option value="c" ${toolDraft.tempFrom === 'c' ? 'selected' : ''}>°C → °F</option>
+          <option value="f" ${toolDraft.tempFrom === 'f' ? 'selected' : ''}>°F → °C</option></select></label>
+      </div>
+      <div class="chip-row"><button type="button" class="btn-primary" id="toolTempBtn">Convert temperature</button></div>
+      ${toolError ? `<p class="muted" role="alert">${escapeHtml(toolError)}</p>` : ''}
+      ${toolResult ? `<p class="target-result" role="status">${escapeHtml(toolResult)}</p>` : ''}
+      <p class="muted">All tools run offline on numbers you type. No currency rates are fetched or invented.</p>
     </section>`;
 }
 
@@ -4403,6 +4602,59 @@ function renderSaved() {
     </section>`;
 }
 
+function renderRecycleBin() {
+  const items = extrasRecycleItems(state);
+  return `
+    <section class="card" aria-label="Recycle Bin">
+      ${renderMoreBack('Recycle Bin')}
+      <p class="muted">Deleted tasks, notes, goals, habits, finance entries, inbox items and wellness logs wait here (last 100) so a mistake is not data loss. Restore puts the exact record back; permanent delete removes it for good.</p>
+      ${items.length ? items.map((item) => `
+        <div class="row-item"><div><strong>${escapeHtml(item.label)}</strong>
+          <div class="muted">${escapeHtml(item.kind)} · deleted ${escapeHtml(String(item.deletedAt || '').slice(0, 10))}</div></div>
+          <span class="chip-row">
+            <button type="button" class="chip-btn" data-recycle-restore="${escapeHtml(item.id)}">Restore</button>
+            <button type="button" class="chip-btn planner-delete" data-recycle-purge="${escapeHtml(item.id)}">Delete forever</button>
+          </span></div>`).join('')
+        : emptyStateHtml('Recycle Bin is empty', 'When you delete a task, note, goal, habit, finance entry, inbox item or wellness log, it will wait here for restore.')}
+      ${items.length ? '<div class="chip-row"><button type="button" class="btn-secondary" id="recycleEmptyBtn">Empty Recycle Bin</button></div>' : ''}
+    </section>`;
+}
+function renderLockScreen() {
+  return `
+    <section class="card lock-card" aria-label="INVICTUS locked">
+      <div class="chat-orb" aria-hidden="true"><span>IN</span></div>
+      <h2 class="section-title">INVICTUS is locked</h2>
+      <p class="muted">Enter your 4–8 digit PIN to open INVICTUS on this device. The PIN is checked against a salted hash — it is never saved or sent anywhere.</p>
+      <label class="planner-field"><span>PIN</span>
+        <input class="input" id="lockPinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="PIN"></label>
+      ${lockError ? `<p class="muted" role="alert">${escapeHtml(lockError)}</p>` : ''}
+      <div class="chip-row"><button type="button" class="btn-primary" id="unlockBtn">Unlock</button></div>
+      <p class="muted">Forgot the PIN? There is no back door and no reset by design — export backups regularly. This lock protects the screen; it does not encrypt IndexedDB.</p>
+    </section>`;
+}
+const QUICK_ADD_ITEMS = [
+  { id: 'task', label: 'Task' }, { id: 'event', label: 'Event' },
+  { id: 'marks', label: 'Marks' }, { id: 'study', label: 'Study session' },
+  { id: 'attendance', label: 'Attendance' }, { id: 'habit', label: 'Habit' },
+  { id: 'note', label: 'Note' }, { id: 'expense', label: 'Expense' },
+  { id: 'goal', label: 'Goal' },
+];
+function renderQuickAddSheet() {
+  if (!quickAddOpen) return '';
+  return `
+  <div class="menu-backdrop" id="quickAddBackdrop">
+    <section class="menu-sheet" role="dialog" aria-modal="true" aria-labelledby="quickAddTitle">
+      <div class="section-head">
+        <h2 class="section-title menu-sheet-title" id="quickAddTitle">Quick Add</h2>
+        <button type="button" class="icon-btn" id="quickAddCloseBtn" aria-label="Close quick add">Close</button>
+      </div>
+      <div class="quick-add-grid">
+        ${QUICK_ADD_ITEMS.map((item) => `<button type="button" class="btn-secondary quick-add-item" data-quick-add="${item.id}">${item.label}</button>`).join('')}
+      </div>
+      <p class="muted menu-sheet-note">Each choice opens the real form in its section — nothing is created until you save it.</p>
+    </section>
+  </div>`;
+}
 function renderAiPanel() {
   return `
     <section class="card ai-panel" aria-label="INVICTUS AI assistant">
@@ -4800,12 +5052,14 @@ function bindEvents() {
       if (activeTab !== btn.dataset.tab) window.scrollTo?.(0, 0);
       activeTab = btn.dataset.tab;
       activeSectionId = navDefaultSectionId(activeTab);
+      const section = menuSectionById(activeSectionId);
+      if (section) { state = extrasRecordRecent(state, section); commit(state, '', { skipRender: true }); }
       renderApp();
     };
   });
 
-  // Step 20 purple quick-add in the pill nav: real Planner
-  // quick-create (task/homework/deadline/event/class), no fake sheet.
+  // Step 33 Quick Add: Task/Event/Marks/Study/Attendance/Habit/
+  // Note/Expense/Goal — each opens its real form, nothing pre-created.
   const quickAddBtn = document.getElementById('quickAddBtn');
   if (quickAddBtn) {
     quickAddBtn.onclick = () => {
@@ -4813,16 +5067,46 @@ function bindEvents() {
       onboardingOpen = false;
       menuOpen = false;
       stopVoiceInput();
-      plannerQuickOpen = true;
-      plannerQuickType = 'task';
-      plannerSelectedDate = plannerTodayKey();
-      activeTab = 'planner';
-      activeSectionId = 'planner';
-      pendingFocusId = '';
+      quickAddOpen = !quickAddOpen;
       renderApp();
-      document.getElementById('plannerTitleInput')?.focus();
+      if (quickAddOpen) document.getElementById('quickAddCloseBtn')?.focus();
     };
   }
+  const quickAddCloseBtn = document.getElementById('quickAddCloseBtn');
+  if (quickAddCloseBtn) quickAddCloseBtn.onclick = () => { quickAddOpen = false; renderApp(); };
+  const quickAddBackdrop = document.getElementById('quickAddBackdrop');
+  if (quickAddBackdrop) quickAddBackdrop.onclick = (event) => {
+    if (event.target === quickAddBackdrop) { quickAddOpen = false; renderApp(); }
+  };
+  document.querySelectorAll('[data-quick-add]').forEach((btn) => {
+    btn.onclick = () => {
+      const kind = btn.dataset.quickAdd;
+      quickAddOpen = false;
+      if (kind === 'task' || kind === 'event') {
+        plannerQuickOpen = true;
+        plannerQuickType = kind;
+        plannerSelectedDate = plannerTodayKey();
+        activeTab = 'planner'; activeSectionId = 'planner'; pendingFocusId = '';
+        renderApp();
+        document.getElementById('plannerTitleInput')?.focus();
+        return;
+      }
+      const dest = {
+        marks: ['academics', 'academics', 'section-marksheets'],
+        attendance: ['academics', 'attendance', 'section-attendance'],
+        study: ['life', 'life', ''],
+        habit: ['life', 'life', ''],
+        expense: ['life', 'life', ''],
+        note: ['notes', 'invictus-ai', ''],
+        goal: ['goals', 'goals', ''],
+      }[kind] || ['home', 'today', ''];
+      [activeTab, activeSectionId, pendingFocusId] = dest;
+      renderApp();
+      const focusIds = { study: 'lifeTimerLabelInput', habit: 'habitTitleInput',
+        expense: 'expenseTitleInput', note: 'noteTitleInput', goal: 'goalTitleInput' };
+      if (focusIds[kind]) document.getElementById(focusIds[kind])?.focus();
+    };
+  });
 
   // Step 15 menu bar + Main sections sheet.
   const menuBtn = document.getElementById('menuBtn');
@@ -4964,11 +5248,12 @@ function bindEvents() {
   };
   document.querySelectorAll('[data-wellness-delete]').forEach((btn) => {
     btn.onclick = () => {
-      if (!window.confirm('Delete this wellness log?')) return;
-      commit({ ...state, preferences: { ...state.preferences,
-        wellnessLogs: extrasWellnessLogs(state)
-          .filter((log) => log.id !== btn.dataset.wellnessDelete) } },
-        'Wellness log deleted.');
+      const log = extrasWellnessLogs(state).find((entry) => entry.id === btn.dataset.wellnessDelete);
+      if (!log || !window.confirm('Delete this wellness log? It will wait in the Recycle Bin.')) return;
+      commit(extrasRecycleAdd({ ...state, preferences: { ...state.preferences,
+        wellnessLogs: extrasWellnessLogs(state).filter((entry) => entry.id !== log.id) } },
+        'wellness', log, `Wellness ${log.date}`),
+        'Wellness log moved to Recycle Bin.');
     };
   });
   const addInbox = () => {
@@ -5004,11 +5289,12 @@ function bindEvents() {
   });
   document.querySelectorAll('[data-inbox-delete]').forEach((btn) => {
     btn.onclick = () => {
-      if (!window.confirm('Delete this inbox item?')) return;
-      commit({ ...state, preferences: { ...state.preferences,
-        inboxItems: extrasInboxItems(state)
-          .filter((entry) => entry.id !== btn.dataset.inboxDelete) } },
-        'Inbox item deleted.');
+      const item = extrasInboxItems(state).find((entry) => entry.id === btn.dataset.inboxDelete);
+      if (!item || !window.confirm('Delete this inbox item? It will wait in the Recycle Bin.')) return;
+      commit(extrasRecycleAdd({ ...state, preferences: { ...state.preferences,
+        inboxItems: extrasInboxItems(state).filter((entry) => entry.id !== item.id) } },
+        'inbox', item, item.text),
+        'Inbox item moved to Recycle Bin.');
     };
   });
   const calcInput = document.getElementById('calcInput');
@@ -5082,6 +5368,255 @@ function bindEvents() {
       renderApp();
     };
   });
+  // ---- Step 33 bindings: tools, finance, recycle, lock, favourites ----
+  document.querySelectorAll('[data-favourite-section]').forEach((btn) => {
+    btn.onclick = () => commit(extrasToggleFavourite(state, btn.dataset.favouriteSection),
+      extrasFavouriteSections(state).includes(btn.dataset.favouriteSection)
+        ? 'Removed from favourites.' : 'Added to favourites ★');
+  });
+  const toolRun = (fn) => {
+    toolDraft = {
+      pctPart: document.getElementById('toolPctPart')?.value ?? toolDraft.pctPart,
+      pctWhole: document.getElementById('toolPctWhole')?.value ?? toolDraft.pctWhole,
+      attAttended: document.getElementById('toolAttAttended')?.value ?? toolDraft.attAttended,
+      attTotal: document.getElementById('toolAttTotal')?.value ?? toolDraft.attTotal,
+      attTarget: document.getElementById('toolAttTarget')?.value ?? toolDraft.attTarget,
+      birthDate: document.getElementById('toolBirthDate')?.value ?? toolDraft.birthDate,
+      countdownDate: document.getElementById('toolCountdownDate')?.value ?? toolDraft.countdownDate,
+      countdownLabel: document.getElementById('toolCountdownLabel')?.value ?? toolDraft.countdownLabel,
+      convValue: document.getElementById('toolConvValue')?.value ?? toolDraft.convValue,
+      convFrom: document.getElementById('toolConvFrom')?.value ?? toolDraft.convFrom,
+      convTo: document.getElementById('toolConvTo')?.value ?? toolDraft.convTo,
+      tempValue: document.getElementById('toolTempValue')?.value ?? toolDraft.tempValue,
+      tempFrom: document.getElementById('toolTempFrom')?.value ?? toolDraft.tempFrom,
+    };
+    try { toolResult = fn(); toolError = ''; }
+    catch (error) { toolResult = ''; toolError = error.message; }
+    renderApp();
+  };
+  const toolBtn = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = () => toolRun(fn); };
+  toolBtn('toolPctBtn', () => {
+    const r = extrasMarksCalc(toolDraft.pctPart, toolDraft.pctWhole);
+    return `${toolDraft.pctPart} / ${toolDraft.pctWhole} = ${r.pct}% (${r.lost} marks below maximum)`;
+  });
+  toolBtn('toolAttBtn', () => {
+    const r = extrasAttendanceCalc(toolDraft.attAttended, toolDraft.attTotal, toolDraft.attTarget);
+    return r.pct === null ? 'No classes recorded yet in these numbers.'
+      : `Attendance ${r.pct}% · target ${toolDraft.attTarget}% · ${r.need ? `attend ${r.need} more of the counted classes to reach it` : `you can miss ${r.canMiss} more and stay at target`}`;
+  });
+  toolBtn('toolAgeBtn', () => {
+    const r = extrasAgeCalc(toolDraft.birthDate, plannerTodayKey());
+    return `Age ${r.years} years (${r.days} days)`;
+  });
+  toolBtn('toolCountdownBtn', () => {
+    const r = extrasCountdown(toolDraft.countdownDate, plannerTodayKey());
+    return `${toolDraft.countdownLabel.trim() || 'Countdown'} · ${toolDraft.countdownDate}: ${r.label}`;
+  });
+  toolBtn('toolConvBtn', () => `${toolDraft.convValue} ${EXTRAS_UNITS[toolDraft.convFrom].label} = ${extrasConvert(toolDraft.convValue, toolDraft.convFrom, toolDraft.convTo)} ${EXTRAS_UNITS[toolDraft.convTo].label}`);
+  toolBtn('toolTempBtn', () => `${toolDraft.tempValue}°${toolDraft.tempFrom.toUpperCase()} = ${extrasTempConvert(toolDraft.tempValue, toolDraft.tempFrom)}°${toolDraft.tempFrom === 'c' ? 'F' : 'C'}`);
+  // Finance accounts / recurring / savings
+  const finVal = (id) => document.getElementById(id)?.value || '';
+  const addFinanceAccountBtn = document.getElementById('addFinanceAccountBtn');
+  if (addFinanceAccountBtn) addFinanceAccountBtn.onclick = () => {
+    const name = finVal('finAccountName').trim().slice(0, 80);
+    const opening = Number(finVal('finAccountOpening') || 0);
+    if (!name) { setAppStatus('Give the account a name first.', true); renderApp(); return; }
+    if (!Number.isFinite(opening)) { setAppStatus('Opening balance must be a number.', true); renderApp(); return; }
+    commit({ ...state, preferences: { ...state.preferences,
+      financeAccounts: [...extrasFinanceAccounts(state),
+        { id: plannerMakeId('account'), name, type: finVal('finAccountType') || 'cash',
+          openingBalance: Math.round(opening * 100) / 100, archived: false }].slice(-30) } },
+      'Account added.');
+  };
+  document.querySelectorAll('[data-finance-account-archive]').forEach((btn) => {
+    btn.onclick = () => commit({ ...state, preferences: { ...state.preferences,
+      financeAccounts: extrasFinanceAccounts(state).map((a) => a.id === btn.dataset.financeAccountArchive
+        ? { ...a, archived: !a.archived } : a) } }, 'Account updated. Entries linked to it are kept.');
+  });
+  document.querySelectorAll('[data-finance-account-delete]').forEach((btn) => {
+    btn.onclick = () => {
+      const account = extrasFinanceAccounts(state).find((a) => a.id === btn.dataset.financeAccountDelete);
+      if (!account || !window.confirm(`Delete account "${account.name}"? Finance entries stay; they just lose this account label.`)) return;
+      commit({ ...state,
+        expenses: (state.expenses || []).map((e) => e.accountId === account.id ? { ...e, accountId: '' } : e),
+        preferences: { ...state.preferences,
+          financeAccounts: extrasFinanceAccounts(state).filter((a) => a.id !== account.id) } },
+        'Account deleted. Entries kept.');
+    };
+  });
+  const addFinanceRecurringBtn = document.getElementById('addFinanceRecurringBtn');
+  if (addFinanceRecurringBtn) addFinanceRecurringBtn.onclick = () => {
+    const item = { id: plannerMakeId('recurring'),
+      title: finVal('finRecTitle').trim().slice(0, 200),
+      amount: Number(finVal('finRecAmount')), kind: finVal('finRecKind') || 'expense',
+      category: finVal('finRecCategory').trim().slice(0, 60),
+      dayOfMonth: Number(finVal('finRecDay')), accountId: finVal('finRecAccount'),
+      active: true, lastPostedMonth: null };
+    if (!item.title || !(item.amount > 0) || !item.category ||
+        !Number.isInteger(item.dayOfMonth) || item.dayOfMonth < 1 || item.dayOfMonth > 28) {
+      setAppStatus('Recurring needs a title, amount above zero, your category and a day 1–28.', true);
+      renderApp(); return;
+    }
+    item.amount = Math.round(item.amount * 100) / 100;
+    commit({ ...state, preferences: { ...state.preferences,
+      financeRecurring: [...extrasFinanceRecurring(state), item].slice(-100) } },
+      'Recurring entry saved. Nothing posts until you tap Post due.');
+  };
+  document.querySelectorAll('[data-finance-recurring-toggle]').forEach((btn) => {
+    btn.onclick = () => commit({ ...state, preferences: { ...state.preferences,
+      financeRecurring: extrasFinanceRecurring(state).map((r) => r.id === btn.dataset.financeRecurringToggle
+        ? { ...r, active: r.active === false } : r) } }, 'Recurring updated.');
+  });
+  document.querySelectorAll('[data-finance-recurring-delete]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Delete this recurring entry? Already-posted finance entries stay.')) return;
+      commit({ ...state, preferences: { ...state.preferences,
+        financeRecurring: extrasFinanceRecurring(state).filter((r) => r.id !== btn.dataset.financeRecurringDelete) } },
+        'Recurring deleted.');
+    };
+  });
+  const postRecurringBtn = document.getElementById('postRecurringBtn');
+  if (postRecurringBtn) postRecurringBtn.onclick = () => {
+    const todayKey = plannerTodayKey();
+    const due = extrasRecurringDue(state, todayKey);
+    if (!due.length) { setAppStatus('Nothing due to post this month.', true); renderApp(); return; }
+    if (!window.confirm(`Post ${due.length} recurring entr${due.length === 1 ? 'y' : 'ies'} for ${todayKey.slice(0, 7)}?\n\n${due.map((r) => `• ${r.title} ${lifeFormatMoney(r.amount)}`).join('\n')}`)) return;
+    let next = state;
+    due.forEach((r) => {
+      next = addExpense(next, { title: r.title, amount: r.amount, kind: r.kind,
+        category: r.category, accountId: r.accountId || '',
+        date: `${todayKey.slice(0, 7)}-${String(r.dayOfMonth).padStart(2, '0')}`,
+        note: 'Recurring entry posted by you' });
+    });
+    next = { ...next, preferences: { ...next.preferences,
+      financeRecurring: extrasFinanceRecurring(next).map((r) => due.some((d) => d.id === r.id)
+        ? { ...r, lastPostedMonth: todayKey.slice(0, 7) } : r) } };
+    commit(next, `${due.length} recurring entr${due.length === 1 ? 'y' : 'ies'} posted.`);
+  };
+  const addFinanceSavingsBtn = document.getElementById('addFinanceSavingsBtn');
+  if (addFinanceSavingsBtn) addFinanceSavingsBtn.onclick = () => {
+    const goal = { id: plannerMakeId('savings'),
+      title: finVal('finSaveTitle').trim().slice(0, 120),
+      target: Number(finVal('finSaveTarget')), saved: Number(finVal('finSaveSaved') || 0),
+      targetDate: finVal('finSaveDate') || null };
+    if (!goal.title || !(goal.target > 0) || !(goal.saved >= 0)) {
+      setAppStatus('Savings goal needs a name and a target above zero.', true); renderApp(); return;
+    }
+    goal.target = Math.round(goal.target * 100) / 100;
+    goal.saved = Math.round(goal.saved * 100) / 100;
+    commit({ ...state, preferences: { ...state.preferences,
+      financeSavings: [...extrasFinanceSavings(state), goal].slice(-50) } }, 'Savings goal added.');
+  };
+  document.querySelectorAll('[data-savings-add]').forEach((btn) => {
+    btn.onclick = () => {
+      const input = document.querySelector(`[data-savings-amount="${btn.dataset.savingsAdd}"]`);
+      const amount = Number(input?.value);
+      if (!(amount > 0)) { setAppStatus('Enter an amount above zero to add.', true); renderApp(); return; }
+      commit({ ...state, preferences: { ...state.preferences,
+        financeSavings: extrasFinanceSavings(state).map((g) => g.id === btn.dataset.savingsAdd
+          ? { ...g, saved: Math.round(((Number(g.saved) || 0) + amount) * 100) / 100 } : g) } },
+        'Savings updated.');
+    };
+  });
+  document.querySelectorAll('[data-savings-delete]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Delete this savings goal? Finance entries are not changed.')) return;
+      commit({ ...state, preferences: { ...state.preferences,
+        financeSavings: extrasFinanceSavings(state).filter((g) => g.id !== btn.dataset.savingsDelete) } },
+        'Savings goal deleted.');
+    };
+  });
+  // Recycle bin restore / purge / empty
+  document.querySelectorAll('[data-recycle-restore]').forEach((btn) => {
+    btn.onclick = () => commit(extrasRecycleRestore(state, btn.dataset.recycleRestore),
+      'Restored from Recycle Bin.');
+  });
+  document.querySelectorAll('[data-recycle-purge]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Delete this item forever? This cannot be undone.')) return;
+      commit({ ...state, preferences: { ...state.preferences,
+        recycleBin: extrasRecycleItems(state).filter((i) => i.id !== btn.dataset.recyclePurge) } },
+        'Deleted forever.');
+    };
+  });
+  const recycleEmptyBtn = document.getElementById('recycleEmptyBtn');
+  if (recycleEmptyBtn) recycleEmptyBtn.onclick = () => {
+    if (!window.confirm('Empty the Recycle Bin forever? This cannot be undone.')) return;
+    commit({ ...state, preferences: { ...state.preferences, recycleBin: [] } },
+      'Recycle Bin emptied.');
+  };
+  // App lock / journal lock (PIN checked against salted hash only)
+  const verifyPin = async (pin) => {
+    const lock = state.preferences.appLock;
+    if (!lock) return true;
+    return extrasPinValid(pin) && (await extrasPinHash(pin, lock.salt)) === lock.hash;
+  };
+  const unlockBtn = document.getElementById('unlockBtn');
+  if (unlockBtn) unlockBtn.onclick = async () => {
+    const pin = document.getElementById('lockPinInput')?.value || '';
+    if (await verifyPin(pin)) { appUnlocked = true; journalUnlocked = true; lockError = ''; }
+    else lockError = 'Wrong PIN. Try again.';
+    renderApp();
+  };
+  const lockPinInput = document.getElementById('lockPinInput');
+  if (lockPinInput) lockPinInput.onkeydown = (event) => {
+    if (event.key === 'Enter') document.getElementById('unlockBtn')?.click();
+  };
+  const journalUnlockBtn = document.getElementById('journalUnlockBtn');
+  if (journalUnlockBtn) journalUnlockBtn.onclick = async () => {
+    const pin = document.getElementById('journalPinInput')?.value || '';
+    if (await verifyPin(pin)) { journalUnlocked = true; setAppStatus('Journal unlocked for this session.'); }
+    else setAppStatus('Wrong PIN for journal lock.', true);
+    renderApp();
+  };
+  const setLockPinBtn = document.getElementById('setLockPinBtn');
+  if (setLockPinBtn) setLockPinBtn.onclick = async () => {
+    const pin = document.getElementById('lockSetPinInput')?.value || '';
+    if (!extrasPinValid(pin)) { setAppStatus('PIN must be 4–8 digits.', true); renderApp(); return; }
+    if (!window.confirm('Set this app lock PIN? It cannot be recovered if forgotten. Keep backups exported.')) return;
+    try {
+      const salt = extrasMakeSalt();
+      const hash = await extrasPinHash(pin, salt);
+      appUnlocked = true;
+      commit({ ...state, preferences: { ...state.preferences, appLock: { salt, hash } } },
+        'App lock set. INVICTUS will ask for this PIN when it opens.');
+    } catch (error) { setAppStatus(error.message, true); renderApp(); }
+  };
+  const changeLockPinBtn = document.getElementById('changeLockPinBtn');
+  if (changeLockPinBtn) changeLockPinBtn.onclick = async () => {
+    const current = document.getElementById('lockSetPinInput')?.value || '';
+    const next = document.getElementById('lockNewPinInput')?.value || '';
+    if (!(await verifyPin(current))) { setAppStatus('Current PIN is wrong.', true); renderApp(); return; }
+    if (!extrasPinValid(next)) { setAppStatus('New PIN must be 4–8 digits.', true); renderApp(); return; }
+    const salt = extrasMakeSalt();
+    const hash = await extrasPinHash(next, salt);
+    commit({ ...state, preferences: { ...state.preferences, appLock: { salt, hash } } },
+      'App lock PIN changed.');
+  };
+  const removeLockPinBtn = document.getElementById('removeLockPinBtn');
+  if (removeLockPinBtn) removeLockPinBtn.onclick = async () => {
+    const current = document.getElementById('lockSetPinInput')?.value || '';
+    if (!(await verifyPin(current))) { setAppStatus('Enter your current PIN to remove the lock.', true); renderApp(); return; }
+    if (!window.confirm('Remove app lock and journal lock?')) return;
+    commit({ ...state, preferences: { ...state.preferences,
+      appLock: null, journalLockEnabled: false } }, 'App lock removed.');
+  };
+  const lockNowBtn = document.getElementById('lockNowBtn');
+  if (lockNowBtn) lockNowBtn.onclick = () => {
+    appUnlocked = false; journalUnlocked = false; menuOpen = false; quickAddOpen = false;
+    renderApp();
+  };
+  const journalLockToggleBtn = document.getElementById('journalLockToggleBtn');
+  if (journalLockToggleBtn) journalLockToggleBtn.onclick = () => {
+    if (!state.preferences.appLock) {
+      setAppStatus('Set an app lock PIN first, then journal lock can use it.', true);
+      renderApp(); return;
+    }
+    journalUnlocked = false;
+    commit({ ...state, preferences: { ...state.preferences,
+      journalLockEnabled: !state.preferences.journalLockEnabled } },
+      state.preferences.journalLockEnabled ? 'Journal lock off.' : 'Journal lock on.');
+  };
   document.querySelectorAll('[data-ai-history-clear]').forEach((btn) => {
     btn.onclick = () => {
       if (!window.confirm('Clear the saved AI conversation history on this phone? Notes and other data stay.')) return;
@@ -6142,8 +6677,11 @@ function bindEvents() {
       const item = plannerUnifiedItems(state, 'all', plannerTodayKey())
         .find((entry) => entry.type === type && entry.id === id);
       if (!item) return;
-      if (!window.confirm(`Delete ${plannerTypeLabel(type).toLowerCase()} "${item.title}"?`)) return;
-      commit(deletePlannerItem(state, type, id), 'Deleted.');
+      if (!window.confirm(`Delete ${plannerTypeLabel(type).toLowerCase()} "${item.title}"?${type !== 'class' && type !== 'event' ? ' It will wait in the Recycle Bin.' : ''}`)) return;
+      const deleted = deletePlannerItem(state, type, id);
+      const rawTask = (state.homework || []).find((task) => task.id === id);
+      commit(rawTask ? extrasRecycleAdd(deleted, 'task', rawTask, rawTask.title) : deleted,
+        rawTask ? 'Moved to Recycle Bin.' : 'Deleted.');
     };
   });
 
@@ -6430,7 +6968,7 @@ function bindEvents() {
         editingNoteId = '';
         noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
       }
-      commit(deleteNote(state, note.id), 'Note deleted.');
+      commit(extrasRecycleAdd(deleteNote(state, note.id), 'note', note, note.title || 'Untitled note'), 'Note moved to Recycle Bin.');
     };
   });
 
@@ -6506,7 +7044,7 @@ function bindEvents() {
         editingGoalId = '';
         goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '', category: '' };
       }
-      commit(deleteGoal(state, goal.id), 'Goal deleted.');
+      commit(extrasRecycleAdd(deleteGoal(state, goal.id), 'goal', goal, goal.title), 'Goal moved to Recycle Bin.');
     };
   });
 
@@ -6673,7 +7211,7 @@ function bindEvents() {
         editingHabitId = '';
         habitDraft = { title: '', note: '', targetDaysPerWeek: '7' };
       }
-      commit(deleteHabit(state, habit.id), 'Habit deleted.');
+      commit(extrasRecycleAdd(deleteHabit(state, habit.id), 'habit', habit, habit.title), 'Habit moved to Recycle Bin.');
     };
   });
 
@@ -6731,7 +7269,7 @@ function bindEvents() {
       expenseMonth = plannerMonthKey(expenseDraft.date);
       expenseDraft = {
         kind: 'expense', title: '', amount: '', category: '',
-        date: plannerTodayKey(), note: '',
+        date: plannerTodayKey(), note: '', accountId: '',
       };
       commit(nextState, wasEditing ? 'Entry saved.' : 'Entry added.');
     };
@@ -6742,7 +7280,7 @@ function bindEvents() {
       editingExpenseId = '';
       expenseDraft = {
         kind: 'expense', title: '', amount: '', category: '',
-        date: plannerTodayKey(), note: '',
+        date: plannerTodayKey(), note: '', accountId: '',
       };
       renderApp();
     };
@@ -6761,6 +7299,7 @@ function bindEvents() {
         category: entry.category || '',
         date: entry.date || plannerTodayKey(),
         note: entry.note || '',
+        accountId: entry.accountId || '',
       };
       renderApp();
       document.getElementById('expenseTitleInput')?.focus();
@@ -6780,7 +7319,7 @@ function bindEvents() {
           date: plannerTodayKey(), note: '',
         };
       }
-      commit(deleteExpense(state, entry.id), 'Entry deleted.');
+      commit(extrasRecycleAdd(deleteExpense(state, entry.id), 'expense', entry, entry.title), 'Entry moved to Recycle Bin.');
     };
   });
 
@@ -6833,7 +7372,11 @@ function bindEvents() {
       if (!window.confirm('Delete this journal entry? It is the daily note for that date, so it will also leave Notes.')) return;
       journalDraft = '';
       journalDraftTouched = false;
-      commit(deleteNote(state, btn.dataset.deleteJournal), 'Journal entry deleted.');
+      const journalNote = (state.notes || []).find((note) => note.id === btn.dataset.deleteJournal);
+      commit(journalNote
+        ? extrasRecycleAdd(deleteNote(state, journalNote.id), 'note', journalNote, `Journal ${journalNote.date || ''}`)
+        : deleteNote(state, btn.dataset.deleteJournal),
+        'Journal entry moved to Recycle Bin.');
     };
   });
 
@@ -7141,6 +7684,9 @@ function bindEvents() {
     exportJsonBtn.onclick = async () => {
       try {
         const exported = await exportBackupJson();
+        state = { ...state, preferences: { ...state.preferences,
+          lastBackupAt: new Date().toISOString() } };
+        commit(state, '', { skipRender: true });
         setAppStatus(`Backup export prepared. ${exported.warning}`,
           exported.tooLargeToReimport);
       } catch (error) {
@@ -7406,9 +7952,16 @@ function renderApp() {
   else if (activeTab === 'tools') screen = renderTools();
   else if (activeTab === 'search') screen = renderGlobalSearch();
   else if (activeTab === 'saved') screen = renderSaved();
+  else if (activeTab === 'recycle-bin') screen = renderRecycleBin();
   else if (activeTab === 'ai-feature') screen = renderAiFeature();
   else screen = renderHome(); // Step 27: never a blank screen
-  container.innerHTML = renderStatus() + screen + renderMenuSheet();
+  if (state.preferences.appLock && !appUnlocked) {
+    container.innerHTML = renderStatus() + renderLockScreen();
+    bindEvents();
+    document.getElementById('lockPinInput')?.focus();
+    return;
+  }
+  container.innerHTML = renderStatus() + screen + renderMenuSheet() + renderQuickAddSheet();
   bindEvents();
   restoreRenderFocus(container, capturedFocus);
   if (pendingFocusId) {
