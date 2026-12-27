@@ -527,9 +527,10 @@ const AI_DEPENDENCY_TEXT =
 
 function aiShareNormalize(value) {
   const source = value && typeof value === 'object' ? value : {};
+  // Step 32: every category defaults OFF; only an explicit saved
+  // true (HARI's toggle) enables it.
   return Object.fromEntries(AI_SHARE_KEYS.map((key) =>
-    [key, typeof source[key] === 'boolean' ? source[key]
-      : !['habits', 'goals', 'focus'].includes(key)]));
+    [key, source[key] === true]));
 }
 
 function aiScopedState(state) {

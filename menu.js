@@ -72,6 +72,11 @@ const NAV_MORE = [
   { id: 'tasks-deadlines', label: 'Tasks & Deadlines', caption: 'Pending work first', tab: 'tasks-deadlines', focusId: '', icon: 'tasks-deadlines' },
   { id: 'backup-sync', label: 'Backup & Sync', caption: 'Export, import, rollback', tab: 'backup-sync', focusId: '', icon: 'backup-sync' },
   { id: 'help-support', label: 'Help & Support', caption: 'Install, offline, backup', tab: 'help-support', focusId: '', icon: 'help-support' },
+  { id: 'wellness', label: 'Wellness', caption: 'Sleep, mood, water, exercise', tab: 'wellness', focusId: '', icon: 'wellness' },
+  { id: 'inbox', label: 'Inbox', caption: 'Quick capture, sort later', tab: 'inbox', focusId: '', icon: 'inbox' },
+  { id: 'tools', label: 'Tools', caption: 'Calculator and stopwatch', tab: 'tools', focusId: '', icon: 'tools' },
+  { id: 'search', label: 'Search', caption: 'Search everything saved', tab: 'search', focusId: '', icon: 'search' },
+  { id: 'saved', label: 'Saved', caption: 'Pinned and starred', tab: 'saved', focusId: '', icon: 'saved' },
   { id: 'more', label: 'More', caption: 'All extra options', tab: 'more', focusId: '', icon: 'more' },
 ];
 
@@ -86,7 +91,8 @@ const NAV_TAB_DEFAULT = {
   notifications: 'notifications', exams: 'exams', goals: 'goals',
   life: 'life', reports: 'reports', more: 'more',
   'tasks-deadlines': 'tasks-deadlines', 'backup-sync': 'backup-sync',
-  'help-support': 'help-support',
+  'help-support': 'help-support', wellness: 'wellness', inbox: 'inbox',
+  tools: 'tools', search: 'search', saved: 'saved',
 };
 
 function navDefaultSectionId(tab) {

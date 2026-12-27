@@ -35,9 +35,12 @@ const DEFAULT_INVICTUS_DB = {
     // in the existing preferences record; no new store/version).
     accent: 'violet',
     language: 'en',
-    aiShare: { subjects: true, marks: true, attendance: true, tasks: true, notes: true, habits: false, goals: false, focus: false },
+    aiShare: { subjects: false, marks: false, attendance: false, tasks: false, notes: false, habits: false, goals: false, focus: false },
+    aiShareConsentVersion: 1,
     aiHistory: [],
     aiMemory: [],
+    wellnessLogs: [],
+    inboxItems: [],
     notificationPrefs: {
       exams: true, homework: true, deadlines: true, timetable: true,
       study: true, attendance: true, ai: true, habits: true, life: true,
@@ -243,6 +246,47 @@ function invictusSanitizeAiMemory(value, errors) {
       text: entry.text.trim().slice(0, 200) });
   });
   return out.slice(-20);
+}
+// Step 32: Wellness + Inbox are capped optional preference lists
+// (same pattern as aiMemory) — additive, no new store/version, older
+// backups load with empty lists and nothing is invented.
+function invictusSanitizeWellnessLogs(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { errors.push('preferences.wellnessLogs must be a list.'); return []; }
+  const out = [];
+  value.forEach((entry, index) => {
+    const num = (v, max) => v === undefined || v === null || v === '' ? null
+      : (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= max ? Number(v) : undefined);
+    if (!invictusIsObject(entry) || !invictusValidDateString(entry.date) ||
+        num(entry.sleepHours, 24) === undefined || num(entry.waterGlasses, 50) === undefined ||
+        num(entry.exerciseMinutes, 1440) === undefined ||
+        !(entry.mood === null || entry.mood === undefined ||
+          (Number.isInteger(entry.mood) && entry.mood >= 1 && entry.mood <= 5)) ||
+        (entry.note !== undefined && (typeof entry.note !== 'string' || entry.note.length > 500))) {
+      errors.push(`preferences.wellnessLogs[${index}] is not a valid wellness log.`); return;
+    }
+    out.push({ id: typeof entry.id === 'string' ? entry.id.slice(0, 100) : '',
+      date: entry.date, sleepHours: num(entry.sleepHours, 24),
+      mood: entry.mood ?? null, waterGlasses: num(entry.waterGlasses, 50),
+      exerciseMinutes: num(entry.exerciseMinutes, 1440),
+      note: String(entry.note || '').trim().slice(0, 500) });
+  });
+  return out.slice(-365);
+}
+function invictusSanitizeInboxItems(value, errors) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { errors.push('preferences.inboxItems must be a list.'); return []; }
+  const out = [];
+  value.forEach((entry, index) => {
+    if (!invictusIsObject(entry) || typeof entry.text !== 'string' ||
+        !entry.text.trim() || entry.text.length > 1000) {
+      errors.push(`preferences.inboxItems[${index}] is not a valid inbox item.`); return;
+    }
+    out.push({ id: typeof entry.id === 'string' ? entry.id.slice(0, 100) : '',
+      text: entry.text.trim().slice(0, 1000),
+      createdAt: typeof entry.createdAt === 'string' ? entry.createdAt.slice(0, 40) : '' });
+  });
+  return out.slice(-200);
 }
 function invictusPhotoDataUrlValid(value) {
   return typeof value === 'string' && value.length <= 9500 &&
@@ -454,6 +498,18 @@ function invictusValidateSettings(snapshot, errors) {
          preferences.aiMemory.some((entry) => !invictusIsObject(entry) ||
            typeof entry.text !== 'string' || entry.text.length > 200))) {
       errors.push('Preference aiMemory must be at most 20 short saved preferences.');
+    }
+    if (preferences.wellnessLogs !== undefined &&
+        (!Array.isArray(preferences.wellnessLogs) || preferences.wellnessLogs.length > 365)) {
+      errors.push('Preference wellnessLogs must be at most 365 logs.');
+    }
+    if (preferences.inboxItems !== undefined &&
+        (!Array.isArray(preferences.inboxItems) || preferences.inboxItems.length > 200)) {
+      errors.push('Preference inboxItems must be at most 200 items.');
+    }
+    if (preferences.aiShareConsentVersion !== undefined &&
+        preferences.aiShareConsentVersion !== 1) {
+      errors.push('Preference aiShareConsentVersion is invalid.');
     }
     // Step 28: subject combination (optional; older data has none).
     if (preferences.subjectCombination !== undefined) {
@@ -1140,13 +1196,26 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       ? preferencesInput.language
       : (preferencesInput.language === undefined ? 'en'
         : (errors.push('preferences.language is not a known language preference.'), 'en')),
-    aiShare: (() => { const m = invictusSanitizeBoolMap(preferencesInput.aiShare,
-      ['subjects', 'marks', 'attendance', 'tasks', 'notes', 'habits', 'goals', 'focus'],
-      'preferences.aiShare', errors);
-      // Step 31 privacy: new categories default OFF unless explicitly on.
-      for (const k of ['habits', 'goals', 'focus']) {
+    // Step 32 privacy fix: AI sharing is OFF by default for every
+    // category. Data saved before explicit consent existed (no
+    // aiShareConsentVersion) resets to all-off once; after HARI
+    // toggles a category the version is saved and that explicit
+    // choice is preserved on every later load/import.
+    aiShare: (() => {
+      const keys = ['subjects', 'marks', 'attendance', 'tasks', 'notes', 'habits', 'goals', 'focus'];
+      if (preferencesInput.aiShareConsentVersion !== 1) {
+        return Object.fromEntries(keys.map((k) => [k, false]));
+      }
+      const m = invictusSanitizeBoolMap(preferencesInput.aiShare, keys,
+        'preferences.aiShare', errors);
+      for (const k of keys) {
         if (!preferencesInput.aiShare || preferencesInput.aiShare[k] === undefined) m[k] = false;
-      } return m; })(),
+      }
+      return m;
+    })(),
+    aiShareConsentVersion: 1,
+    wellnessLogs: invictusSanitizeWellnessLogs(preferencesInput.wellnessLogs, errors),
+    inboxItems: invictusSanitizeInboxItems(preferencesInput.inboxItems, errors),
     aiHistory: invictusSanitizeAiHistory(preferencesInput.aiHistory, errors),
     aiMemory: invictusSanitizeAiMemory(preferencesInput.aiMemory, errors),
     notificationPrefs: invictusSanitizeBoolMap(preferencesInput.notificationPrefs,
@@ -1685,9 +1754,12 @@ function invictusSnapshotToLegacyState(snapshot) {
       onboardingCompletedAt: null,
       accent: 'violet',
       language: 'en',
-      aiShare: { subjects: true, marks: true, attendance: true, tasks: true, notes: true, habits: false, goals: false, focus: false },
+      aiShare: { subjects: false, marks: false, attendance: false, tasks: false, notes: false, habits: false, goals: false, focus: false },
+      aiShareConsentVersion: 1,
       aiHistory: [],
       aiMemory: [],
+      wellnessLogs: [],
+      inboxItems: [],
       dashboardWidgets: {},
       notificationPrefs: {
         exams: true, homework: true, deadlines: true, timetable: true,
@@ -1834,6 +1906,8 @@ function invictusNormalizeImportedSnapshot(input) {
         ...setting,
         value: {
           budgetMonthlyLimit: null,
+          wellnessLogs: [],
+          inboxItems: [],
           onboardingCompleted: false,
           onboardingCompletedAt: null,
           ...setting.value,
@@ -2587,7 +2661,7 @@ const InvictusDB = {
       }
     }
     for (const field of ['onboardingCompleted', 'onboardingCompletedAt',
-      'accent', 'language', 'aiShare', 'aiHistory', 'aiMemory', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
+      'accent', 'language', 'aiShare', 'aiShareConsentVersion', 'aiHistory', 'aiMemory', 'wellnessLogs', 'inboxItems', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
       if (!invictusHasOwn(state.preferences || {}, field) &&
           currentSettings.preferences?.[field] !== undefined) {
         convertedSettings.preferences[field] =

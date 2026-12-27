@@ -103,6 +103,13 @@ let aiTopicDraft = '';
 let aiDoubtDraft = '';
 let aiPromptDraft = ''; // Step 21 AI prompt box (history itself is saved)
 let aiMemoryDraft = ''; // Step 31 Smart Memory input
+// Step 32 session-only UI state for Wellness/Inbox/Tools/Search.
+let globalSearchQuery = '';
+let calcDraft = '';
+let calcResult = '';
+let calcError = '';
+let stopwatch = { running: false, startedAt: null, elapsedMs: 0, laps: [] };
+let stopwatchInterval = null;
 // Step 28 subject-combination wizard draft (session-only until Save).
 let comboDraft = null;
 let comboSearchQuery = '';
@@ -119,6 +126,20 @@ window.addEventListener?.('beforeinstallprompt', (event) => {
 window.addEventListener?.('appinstalled', () => {
   deferredInstallPrompt = null; installOutcome = 'installed';
   if (state) renderApp();
+});
+// Step 32 reliability: a render/runtime error must never blank the
+// app silently — surface it in the status card and keep data intact.
+window.addEventListener?.('error', (event) => {
+  try {
+    setAppStatus(`Something went wrong: ${event.message || 'unknown error'}. Your saved data is unchanged — reload if the screen looks wrong.`, true);
+    if (state) renderApp();
+  } catch { /* never loop on error handling */ }
+});
+window.addEventListener?.('unhandledrejection', (event) => {
+  try {
+    setAppStatus(`Something went wrong: ${event.reason?.message || 'unknown error'}. Your saved data is unchanged.`, true);
+    if (state) renderApp();
+  } catch { /* never loop on error handling */ }
 });
 function invictusIsStandalone() {
   return window.matchMedia?.('(display-mode: standalone)').matches ||
@@ -352,7 +373,7 @@ function renderHome() {
   const todayItems = plannerDayItems(state, todayKey);
   const todayClasses = todayItems.filter((i) => i.type === 'class' || i.type === 'event');
   const focusToday = lifeFocusSummary(state, todayKey);
-  const weak = aiWeakSubjects(state).weakest[0] || null;
+  const weak = aiWeakSubjects(aiScopedState(state)).weakest[0] || null;
   const exams = menuUpcomingExams(state, todayKey);
   const reminders = moreDueReminders(state, todayKey);
   const chaptersTotal = state.subjects.filter((s) => !s.archived).reduce((n, s) => n + (s.chapters || []).length, 0);
@@ -757,7 +778,7 @@ function renderAcademics() {
   const overallAvg = calcOverallPercentage(state.subjects);
   const overallGrade = state.subjects.some((x) => !x.archived && x.marks.length)
     ? gradeForPercentage(overallAvg, savedGrading.bands) : null;
-  const weakRow = aiWeakSubjects(state).weakest[0] || null;
+  const weakRow = aiWeakSubjects(aiScopedState(state)).weakest[0] || null;
   if (!/^\d{4}-\d{2}$/.test(attendanceMonth)) {
     attendanceMonth = plannerMonthKey(plannerTodayKey());
   }
@@ -3851,6 +3872,11 @@ function menuIcon(id) {
     'backup-sync': '<path d="M7 18a4 4 0 1 1 .6-7.96A5.5 5.5 0 0 1 18.3 12 3.5 3.5 0 0 1 17.5 18z"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',
     'help-support': '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5A2.5 2.5 0 1 1 12 12.5V14M12 17.5h.01"/>',
+    wellness: '<path d="M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.2 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z"/>',
+    inbox: '<path d="M4 5h16v11h-5l-2 3h-2l-2-3H4z"/><path d="M4 13h5l2 2h2l2-2h5"/>',
+    tools: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/>',
+    saved: '<path d="M6 3h12v18l-6-4-6 4z"/>',
   };
   return `<svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[id] || paths.home}</svg>`;
 }
@@ -4019,6 +4045,21 @@ function moreSubtitle(id) {
   }
   if (id === 'settings') {
     return `${state.preferences.darkMode ? 'Dark' : 'Light'} · ${settingsAccentById(state.preferences.accent).label} accent · reminders ${state.preferences.remindersEnabled ? 'on' : 'off'}`;
+  }
+  if (id === 'wellness') {
+    const sum = extrasWellnessSummary(state, todayKey);
+    return sum.today ? 'Logged today · sleep, mood, water, exercise'
+      : 'Sleep, mood, water and exercise logs';
+  }
+  if (id === 'inbox') {
+    const n = extrasInboxItems(state).length;
+    return n ? `${n} item${n === 1 ? '' : 's'} to sort` : 'Quick capture, sort later';
+  }
+  if (id === 'tools') return 'Calculator and stopwatch, offline';
+  if (id === 'search') return 'Search everything you saved';
+  if (id === 'saved') {
+    const n = extrasSavedItems(state).length;
+    return n ? `${n} pinned or starred` : 'Pinned notes and starred tasks';
   }
   return 'Install, backup, offline and troubleshooting';
 }
@@ -4205,7 +4246,7 @@ function aiShareHtml() {
   const share = aiShareNormalize(state.preferences.aiShare);
   return `
     <strong class="assistant-subtitle">Data the local AI tools may use</strong>
-    <p class="muted">Only switched-on categories are read by the local AI generators. Everything stays on this phone either way — turning a category off removes it from generator inputs completely.</p>
+    <p class="muted">Every category is OFF by default (Step 32 privacy fix). Only categories you switch on are read by the local AI generators, and everything stays on this phone either way.</p>
     ${AI_SHARE_KEYS.map((key) => toggleRowHtml(AI_SHARE_LABELS[key],
       share[key] ? 'Used by local AI tools' : 'Not used by local AI tools',
       share[key], `data-ai-share="${key}"`)).join('')}`;
@@ -4229,6 +4270,137 @@ function aiHistoryHtml() {
         </div>
       </div>`).join('')}</div>`
       : '<p class="muted">No AI conversation yet. Ask below — for example “plan my day”, “weak subject” or a topic name — and the real local reply will be saved here.</p>'}`;
+}
+
+
+// ---- Step 32 screens: Wellness, Inbox, Tools, Search, Saved ----
+function renderWellness() {
+  const todayKey = plannerTodayKey();
+  const logs = extrasWellnessLogs(state);
+  const sum = extrasWellnessSummary(state, todayKey);
+  const today = sum.today || {};
+  const stat = (label, value, unit) => `<div class="profile-data-item"><strong>${value === null ? '—' : escapeHtml(value)}${value === null ? '' : unit}</strong><span>${label} (7 logs)</span></div>`;
+  return `
+    <section class="card" aria-label="Wellness">
+      ${renderMoreBack('Wellness')}
+      <p class="muted">Your own sleep, mood, water and exercise logs, saved only on this phone. INVICTUS does not diagnose anything — these are your records to notice patterns.</p>
+      <div class="profile-data-grid">
+        ${stat('Sleep avg', sum.avgSleep, 'h')}${stat('Water avg', sum.avgWater, '')}
+        ${stat('Exercise avg', sum.avgExercise, 'm')}${stat('Mood avg', sum.avgMood, '/5')}
+      </div>
+      <h3 class="menu-more-title">${sum.today ? 'Update today' : 'Log today'} · ${escapeHtml(todayKey)}</h3>
+      <div class="form-grid">
+        <label>Sleep hours<input class="input" id="wellSleepInput" type="number" min="0" max="24" step="0.5" inputmode="decimal" value="${today.sleepHours ?? ''}" placeholder="e.g. 7.5"></label>
+        <label>Mood<select class="input" id="wellMoodInput">
+          <option value="">Not set</option>
+          ${EXTRAS_MOODS.map((label, i) => `<option value="${i + 1}" ${today.mood === i + 1 ? 'selected' : ''}>${i + 1} · ${label}</option>`).join('')}
+        </select></label>
+        <label>Water glasses<input class="input" id="wellWaterInput" type="number" min="0" max="50" inputmode="numeric" value="${today.waterGlasses ?? ''}" placeholder="e.g. 6"></label>
+        <label>Exercise minutes<input class="input" id="wellExerciseInput" type="number" min="0" max="1440" inputmode="numeric" value="${today.exerciseMinutes ?? ''}" placeholder="e.g. 30"></label>
+        <label>Note<input class="input" id="wellNoteInput" maxlength="500" value="${escapeHtml(today.note || '')}" placeholder="Optional short note"></label>
+      </div>
+      <div class="chip-row"><button type="button" class="btn-primary" id="saveWellnessBtn">Save today</button></div>
+      <h3 class="menu-more-title">Recent logs (${logs.length})</h3>
+      ${logs.length ? logs.slice(0, 14).map((log) => `
+        <div class="row-item"><div><strong>${escapeHtml(log.date)}</strong>
+          <div class="muted">${[
+            log.sleepHours !== null ? `Sleep ${log.sleepHours}h` : '',
+            log.mood ? `Mood ${log.mood}/5 ${EXTRAS_MOODS[log.mood - 1]}` : '',
+            log.waterGlasses !== null ? `Water ${log.waterGlasses}` : '',
+            log.exerciseMinutes !== null ? `Exercise ${log.exerciseMinutes}m` : '',
+            log.note || '',
+          ].filter(Boolean).map(escapeHtml).join(' · ') || 'No values'}</div></div>
+          <button type="button" class="chip-btn" data-wellness-delete="${escapeHtml(log.id)}">Delete</button>
+        </div>`).join('')
+        : emptyStateHtml('No wellness logs yet', 'Save today above and your sleep, mood, water and exercise history will build here.')}
+    </section>`;
+}
+
+function renderInbox() {
+  const items = extrasInboxItems(state);
+  return `
+    <section class="card" aria-label="Inbox">
+      ${renderMoreBack('Inbox')}
+      <p class="muted">Quick capture: drop a thought here in seconds, sort it later into a task or a note. Saved only on this phone.</p>
+      <div class="chip-row">
+        <input class="input" id="inboxInput" maxlength="1000" placeholder="Capture anything…" aria-label="Capture to inbox">
+        <button type="button" class="btn-primary" id="addInboxBtn">Capture</button>
+      </div>
+      <h3 class="menu-more-title">To sort (${items.length})</h3>
+      ${items.length ? items.map((item) => `
+        <div class="row-item"><div><strong>${escapeHtml(item.text)}</strong>
+          <div class="muted">${escapeHtml(String(item.createdAt || '').slice(0, 10))}</div></div>
+          <span class="chip-row">
+            <button type="button" class="chip-btn" data-inbox-task="${escapeHtml(item.id)}">→ Task</button>
+            <button type="button" class="chip-btn" data-inbox-note="${escapeHtml(item.id)}">→ Note</button>
+            <button type="button" class="chip-btn" data-inbox-delete="${escapeHtml(item.id)}">Delete</button>
+          </span></div>`).join('')
+        : emptyStateHtml('Inbox zero', 'Nothing waiting to be sorted. Capture a thought above whenever one comes.')}
+    </section>`;
+}
+
+function stopwatchElapsedMs() {
+  return stopwatch.elapsedMs + (stopwatch.running && stopwatch.startedAt
+    ? Date.now() - stopwatch.startedAt : 0);
+}
+function renderTools() {
+  const keys = ['7','8','9','÷','4','5','6','×','1','2','3','−','0','.','(',')','+','%','^','C'];
+  return `
+    <section class="card" aria-label="Tools">
+      ${renderMoreBack('Tools')}
+      <h3 class="menu-more-title">Calculator</h3>
+      <p class="muted">Works offline. Supports + − × ÷ % ^ brackets, sqrt( ), pi. No code is ever executed.</p>
+      <input class="input calc-display" id="calcInput" maxlength="200" value="${escapeHtml(calcDraft)}"
+        placeholder="e.g. (85+92)/2" aria-label="Calculation" inputmode="decimal">
+      ${calcError ? `<p class="muted" role="alert">${escapeHtml(calcError)}</p>` : ''}
+      ${calcResult !== '' ? `<p class="target-result">= <strong>${escapeHtml(calcResult)}</strong></p>` : ''}
+      <div class="calc-grid">
+        ${keys.map((key) => `<button type="button" class="btn-secondary calc-key" data-calc-key="${escapeHtml(key)}">${escapeHtml(key)}</button>`).join('')}
+        <button type="button" class="btn-primary calc-key" id="calcEqualsBtn">=</button>
+      </div>
+      <h3 class="menu-more-title">Stopwatch</h3>
+      <p class="muted">Runs while INVICTUS is open. Laps are session-only.</p>
+      <p class="stopwatch-display" id="stopwatchDisplay">${extrasFormatStopwatch(stopwatchElapsedMs())}</p>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" id="stopwatchToggleBtn">${stopwatch.running ? 'Pause' : (stopwatch.elapsedMs ? 'Resume' : 'Start')}</button>
+        <button type="button" class="btn-secondary" id="stopwatchLapBtn">Lap</button>
+        <button type="button" class="btn-secondary" id="stopwatchResetBtn">Reset</button>
+      </div>
+      ${stopwatch.laps.length ? `<ol class="muted">${stopwatch.laps.map((lap) =>
+        `<li>${extrasFormatStopwatch(lap)}</li>`).join('')}</ol>` : ''}
+    </section>`;
+}
+
+function renderGlobalSearch() {
+  const results = extrasGlobalSearch(state, globalSearchQuery);
+  return `
+    <section class="card" aria-label="Search">
+      ${renderMoreBack('Search')}
+      <p class="muted">Search subjects, tasks, events, classes, notes, goals, habits, finance, inbox and wellness — only your saved records, on this phone.</p>
+      <input class="input" id="globalSearchInput" maxlength="100" value="${escapeHtml(globalSearchQuery)}"
+        placeholder="Type at least 2 letters…" aria-label="Search everything">
+      ${globalSearchQuery.trim().length < 2
+        ? emptyStateHtml('Search everything', 'Start typing and matches from every section will appear here.')
+        : results.length ? results.map((hit) => `
+          <div class="row-item"><div><strong>${escapeHtml(hit.title)}</strong>
+            <div class="muted">${escapeHtml(hit.kind)}${hit.detail ? ` · ${escapeHtml(hit.detail)}` : ''}</div></div>
+            <button type="button" class="chip-btn" data-search-open="${escapeHtml(hit.tab)}">Open</button></div>`).join('')
+          : emptyStateHtml('No matches', `Nothing saved matches “${globalSearchQuery.trim()}”. Try a shorter word.`)}
+    </section>`;
+}
+
+function renderSaved() {
+  const items = extrasSavedItems(state);
+  return `
+    <section class="card" aria-label="Saved">
+      ${renderMoreBack('Saved')}
+      <p class="muted">Everything you pinned or starred, in one place.</p>
+      ${items.length ? items.map((item) => `
+        <div class="row-item"><div><strong>${escapeHtml(item.title)}</strong>
+          <div class="muted">${escapeHtml(item.kind)}${item.detail ? ` · ${escapeHtml(item.detail)}` : ''}</div></div>
+          <button type="button" class="chip-btn" data-search-open="${escapeHtml(item.tab)}">Open</button></div>`).join('')
+        : emptyStateHtml('Nothing saved yet', 'Pin a note in AI/Notes or star a task in Planner and it will appear here.')}
+    </section>`;
 }
 
 function renderAiPanel() {
@@ -4760,8 +4932,154 @@ function bindEvents() {
       const share = aiShareNormalize(state.preferences.aiShare);
       const key = btn.dataset.aiShare;
       commit({ ...state, preferences: { ...state.preferences,
-        aiShare: { ...share, [key]: !share[key] } } },
+        aiShare: { ...share, [key]: !share[key] }, aiShareConsentVersion: 1 } },
         `${AI_SHARE_LABELS[key]} ${share[key] ? 'will no longer be used' : 'will now be used'} by local AI tools.`);
+    };
+  });
+
+  // ---- Step 32 bindings: Wellness / Inbox / Tools / Search / Saved ----
+  const saveWellnessBtn = document.getElementById('saveWellnessBtn');
+  if (saveWellnessBtn) saveWellnessBtn.onclick = () => {
+    const num = (id) => {
+      const v = document.getElementById(id)?.value;
+      return v === '' || v === undefined ? null : Number(v);
+    };
+    const todayKey = plannerTodayKey();
+    const moodRaw = document.getElementById('wellMoodInput')?.value;
+    const entry = {
+      id: `well-${todayKey}`, date: todayKey,
+      sleepHours: num('wellSleepInput'),
+      mood: moodRaw ? Number(moodRaw) : null,
+      waterGlasses: num('wellWaterInput'),
+      exerciseMinutes: num('wellExerciseInput'),
+      note: (document.getElementById('wellNoteInput')?.value || '').trim().slice(0, 500),
+    };
+    const invalid = [['Sleep hours', entry.sleepHours, 24], ['Water glasses', entry.waterGlasses, 50],
+      ['Exercise minutes', entry.exerciseMinutes, 1440]]
+      .find(([, v, max]) => v !== null && (!Number.isFinite(v) || v < 0 || v > max));
+    if (invalid) { setAppStatus(`${invalid[0]} must be between 0 and ${invalid[2]}.`, true); renderApp(); return; }
+    const logs = extrasWellnessLogs(state).filter((log) => log.date !== todayKey);
+    commit({ ...state, preferences: { ...state.preferences,
+      wellnessLogs: [...logs, entry].slice(-365) } }, 'Wellness saved for today.');
+  };
+  document.querySelectorAll('[data-wellness-delete]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Delete this wellness log?')) return;
+      commit({ ...state, preferences: { ...state.preferences,
+        wellnessLogs: extrasWellnessLogs(state)
+          .filter((log) => log.id !== btn.dataset.wellnessDelete) } },
+        'Wellness log deleted.');
+    };
+  });
+  const addInbox = () => {
+    const text = (document.getElementById('inboxInput')?.value || '').trim().slice(0, 1000);
+    if (!text) { setAppStatus('Type something to capture first.', true); renderApp(); return; }
+    commit({ ...state, preferences: { ...state.preferences,
+      inboxItems: [...extrasInboxItems(state),
+        { id: plannerMakeId('inbox'), text, createdAt: new Date().toISOString() }].slice(-200) } },
+      'Captured to Inbox.');
+  };
+  const addInboxBtn = document.getElementById('addInboxBtn');
+  if (addInboxBtn) addInboxBtn.onclick = addInbox;
+  const inboxInput = document.getElementById('inboxInput');
+  if (inboxInput) inboxInput.onkeydown = (event) => {
+    if (event.key === 'Enter') addInbox();
+  };
+  const inboxConvert = (id, convert, message) => {
+    const item = extrasInboxItems(state).find((entry) => entry.id === id);
+    if (!item) return;
+    const without = { ...state, preferences: { ...state.preferences,
+      inboxItems: extrasInboxItems(state).filter((entry) => entry.id !== id) } };
+    commit(convert(without, item.text), message);
+  };
+  document.querySelectorAll('[data-inbox-task]').forEach((btn) => {
+    btn.onclick = () => inboxConvert(btn.dataset.inboxTask,
+      (db, text) => addPlannerTask(db, { title: text, kind: 'task' }),
+      'Moved to Planner as a task.');
+  });
+  document.querySelectorAll('[data-inbox-note]').forEach((btn) => {
+    btn.onclick = () => inboxConvert(btn.dataset.inboxNote,
+      (db, text) => addNote(db, { title: text.slice(0, 80), body: text }),
+      'Moved to Notes.');
+  });
+  document.querySelectorAll('[data-inbox-delete]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!window.confirm('Delete this inbox item?')) return;
+      commit({ ...state, preferences: { ...state.preferences,
+        inboxItems: extrasInboxItems(state)
+          .filter((entry) => entry.id !== btn.dataset.inboxDelete) } },
+        'Inbox item deleted.');
+    };
+  });
+  const calcInput = document.getElementById('calcInput');
+  const runCalc = () => {
+    calcDraft = calcInput?.value || calcDraft;
+    try {
+      calcResult = String(extrasCalcEvaluate(calcDraft));
+      calcError = '';
+    } catch (error) {
+      calcResult = '';
+      calcError = error.message;
+    }
+    renderApp();
+  };
+  if (calcInput) {
+    calcInput.oninput = () => { calcDraft = calcInput.value; };
+    calcInput.onkeydown = (event) => { if (event.key === 'Enter') runCalc(); };
+  }
+  document.querySelectorAll('[data-calc-key]').forEach((btn) => {
+    btn.onclick = () => {
+      const key = btn.dataset.calcKey;
+      calcDraft = key === 'C' ? '' : (calcDraft + key).slice(0, 200);
+      if (key === 'C') { calcResult = ''; calcError = ''; }
+      renderApp();
+      document.getElementById('calcInput')?.focus();
+    };
+  });
+  const calcEqualsBtn = document.getElementById('calcEqualsBtn');
+  if (calcEqualsBtn) calcEqualsBtn.onclick = runCalc;
+  const paintStopwatch = () => {
+    const el = document.getElementById('stopwatchDisplay');
+    if (el) el.textContent = extrasFormatStopwatch(stopwatchElapsedMs());
+  };
+  const stopwatchToggleBtn = document.getElementById('stopwatchToggleBtn');
+  if (stopwatchToggleBtn) stopwatchToggleBtn.onclick = () => {
+    if (stopwatch.running) {
+      stopwatch.elapsedMs = stopwatchElapsedMs();
+      stopwatch.running = false;
+      stopwatch.startedAt = null;
+      clearInterval(stopwatchInterval);
+    } else {
+      stopwatch.running = true;
+      stopwatch.startedAt = Date.now();
+      clearInterval(stopwatchInterval);
+      stopwatchInterval = setInterval(paintStopwatch, 50);
+    }
+    renderApp();
+  };
+  const stopwatchLapBtn = document.getElementById('stopwatchLapBtn');
+  if (stopwatchLapBtn) stopwatchLapBtn.onclick = () => {
+    stopwatch.laps = [...stopwatch.laps, stopwatchElapsedMs()].slice(-50);
+    renderApp();
+  };
+  const stopwatchResetBtn = document.getElementById('stopwatchResetBtn');
+  if (stopwatchResetBtn) stopwatchResetBtn.onclick = () => {
+    stopwatch = { running: false, startedAt: null, elapsedMs: 0, laps: [] };
+    clearInterval(stopwatchInterval);
+    renderApp();
+  };
+  const globalSearchInput = document.getElementById('globalSearchInput');
+  if (globalSearchInput) globalSearchInput.oninput = () => {
+    globalSearchQuery = globalSearchInput.value.slice(0, 100);
+    renderApp();
+  };
+  document.querySelectorAll('[data-search-open]').forEach((btn) => {
+    btn.onclick = () => {
+      activeTab = btn.dataset.searchOpen;
+      activeSectionId = navDefaultSectionId(activeTab);
+      menuOpen = false;
+      pendingFocusId = '';
+      renderApp();
     };
   });
   document.querySelectorAll('[data-ai-history-clear]').forEach((btn) => {
@@ -7083,6 +7401,11 @@ function renderApp() {
   else if (activeTab === 'tasks-deadlines') screen = renderTasksDeadlines();
   else if (activeTab === 'backup-sync') screen = renderBackupSync();
   else if (activeTab === 'help-support') screen = renderHelpSupport();
+  else if (activeTab === 'wellness') screen = renderWellness();
+  else if (activeTab === 'inbox') screen = renderInbox();
+  else if (activeTab === 'tools') screen = renderTools();
+  else if (activeTab === 'search') screen = renderGlobalSearch();
+  else if (activeTab === 'saved') screen = renderSaved();
   else if (activeTab === 'ai-feature') screen = renderAiFeature();
   else screen = renderHome(); // Step 27: never a blank screen
   container.innerHTML = renderStatus() + screen + renderMenuSheet();

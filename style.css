@@ -1540,3 +1540,12 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 .ai-module-btn:active{transform:scale(.98)}
 @media(min-width:640px){.ai-module-grid{grid-template-columns:repeat(3,1fr)}}
 @media(prefers-reduced-motion:reduce){.ai-module-btn:active{transform:none}}
+
+/* Step 32: Wellness/Inbox/Tools/Search/Saved */
+.calc-display{font-size:1.25rem;text-align:right}
+.calc-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;margin:.75rem 0}
+.calc-key{min-height:52px;font-size:1.1rem}
+.stopwatch-display{font-size:2.4rem;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;margin:.5rem 0}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin:.75rem 0}
+.form-grid label{display:flex;flex-direction:column;gap:.35rem}
+@media (max-width:480px){.form-grid{grid-template-columns:1fr}}

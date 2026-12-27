@@ -14,6 +14,11 @@ const MORE_ITEMS = [
   { id: 'achievements', label: 'Achievements', tab: 'goals', focusId: 'section-achievements' },
   { id: 'backup-sync', label: 'Backup & Sync', tab: 'backup-sync', focusId: '' },
   { id: 'settings', label: 'Settings', tab: 'profile', focusId: 'section-settings' },
+  { id: 'wellness', label: 'Wellness', tab: 'wellness', focusId: '' },
+  { id: 'inbox', label: 'Inbox', tab: 'inbox', focusId: '' },
+  { id: 'tools', label: 'Tools', tab: 'tools', focusId: '' },
+  { id: 'search', label: 'Search', tab: 'search', focusId: '' },
+  { id: 'saved', label: 'Saved', tab: 'saved', focusId: '' },
   { id: 'help-support', label: 'Help & Support', tab: 'help-support', focusId: '' },
 ];
 
