@@ -1,46 +1,36 @@
-// INVICTUS — Firestore security rules TEMPLATE (Step 13, hardened Step 27).
-//
-// This file is not deployed automatically. HARI pastes it into the
-// Firebase console: Firestore Database -> Rules -> paste -> Publish.
-// See FIREBASE-SETUP.md for the simple step-by-step instructions.
-//
-// Rules in plain words:
-// - A signed-in user can read/write ONLY their own users/{uid} document,
-//   and only the small identity fields INVICTUS actually writes.
-// - Anything under users/{uid}/... (future synced records) additionally
-//   requires a verified email address.
-// - Everything else is denied. No public/shared collection exists.
+// INVICTUS — Firestore security rules TEMPLATE (Step 35 hardened).
+// Not deployed automatically. HARI pastes into Firebase console:
+// Firestore Database -> Rules -> paste -> Publish. See FIREBASE-SETUP.md.
+// - Signed-in owner only, users/{uid} profile doc, strict fields/types.
+// - Email must match the verified token email; timestamps server-set.
+// - All subcollections DENIED until a sync schema is approved (deny by
+//   default; no unbounded owner writes). Everything else denied.
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-
     function isOwner(userId) {
       return request.auth != null && request.auth.uid == userId;
     }
     function validProfileDoc() {
       let d = request.resource.data;
-      return d.keys().hasOnly(['uid', 'email', 'displayName',
-              'schemaVersion', 'localDataMigration', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['uid','email','displayName','schemaVersion',
+              'localDataMigration','createdAt','updatedAt'])
         && d.uid == request.auth.uid
         && d.email is string && d.email.size() <= 254
-        && d.displayName is string && d.displayName.size() <= 80;
+        && d.email == request.auth.token.email
+        && d.displayName is string && d.displayName.size() <= 80
+        && (!('schemaVersion' in d) || d.schemaVersion == 1)
+        && (!('localDataMigration' in d) || d.localDataMigration in ['not-started','approved','done'])
+        && d.updatedAt == request.time
+        && (!('createdAt' in d) || d.createdAt == request.time
+            || d.createdAt == resource.data.createdAt);
     }
-
     match /users/{userId} {
       allow read: if isOwner(userId);
       allow create, update: if isOwner(userId) && validProfileDoc();
       allow delete: if isOwner(userId);
-
-      // Future synced records: verified email required (Step 27).
-      match /{document=**} {
-        allow read, write: if isOwner(userId)
-          && request.auth.token.email_verified == true;
-      }
+      match /{document=**} { allow read, write: if false; }
     }
-
-    match /{document=**} {
-      allow read, write: if false;
-    }
+    match /{document=**} { allow read, write: if false; }
   }
 }

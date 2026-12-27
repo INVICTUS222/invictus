@@ -89,6 +89,8 @@ let accountMessageIsError = false;
 let accountEmailDraft = '';
 let accountNameDraft = '';
 let accountConfirmLogout = false;
+let accountConfirmDelete = false;
+let pinFailures = 0; let pinLockedUntil = 0;
 // Step 15 menu state. menuOpen shows the Main sections sheet;
 // pendingFocusId deep-links to a real section after navigation.
 let menuOpen = false;
@@ -3384,8 +3386,18 @@ function renderAccountCard() {
              <button type="button" class="btn-primary account-submit-inline" id="accountLogoutConfirmBtn" ${busy ? 'disabled' : ''}>${accountBusy === 'logout' ? 'Signing out…' : 'Yes, sign out'}</button>
            </div>
          </div>`
+      : accountConfirmDelete
+      ? `<div class="account-confirm" role="group" aria-label="Confirm account deletion">
+           <p class="muted profile-note">Delete account ${escapeHtml(accountUser.email)} forever? This deletes your Firebase login and cloud profile. Data on this device stays unless you reset it in Settings. Enter current password to confirm.</p>
+           <label class="planner-field">Current password<input class="input" id="accountDeletePasswordInput" type="password" autocomplete="current-password" placeholder="Current password" ${busy ? 'disabled' : ''} /></label>
+           <div class="chip-row">
+             <button type="button" class="btn-secondary" id="accountDeleteCancelBtn" ${busy ? 'disabled' : ''}>Cancel</button>
+             <button type="button" class="btn-primary account-submit-inline" id="accountDeleteConfirmBtn" ${busy ? 'disabled' : ''}>${accountBusy === 'delete' ? 'Deleting…' : 'Delete account forever'}</button>
+           </div></div>`
       : `<span class="chip-row"><button type="button" class="btn-secondary" id="changePasswordBtn" ${busy ? 'disabled' : ''}>Change password</button>
-         <button type="button" class="btn-secondary profile-signout" id="signOutBtn" ${busy ? 'disabled' : ''}>Sign out</button></span>`;
+         ${accountUser.emailVerified ? '' : `<button type="button" class="btn-secondary" id="resendVerificationBtn" ${busy ? 'disabled' : ''}>Resend verification email</button>`}
+         <button type="button" class="btn-secondary profile-signout" id="signOutBtn" ${busy ? 'disabled' : ''}>Sign out</button>
+         <button type="button" class="btn-secondary planner-delete" id="deleteAccountBtn" ${busy ? 'disabled' : ''}>Delete account</button></span>`;
     return `
     <section class="card profile-account" id="section-account" tabindex="-1" aria-label="Account">
       <div class="section-head">
@@ -3435,21 +3447,21 @@ function renderAccountCard() {
         ${mode === 'signup' ? `
         <label class="planner-field">Your name (optional)
           <input class="input" id="accountNameInput" maxlength="80" autocomplete="name"
-            value="${escapeHtml(accountNameDraft)}" placeholder="Your name" ${busy ? 'disabled' : ''} />
+            value="${escapeHtml(accountNameDraft)}" placeholder="Your name" ${busy || !accountConfigured ? 'disabled' : ''} />
         </label>` : ''}
         <label class="planner-field">Email
           <input class="input" id="accountEmailInput" type="email" autocomplete="email"
             inputmode="email" value="${escapeHtml(accountEmailDraft)}"
-            placeholder="name@example.com" ${busy ? 'disabled' : ''} />
+            placeholder="name@example.com" ${busy || !accountConfigured ? 'disabled' : ''} />
         </label>
         ${mode !== 'forgot' ? `
         <label class="planner-field">Password
           <span class="account-password-row">
             <input class="input" id="accountPasswordInput" type="password"
               autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}"
-              placeholder="Password" value="" ${busy ? 'disabled' : ''} />
+              placeholder="Password" value="" ${busy || !accountConfigured ? 'disabled' : ''} />
             <button type="button" class="account-show-btn" data-toggle-password="accountPasswordInput"
-              aria-label="Show password">Show</button>
+              aria-label="Show password" ${busy || !accountConfigured ? 'disabled' : ''}>Show</button>
           </span>
         </label>`
           : '<p class="muted profile-note">Enter your account email and we will ask Firebase to send a password-reset link. INVICTUS never sees or stores your password.</p>'}
@@ -3458,9 +3470,9 @@ function renderAccountCard() {
           <span class="account-password-row">
             <input class="input" id="accountConfirmInput" type="password"
               autocomplete="new-password" placeholder="Confirm password"
-              value="" ${busy ? 'disabled' : ''} />
+              value="" ${busy || !accountConfigured ? 'disabled' : ''} />
             <button type="button" class="account-show-btn" data-toggle-password="accountConfirmInput"
-              aria-label="Show confirm password">Show</button>
+              aria-label="Show confirm password" ${busy || !accountConfigured ? 'disabled' : ''}>Show</button>
           </span>
         </label>
         <p class="muted profile-note">Use at least 8 characters with one letter and one number.</p>`
@@ -3570,6 +3582,8 @@ async function handleAccountLogout() {
     await InvictusAuth.signOut();
     accountUser = null;
     accountConfirmLogout = false;
+    accountEmailDraft = ''; accountNameDraft = '';
+    appUnlocked = false; journalUnlocked = false;
     accountMode = 'login';
     setAccountMessage('Signed out. Your data stays saved on this device.');
   } catch (error) {
@@ -5593,8 +5607,9 @@ function bindEvents() {
   const unlockBtn = document.getElementById('unlockBtn');
   if (unlockBtn) unlockBtn.onclick = async () => {
     const pin = document.getElementById('lockPinInput')?.value || '';
-    if (await verifyPin(pin)) { appUnlocked = true; journalUnlocked = true; lockError = ''; }
-    else lockError = 'Wrong PIN. Try again.';
+    if (Date.now() < pinLockedUntil) lockError = 'Too many wrong PINs. Wait a few seconds.';
+    else if (await verifyPin(pin)) { appUnlocked = true; journalUnlocked = true; lockError = ''; pinFailures = 0; }
+    else { pinFailures += 1; if (pinFailures >= 5) pinLockedUntil = Date.now() + Math.min(60000, 5000 * 2 ** (pinFailures - 5)); lockError = 'Wrong PIN. Try again.'; }
     renderApp();
   };
   const lockPinInput = document.getElementById('lockPinInput');
@@ -7545,6 +7560,27 @@ function bindEvents() {
   if (accountLogoutConfirmBtn) {
     accountLogoutConfirmBtn.onclick = handleAccountLogout;
   }
+  const resendVerificationBtn = document.getElementById('resendVerificationBtn');
+  if (resendVerificationBtn) resendVerificationBtn.onclick = async () => {
+    if (accountBusy) return; accountBusy='verify'; renderApp();
+    try { const r=await InvictusAuth.resendVerification(); setAccountMessage(r.alreadyVerified?'Email already verified.':`Verification email sent to ${r.email}.`); }
+    catch(e){ setAccountMessage(InvictusAuth.errorMessage(e),true); }
+    finally{ accountBusy=''; renderApp(); }
+  };
+  const deleteAccountBtn = document.getElementById('deleteAccountBtn');
+  if (deleteAccountBtn) deleteAccountBtn.onclick = () => { accountConfirmDelete=true; accountConfirmLogout=false; setAccountMessage(''); renderApp(); };
+  const accountDeleteCancelBtn = document.getElementById('accountDeleteCancelBtn');
+  if (accountDeleteCancelBtn) accountDeleteCancelBtn.onclick = () => { accountConfirmDelete=false; renderApp(); };
+  const accountDeleteConfirmBtn = document.getElementById('accountDeleteConfirmBtn');
+  if (accountDeleteConfirmBtn) accountDeleteConfirmBtn.onclick = async () => {
+    if (accountBusy) return;
+    const password=document.getElementById('accountDeletePasswordInput')?.value||'';
+    if(!password){ setAccountMessage('Enter your current password to delete the account.',true); renderApp(); return; }
+    accountBusy='delete'; renderApp();
+    try{ await InvictusAuth.deleteAccount({password}); accountUser=null; accountConfirmDelete=false; accountMode='login'; setAccountMessage('Account deleted. Data on this device was not deleted.'); }
+    catch(e){ setAccountMessage(InvictusAuth.errorMessage(e),true); }
+    finally{ accountBusy=''; renderApp(); }
+  };
   const remindersToggleBtn = document.getElementById('remindersToggleBtn');
   if (remindersToggleBtn) {
     remindersToggleBtn.onclick = () => commit(

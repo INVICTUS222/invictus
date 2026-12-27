@@ -2024,6 +2024,17 @@ function invictusSnapshotToLegacyState(snapshot) {
   return state;
 }
 
+
+// Step 35: PIN hash never leaves/enters via backup files.
+function invictusStripAppLock(snapshot) {
+  for (const setting of snapshot.settings || []) {
+    if (setting.id === 'preferences' && setting.value) {
+      setting.value = { ...setting.value, appLock: null, journalLockEnabled: false };
+    }
+  }
+  return snapshot;
+}
+
 function invictusNormalizeImportedSnapshot(input) {
   if (!invictusIsObject(input)) {
     throw invictusConversionError(['Imported database snapshot must be an object.']);
@@ -2507,7 +2518,7 @@ function invictusInitialize(options = {}) {
 async function invictusLoadSnapshot() {
   await invictusInitialize();
   const { snapshot } = await invictusReadMetaAndSnapshot({ validate: true });
-  return snapshot;
+  return invictusStripAppLock(snapshot);
 }
 
 async function invictusMutateSnapshot(mutator, metaPatch = {}) {
@@ -2752,7 +2763,7 @@ function invictusPreviewImportData(data) {
     } else {
       format = 'legacy-state';
       const converted = invictusConvertLegacyState(data, { source: 'json-import' });
-      snapshot = converted.snapshot;
+      snapshot = invictusStripAppLock(converted.snapshot);
       warnings = converted.warnings;
     }
     // Step 27: disclose identity/security-relevant settings in preview.
@@ -3025,7 +3036,8 @@ const InvictusDB = {
   },
   async exportData() {
     await invictusInitialize();
-    const { meta, snapshot } = await invictusReadMetaAndSnapshot({ validate: true });
+    const { meta, snapshot: rawSnapshot } = await invictusReadMetaAndSnapshot({ validate: true });
+    const snapshot = invictusStripAppLock(invictusClone(rawSnapshot));
     return {
       app: 'INVICTUS',
       schemaVersion: INVICTUS_SCHEMA_VERSION,
@@ -3033,7 +3045,7 @@ const InvictusDB = {
       revision: meta?.revision || 0,
       counts: invictusSnapshotCounts(snapshot),
       checksum: await invictusChecksum(snapshot),
-      data: invictusClone(snapshot),
+      data: snapshot,
     };
   },
   previewImport(data) {

@@ -92,6 +92,7 @@ function authValidateEmail(email) {
 function authValidatePassword(password, mode) {
   const value = typeof password === 'string' ? password : '';
   if (!value) return 'Enter your password.';
+  if (value.length > 128) return 'Password is too long (128 characters maximum).';
   if (mode === 'signup') {
     if (value.length < 8) {
       return 'Use at least 8 characters for your new password.';
@@ -163,6 +164,7 @@ function authErrorMessage(error) {
       'Email/password sign-in is not switched on in Firebase yet. Enable it in Firebase Authentication settings.',
     'auth/unauthorized-domain':
       'This website domain is not authorised in Firebase yet. Add invictus222.github.io under Authentication settings.',
+    'auth/no-current-user': 'Log in first, then try again.',
     'auth/requires-recent-login':
       'For safety, log in again before doing that.',
     'permission-denied':
@@ -275,16 +277,20 @@ function createInvictusAuth(options = {}) {
           ...AUTH_OPTIONAL_CONFIG_KEYS]) {
           if (authConfigValueReady(raw[key])) config[key] = raw[key].trim();
         }
-        const existing = typeof sdk.app.getApps === 'function'
-          ? sdk.app.getApps() : [];
-        const app = existing.length
-          ? sdk.app.getApp() : sdk.app.initializeApp(config);
-        return {
-          sdk,
-          app,
-          auth: sdk.auth.getAuth(app),
-          db: sdk.firestore.getFirestore(app),
-        };
+        let app;
+        try { app = sdk.app.getApp('invictus'); }
+        catch (ignored) { app = sdk.app.initializeApp(config, 'invictus'); }
+        if (app.options?.projectId && app.options.projectId !== config.projectId) {
+          const e = new Error('Firebase app project mismatch.'); e.code='AUTH_CONFIG_MISMATCH'; throw e;
+        }
+        const auth = sdk.auth.getAuth(app);
+        // Explicit persistent session (Firebase default on web, made
+        // deliberate): survives refresh/reopen, cleared on sign-out.
+        if (typeof sdk.auth.setPersistence === 'function' &&
+            sdk.auth.browserLocalPersistence) {
+          try { await sdk.auth.setPersistence(auth, sdk.auth.browserLocalPersistence); } catch (ignored) {}
+        }
+        return { sdk, app, auth, db: sdk.firestore.getFirestore(app) };
       })();
       // A failed load (e.g. offline) must not poison later retries.
       sdkPromise.catch(() => { sdkPromise = null; });
@@ -407,7 +413,11 @@ function createInvictusAuth(options = {}) {
       throw error;
     }
     const { sdk, auth } = await ensureServices();
-    await sdk.auth.sendPasswordResetEmail(auth, check.email);
+    try { await sdk.auth.sendPasswordResetEmail(auth, check.email); }
+    catch (error) {
+      // Anti-enumeration: unknown email looks identical to success.
+      if (error?.code !== 'auth/user-not-found') throw error;
+    }
     return { email: check.email };
   }
 
@@ -419,6 +429,30 @@ function createInvictusAuth(options = {}) {
    * config it wires Firebase's onAuthStateChanged; the returned
    * unsubscribe also cancels a still-pending setup.
    */
+  async function resendVerification() {
+    const { sdk, auth } = await ensureServices();
+    const user = auth.currentUser;
+    if (!user) { const e=new Error('Log in first.'); e.code='auth/no-current-user'; throw e; }
+    if (user.emailVerified) return { alreadyVerified: true };
+    await sdk.auth.sendEmailVerification(user);
+    return { sent: true, email: authNormaliseEmail(user.email) };
+  }
+
+  // Account deletion: re-authenticate with current password, delete the
+  // owner-only Firestore profile doc, then delete the Auth user. Local
+  // IndexedDB data is NOT deleted (separate explicit reset in Settings).
+  async function deleteAccount({ password } = {}) {
+    if (!password) { const e=new Error('Enter your current password to delete the account.'); e.code='AUTH_VALIDATION'; throw e; }
+    const { sdk, auth, db } = await ensureServices();
+    const user = auth.currentUser;
+    if (!user) { const e=new Error('Log in first.'); e.code='auth/no-current-user'; throw e; }
+    const credential = sdk.auth.EmailAuthProvider.credential(user.email, password);
+    await sdk.auth.reauthenticateWithCredential(user, credential);
+    try { await sdk.firestore.deleteDoc(sdk.firestore.doc(db, 'users', user.uid)); } catch (ignored) {}
+    await sdk.auth.deleteUser(user);
+    return { deleted: true };
+  }
+
   function onAuthState(callback) {
     if (typeof callback !== 'function') return () => {};
     if (!isConfigured()) {
@@ -456,6 +490,8 @@ function createInvictusAuth(options = {}) {
     signIn,
     signOut,
     resetPassword,
+    resendVerification,
+    deleteAccount,
     onAuthState,
     currentUser,
     ensureUserDoc,

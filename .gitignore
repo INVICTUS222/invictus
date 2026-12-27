@@ -5,3 +5,6 @@ node_modules/
 .env.*
 *.pem
 *.key
+*service-account*.json
+credentials*.json
+*.p12
