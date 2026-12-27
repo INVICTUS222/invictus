@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'invictus-cache-';
-const CACHE_NAME = `${CACHE_PREFIX}v34`;
+const CACHE_NAME = `${CACHE_PREFIX}v35`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -20,6 +20,8 @@ const APP_SHELL = [
   './menu.js',
   './more.js',
   './extras.js',
+  './master.js',
+  './master-ui.js',
   './ai.js',
   './settings.js',
   // Step 13: auth.js + the placeholder firebase-config.js (all-null,

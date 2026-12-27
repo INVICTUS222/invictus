@@ -124,6 +124,13 @@ let onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine !== f
 let updateAvailable = false;
 window.addEventListener?.('online', () => { onlineNow = true; if (state) renderApp(); });
 window.addEventListener?.('offline', () => { onlineNow = false; if (state) renderApp(); });
+window.addEventListener?.('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === 'k' && state) {
+    event.preventDefault(); commandOpen = true; renderApp();
+    document.getElementById('commandInput')?.focus();
+  }
+  if (event.key === 'Escape' && commandOpen) { commandOpen = false; commandQuery=''; renderApp(); }
+});
 window.addEventListener?.('invictus-update-available', () => { updateAvailable = true; if (state) renderApp(); });
 // Step 28 subject-combination wizard draft (session-only until Save).
 let comboDraft = null;
@@ -170,7 +177,7 @@ function invictusPlatformLabel() {
 (function applyTabDeepLink() {
   try {
     const tab = new URLSearchParams(location.search).get('tab');
-    const allowed = ['home','academics','notes','progress','profile','planner','life','more','goals','exams','reports','notifications','tasks-deadlines','backup-sync','help-support','wellness','inbox','tools','search','saved','recycle-bin'];
+    const allowed = ['home','academics','notes','progress','profile','planner','life','more','goals','exams','reports','notifications','tasks-deadlines','backup-sync','help-support','wellness','inbox','tools','search','saved','recycle-bin','master'];
     const aliases = { today:'home', study:'academics', ai:'notes' };
     if (allowed.includes(tab)) activeTab = tab;
     else if (aliases[tab]) activeTab = aliases[tab];
@@ -328,6 +335,14 @@ function applyTheme() {
   // Step 21: purple accent customisation + saved language preference.
   document.body.dataset.accent = settingsNormalizeAccent(state.preferences.accent);
   document.documentElement.lang = settingsNormalizeLanguage(state.preferences.language);
+  // Step 34: Hindi/Marathi core bottom-nav labels (honest partial UI).
+  if (typeof masterT === 'function') {
+    const navLabels = { home:'today', academics:'academics', planner:'planner', life:'life', more:'more' };
+    document.querySelectorAll('.bottom-nav [data-tab] .nav-label').forEach((el) => {
+      const key = navLabels[el.closest('[data-tab]')?.dataset.tab];
+      if (key) el.textContent = masterT(state, key);
+    });
+  }
   document.getElementById('boardLabel').textContent =
     state.profile.educationSystem || state.profile.institution ||
     'Personal Life Management';
@@ -437,6 +452,7 @@ function renderHome() {
         widgets[widget.id], `data-widget="${widget.id}"`)).join('')}
     </details>
 
+    <div class="home-widgets">
     ${state.subjects.length === 0 ? `
     <div class="card home-welcome">
       <h2 class="section-title">Welcome to your INVICTUS</h2>
@@ -448,6 +464,7 @@ function renderHome() {
       </div>
     </div>` : ''}
 
+    ${widgets.focus ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('focus'):0}">` : ''}
     ${widgets.focus ? `
     <section class="home-focus-card" aria-label="Today's focus">
       <p class="home-focus-kicker">Today's focus</p>
@@ -461,14 +478,18 @@ function renderHome() {
         <button type="button" class="btn-secondary home-focus-btn" data-home-tab="life">Focus timer</button>
       </div>
     </section>` : ''}
+    ${widgets.focus ? '</div>' : ''}
 
+    ${widgets.stats ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('stats'):0}">` : ''}
     ${widgets.stats ? `
     <section class="home-stats" aria-label="Today in numbers">
       <div class="home-stat"><strong>${stats.current}</strong><span>Current</span><small>classes/events left today</small></div>
       <div class="home-stat"><strong>${stats.inProgress}</strong><span>In progress</span><small>due, overdue or starred</small></div>
       <div class="home-stat"><strong>${stats.completed}</strong><span>Completed</span><small>tasks done today</small></div>
     </section>` : ''}
+    ${widgets.stats ? '</div>' : ''}
 
+    ${widgets.next ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('next'):0}">` : ''}
     ${widgets.next ? `
     <section class="card home-next" aria-label="Next up">
       <div class="section-head">
@@ -485,7 +506,9 @@ function renderHome() {
           <span class="type-chip chip-${escapeHtml(item.type)}">${escapeHtml(plannerTypeLabel(item.type))}</span></div>`).join('')
         : '<p class="muted">No classes or events in today\'s timetable.</p>'}
     </section>` : ''}
+    ${widgets.next ? '</div>' : ''}
 
+    ${widgets.average ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('average'):0}">` : ''}
     ${widgets.average ? `
     <section class="home-hero" aria-label="Average and tomorrow">
       <div class="average-card">
@@ -506,7 +529,9 @@ function renderHome() {
           : '<p class="muted">Nothing scheduled tomorrow yet. Add a class, homework or event in Planner and it will appear here on its real date.</p>'}
       </div>
     </section>` : ''}
+    ${widgets.average ? '</div>' : ''}
 
+    ${widgets.counters ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('counters'):0}">` : ''}
     ${widgets.counters ? `
     <section class="counter-row" aria-label="Attendance and homework counters">
       <div class="counter-pill"><strong>${absentCount}</strong><span>absent</span></div>
@@ -515,7 +540,9 @@ function renderHome() {
       <div class="counter-pill"><strong>${pendingHomework.length}</strong><span>homework pending</span></div>
     </section>
     <p class="muted home-note">Late and exits are not stored, so INVICTUS does not invent those numbers. Focus today: ${focusToday.todayCount ? escapeHtml(lifeFormatDuration(focusToday.todaySeconds)) : 'no session yet'}.</p>` : ''}
+    ${widgets.counters ? '</div>' : ''}
 
+    ${(exams.length || reminders.length) && widgets.watch ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('watch'):0}">` : ''}
     ${widgets.watch && (exams.length || reminders.length) ? `
     <section class="card" aria-label="Exams and reminders">
       <div class="section-head"><h2 class="section-title">Watch out</h2>
@@ -525,9 +552,11 @@ function renderHome() {
       ${reminders.slice(0, 3).map((r) => `<div class="row-item"><div><strong>${escapeHtml(r.title)}</strong>
         <div class="muted">${escapeHtml(r.label)}</div></div></div>`).join('')}
     </section>` : ''}
+    ${(widgets.watch && (exams.length || reminders.length)) ? '</div>' : ''}
 
-    ${widgets.ai ? renderInvictusAiCard() : ''}
+    ${widgets.ai ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('ai'):0}">${renderInvictusAiCard()}</div>` : ''}
 
+    ${widgets.homework ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('homework'):0}">` : ''}
     ${widgets.homework ? `
     <section class="card" aria-label="Homework and quick add">
       <div class="section-head">
@@ -550,7 +579,9 @@ function renderHome() {
         <button type="button" class="chip-btn" data-home-tab="reports">Report / PDF</button>
       </div>
     </section>` : ''}
+    ${widgets.homework ? '</div>' : ''}
 
+    ${widgets.life ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('life'):0}">` : ''}
     ${widgets.life ? (() => {
       const activeHabits = (state.habits || []).filter((h) => !h.archived);
       const habitsDone = activeHabits.filter((h) => habitStats(h, todayKey).doneToday).length;
@@ -570,7 +601,9 @@ function renderHome() {
       </div>
       ${goalRows.map((g) => `<div class="row-item"><div><strong>${escapeHtml(g.title)}</strong><div class="muted">${escapeHtml(g.current)}/${escapeHtml(g.target)} ${escapeHtml(g.unit || '')} · ${escapeHtml(g.pct)}%</div></div></div>`).join('')}
     </section>`; })() : ''}
+    ${widgets.life ? '</div>' : ''}
 
+    ${widgets.grades ? `<div class="home-widget" style="order:${typeof masterDashboardOrder==='function'?masterDashboardOrder(state).indexOf('grades'):0}">` : ''}
     ${widgets.grades ? `
     <section class="card" aria-label="Grades">
       <div class="section-head">
@@ -586,6 +619,8 @@ function renderHome() {
           </button>`).join('')}
       </div>` : '<p class="muted">No grades yet. Add marks in Study and your real subject cards will appear here.</p>'}
     </section>` : ''}
+    ${widgets.grades ? '</div>' : ''}
+    </div>
   `;
 }
 
@@ -4185,6 +4220,9 @@ function moreSubtitle(id) {
     return n ? `${n} deleted item${n === 1 ? '' : 's'} you can restore` : 'Restore deleted items';
   }
   if (id === 'tools') return 'Calculators, countdown, converter, stopwatch';
+  if (id === 'master') return 'Routines, wishlist, vault, matrix, health';
+  if (['routines','wishlist','vault','priority-matrix','data-health','yearly-calendar','activity','archive','debt','clock','meditation','diagnostics'].includes(id))
+    return 'Open in Master Centre';
   if (id === 'search') return 'Search everything you saved';
   if (id === 'saved') {
     const n = extrasSavedItems(state).length;
@@ -5007,6 +5045,7 @@ function renderAiFeature() {
 
 
 function bindEvents() {
+  if (typeof bindMasterEvents === 'function') bindMasterEvents();
   // Step 27: Enter submits the obvious single-input add/save forms.
   const enterTargets = {
     quickHwInput: 'quickHwBtn', newSubjectInput: 'addSubjectBtn',
@@ -7953,6 +7992,7 @@ function renderApp() {
   else if (activeTab === 'search') screen = renderGlobalSearch();
   else if (activeTab === 'saved') screen = renderSaved();
   else if (activeTab === 'recycle-bin') screen = renderRecycleBin();
+  else if (activeTab === 'master') screen = renderMaster();
   else if (activeTab === 'ai-feature') screen = renderAiFeature();
   else screen = renderHome(); // Step 27: never a blank screen
   if (state.preferences.appLock && !appUnlocked) {
@@ -7961,7 +8001,7 @@ function renderApp() {
     document.getElementById('lockPinInput')?.focus();
     return;
   }
-  container.innerHTML = renderStatus() + screen + renderMenuSheet() + renderQuickAddSheet();
+  container.innerHTML = renderStatus() + screen + renderMenuSheet() + renderQuickAddSheet() + (typeof renderCommandPalette === 'function' ? renderCommandPalette() : '');
   bindEvents();
   restoreRenderFocus(container, capturedFocus);
   if (pendingFocusId) {

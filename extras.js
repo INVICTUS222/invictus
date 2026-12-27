@@ -147,6 +147,11 @@ function extrasGlobalSearch(state, query) {
   (state?.expenses || []).forEach((x) => add('Finance', x.title || x.category, x.amount ?? '', 'life'));
   extrasInboxItems(state).forEach((i) => add('Inbox', i.text, '', 'inbox'));
   extrasWellnessLogs(state).forEach((w) => add('Wellness', `Wellness ${w.date}`, w.note || '', 'wellness'));
+  // Step 34 Master Centre records are searchable too.
+  (state?.preferences?.routines || []).forEach((r) => add('Routine', r.title, r.kind || '', 'master'));
+  (state?.preferences?.wishlistItems || []).forEach((i) => add('Wishlist', i.title, i.cost ?? '', 'master'));
+  (state?.preferences?.vaultItems || []).forEach((i) => add('Vault', i.title, i.category || '', 'master'));
+  (state?.preferences?.debts || []).forEach((d) => add('Debt', d.person, d.direction || '', 'master'));
   return hits.slice(0, 60);
 }
 

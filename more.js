@@ -23,6 +23,19 @@ const MORE_ITEMS = [
   { id: 'search', label: 'Search', tab: 'search', focusId: '' },
   { id: 'saved', label: 'Saved', tab: 'saved', focusId: '' },
   { id: 'recycle-bin', label: 'Recycle Bin', tab: 'recycle-bin', focusId: '' },
+  { id: 'master', label: 'Master Centre', tab: 'master', focusId: 'section-master' },
+  { id: 'routines', label: 'Routines', tab: 'master', focusId: 'section-routines' },
+  { id: 'wishlist', label: 'Wishlist', tab: 'master', focusId: 'section-wishlist' },
+  { id: 'vault', label: 'Document Vault', tab: 'master', focusId: 'section-vault' },
+  { id: 'priority-matrix', label: 'Priority Matrix', tab: 'master', focusId: 'section-matrix' },
+  { id: 'data-health', label: 'Data Health', tab: 'master', focusId: 'section-health' },
+  { id: 'yearly-calendar', label: 'Yearly Calendar', tab: 'master', focusId: 'section-yearly' },
+  { id: 'activity', label: 'Activity History', tab: 'master', focusId: 'section-activity' },
+  { id: 'archive', label: 'Archive Centre', tab: 'master', focusId: 'section-archive' },
+  { id: 'debt', label: 'Debt Tracker', tab: 'master', focusId: 'section-debt' },
+  { id: 'clock', label: 'Alarm & World Clock', tab: 'master', focusId: 'section-clock' },
+  { id: 'meditation', label: 'Meditation', tab: 'master', focusId: 'section-meditation' },
+  { id: 'diagnostics', label: 'Diagnostics', tab: 'master', focusId: 'section-diagnostics' },
   { id: 'help-support', label: 'Help & Support', tab: 'help-support', focusId: '' },
 ];
 
@@ -167,7 +180,7 @@ const MORE_HELP_TOPICS = [
   {
     id: 'daily',
     title: 'Use INVICTUS every day',
-    body: 'Today shows your day at a glance. Academics holds subjects, marksheets, attendance and the target calculator. Planner holds calendar, tasks and timetable. Life holds habits, finance, journal and focus. More holds AI, progress, profile, notifications, tools, search, saved, recycle bin, backup, settings and this help.',
+    body: 'Today shows your day at a glance. Academics holds subjects, marksheets, attendance and the target calculator. Planner holds calendar, tasks and timetable. Life holds habits, finance, journal and focus. More holds AI, progress, profile, notifications, tools, search, saved, recycle bin, Master Centre (routines, wishlist, vault, priority matrix, data health), backup, settings and this help.',
   },
   {
     id: 'backup',

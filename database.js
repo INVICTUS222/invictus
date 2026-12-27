@@ -50,6 +50,8 @@ const DEFAULT_INVICTUS_DB = {
     appLock: null,
     journalLockEnabled: false,
     lastBackupAt: null,
+    routines: [], wishlistItems: [], vaultItems: [], debts: [], alarms: [],
+    activityHistory: [], dashboardOrder: [],
     notificationPrefs: {
       exams: true, homework: true, deadlines: true, timetable: true,
       study: true, attendance: true, ai: true, habits: true, life: true,
@@ -411,6 +413,40 @@ function invictusSanitizeAppLock(value, errors) {
   }
   return { salt: value.salt, hash: value.hash };
 }
+
+// Step 34 additive preference lists. Caps + strict fields; older
+// backups load empty. Vault stores metadata/https links only.
+function invictusSanitizeMasterList(value, field, errors, check, map, cap) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { errors.push(`preferences.${field} must be a list.`); return []; }
+  const out=[];
+  value.forEach((e,i)=>{ if(!invictusIsObject(e)||!check(e)){errors.push(`preferences.${field}[${i}] is invalid.`);return;} out.push(map(e)); });
+  return out.slice(-cap);
+}
+const invictusMasterId=(e)=>typeof e.id==='string'?e.id.slice(0,100):'';
+const invictusMasterText=(v,n)=>String(v||'').trim().slice(0,n);
+function invictusSanitizeRoutines(v,e){return invictusSanitizeMasterList(v,'routines',e,
+ x=>['morning','evening','custom'].includes(x.kind)&&invictusMasterText(x.title,120)&&(!x.time||/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time))&&(!x.doneDates||(Array.isArray(x.doneDates)&&x.doneDates.length<=365&&x.doneDates.every(d=>invictusValidDateString(d)))),
+ x=>({id:invictusMasterId(x),kind:x.kind,title:invictusMasterText(x.title,120),time:x.time||'',note:invictusMasterText(x.note,300),doneDates:[...new Set(x.doneDates||[])].sort()}),100);}
+function invictusSanitizeWishlist(v,e){return invictusSanitizeMasterList(v,'wishlistItems',e,
+ x=>invictusMasterText(x.title,160)&&Number.isFinite(Number(x.cost??0))&&Number(x.cost??0)>=0&&Number(x.cost??0)<=1e12,
+ x=>({id:invictusMasterId(x),title:invictusMasterText(x.title,160),cost:Math.round(Number(x.cost??0)*100)/100,priority:[1,2,3].includes(x.priority)?x.priority:2,note:invictusMasterText(x.note,300),bought:x.bought===true}),100);}
+function invictusSanitizeVault(v,e){return invictusSanitizeMasterList(v,'vaultItems',e,
+ x=>invictusMasterText(x.title,160)&&(!x.url||(()=>{try{const u=new URL(x.url);return u.protocol==='https:'&&!u.username&&!u.password&&x.url.length<=500;}catch{return false;}})()),
+ x=>({id:invictusMasterId(x),title:invictusMasterText(x.title,160),category:invictusMasterText(x.category,60)||'Document',location:invictusMasterText(x.location,200),url:String(x.url||'').slice(0,500),note:invictusMasterText(x.note,300),expiry:invictusValidDateString(x.expiry)?x.expiry:null}),100);}
+function invictusSanitizeDebts(v,e){return invictusSanitizeMasterList(v,'debts',e,
+ x=>invictusMasterText(x.person,120)&&['i-owe','owed-to-me'].includes(x.direction)&&Number.isFinite(Number(x.amount))&&Number(x.amount)>0&&Number.isFinite(Number(x.paid??0))&&Number(x.paid??0)>=0,
+ x=>({id:invictusMasterId(x),person:invictusMasterText(x.person,120),direction:x.direction,amount:Math.round(Number(x.amount)*100)/100,paid:Math.round(Number(x.paid??0)*100)/100,dueDate:invictusValidDateString(x.dueDate)?x.dueDate:null,note:invictusMasterText(x.note,300),settled:x.settled===true}),100);}
+function invictusSanitizeAlarms(v,e){return invictusSanitizeMasterList(v,'alarms',e,
+ x=>/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time||'')&&invictusMasterText(x.label||'Alarm',120),
+ x=>({id:invictusMasterId(x),time:x.time,label:invictusMasterText(x.label||'Alarm',120),enabled:x.enabled!==false}),50);}
+function invictusSanitizeActivity(v,e){return invictusSanitizeMasterList(v,'activityHistory',e,
+ x=>invictusMasterText(x.text,200),
+ x=>({id:invictusMasterId(x),text:invictusMasterText(x.text,200),at:typeof x.at==='string'?x.at.slice(0,40):''}),200);}
+function invictusSanitizeDashboardOrder(v,e){
+ if(v===undefined)return[]; const ids=['focus','stats','next','average','counters','watch','ai','homework','grades','life'];
+ if(!Array.isArray(v)||v.some(id=>!ids.includes(id))){e.push('preferences.dashboardOrder is invalid.');return[];}
+ return [...new Set(v)];}
 function invictusPhotoDataUrlValid(value) {
   return typeof value === 'string' && value.length <= 9500 &&
     /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
@@ -632,7 +668,7 @@ function invictusValidateSettings(snapshot, errors) {
     }
     for (const [field, cap] of [['financeAccounts',30],['financeRecurring',100],
         ['financeSavings',50],['recycleBin',100],['recentSections',8],
-        ['favouriteSections',12]]) {
+        ['favouriteSections',12],['routines',100],['wishlistItems',100],['vaultItems',100],['debts',100],['alarms',50],['activityHistory',200],['dashboardOrder',10]]) {
       if (preferences[field] !== undefined &&
           (!Array.isArray(preferences[field]) || preferences[field].length > cap)) {
         errors.push(`Preference ${field} must be at most ${cap} items.`);
@@ -1364,6 +1400,13 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     appLock: invictusSanitizeAppLock(preferencesInput.appLock, errors),
     journalLockEnabled: preferencesInput.journalLockEnabled === true,
     lastBackupAt: preferencesInput.lastBackupAt ?? null,
+    routines: invictusSanitizeRoutines(preferencesInput.routines, errors),
+    wishlistItems: invictusSanitizeWishlist(preferencesInput.wishlistItems, errors),
+    vaultItems: invictusSanitizeVault(preferencesInput.vaultItems, errors),
+    debts: invictusSanitizeDebts(preferencesInput.debts, errors),
+    alarms: invictusSanitizeAlarms(preferencesInput.alarms, errors),
+    activityHistory: invictusSanitizeActivity(preferencesInput.activityHistory, errors),
+    dashboardOrder: invictusSanitizeDashboardOrder(preferencesInput.dashboardOrder, errors),
     aiHistory: invictusSanitizeAiHistory(preferencesInput.aiHistory, errors),
     aiMemory: invictusSanitizeAiMemory(preferencesInput.aiMemory, errors),
     notificationPrefs: invictusSanitizeBoolMap(preferencesInput.notificationPrefs,
@@ -1621,6 +1664,8 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
       updatedAt: task.updatedAt || task.createdAt || now,
       completedAt: task.completedAt ?? null,
       xpAwarded: task.xpAwarded === true || task.done === true,
+      dependsOn: Array.isArray(task.dependsOn) ? [...new Set(task.dependsOn.filter((id) => typeof id === 'string' && id.length <= 100))].slice(0, 20) : [],
+      archived: task.archived === true, urgent: task.urgent === true, important: task.important === true,
     };
   }).filter(Boolean);
 
@@ -1918,6 +1963,8 @@ function invictusSnapshotToLegacyState(snapshot) {
       appLock: null,
       journalLockEnabled: false,
       lastBackupAt: null,
+      routines: [], wishlistItems: [], vaultItems: [], debts: [], alarms: [],
+      activityHistory: [], dashboardOrder: [],
       dashboardWidgets: {},
       notificationPrefs: {
         exams: true, homework: true, deadlines: true, timetable: true,
@@ -2076,6 +2123,8 @@ function invictusNormalizeImportedSnapshot(input) {
           appLock: null,
           journalLockEnabled: false,
           lastBackupAt: null,
+          routines: [], wishlistItems: [], vaultItems: [], debts: [], alarms: [],
+          activityHistory: [], dashboardOrder: [],
           onboardingCompleted: false,
           onboardingCompletedAt: null,
           ...setting.value,
@@ -2829,7 +2878,7 @@ const InvictusDB = {
       }
     }
     for (const field of ['onboardingCompleted', 'onboardingCompletedAt',
-      'accent', 'language', 'aiShare', 'aiShareConsentVersion', 'aiHistory', 'aiMemory', 'wellnessLogs', 'inboxItems', 'financeAccounts', 'financeRecurring', 'financeSavings', 'recycleBin', 'recentSections', 'favouriteSections', 'appLock', 'journalLockEnabled', 'lastBackupAt', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
+      'accent', 'language', 'aiShare', 'aiShareConsentVersion', 'aiHistory', 'aiMemory', 'wellnessLogs', 'inboxItems', 'financeAccounts', 'financeRecurring', 'financeSavings', 'recycleBin', 'recentSections', 'favouriteSections', 'appLock', 'journalLockEnabled', 'lastBackupAt', 'routines', 'wishlistItems', 'vaultItems', 'debts', 'alarms', 'activityHistory', 'dashboardOrder', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
       if (!invictusHasOwn(state.preferences || {}, field) &&
           currentSettings.preferences?.[field] !== undefined) {
         convertedSettings.preferences[field] =

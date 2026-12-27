@@ -80,6 +80,19 @@ const NAV_MORE = [
   { id: 'search', label: 'Search', caption: 'Search everything saved', tab: 'search', focusId: '', icon: 'search' },
   { id: 'saved', label: 'Saved', caption: 'Pinned and starred', tab: 'saved', focusId: '', icon: 'saved' },
   { id: 'recycle-bin', label: 'Recycle Bin', caption: 'Restore deleted items', tab: 'recycle-bin', focusId: '', icon: 'recycle-bin' },
+  { id: 'master', label: 'Master Centre', caption: 'Routines, wishlist, vault & more', tab: 'master', focusId: 'section-master', icon: 'more' },
+  { id: 'routines', label: 'Routines', caption: 'Morning & evening', tab: 'master', focusId: 'section-routines', icon: 'more' },
+  { id: 'wishlist', label: 'Wishlist', caption: 'Things you want', tab: 'master', focusId: 'section-wishlist', icon: 'more' },
+  { id: 'vault', label: 'Document Vault', caption: 'Metadata & links only', tab: 'master', focusId: 'section-vault', icon: 'more' },
+  { id: 'priority-matrix', label: 'Priority Matrix', caption: 'Do / schedule / delegate / later', tab: 'master', focusId: 'section-matrix', icon: 'more' },
+  { id: 'data-health', label: 'Data Health', caption: 'Backup, recovery, integrity', tab: 'master', focusId: 'section-health', icon: 'more' },
+  { id: 'yearly-calendar', label: 'Yearly Calendar', caption: 'Your year at a glance', tab: 'master', focusId: 'section-yearly', icon: 'more' },
+  { id: 'activity', label: 'Activity History', caption: 'What changed, when', tab: 'master', focusId: 'section-activity', icon: 'more' },
+  { id: 'archive', label: 'Archive Centre', caption: 'Archived records', tab: 'master', focusId: 'section-archive', icon: 'more' },
+  { id: 'debt', label: 'Debt Tracker', caption: 'Owe / owed to you', tab: 'master', focusId: 'section-debt', icon: 'more' },
+  { id: 'clock', label: 'Alarm & World Clock', caption: 'Alarms and time zones', tab: 'master', focusId: 'section-clock', icon: 'more' },
+  { id: 'meditation', label: 'Meditation', caption: 'Calm breathing timer', tab: 'master', focusId: 'section-meditation', icon: 'more' },
+  { id: 'diagnostics', label: 'Diagnostics', caption: 'App & data checks', tab: 'master', focusId: 'section-diagnostics', icon: 'more' },
 ];
 
 const NAV_ALL = [...NAV_PRIMARY, ...NAV_MORE];
@@ -94,7 +107,7 @@ const NAV_TAB_DEFAULT = {
   reports: 'reports', 'tasks-deadlines': 'tasks-deadlines',
   'backup-sync': 'backup-sync', 'help-support': 'help-support',
   wellness: 'wellness', inbox: 'inbox', tools: 'tools',
-  search: 'search', saved: 'saved', 'recycle-bin': 'recycle-bin',
+  search: 'search', saved: 'saved', 'recycle-bin': 'recycle-bin', master: 'master',
 };
 
 function navDefaultSectionId(tab) {
@@ -114,7 +127,7 @@ function navBottomTab(tab) {
     progress: 'more', profile: 'more', notifications: 'more',
     reports: 'more', 'backup-sync': 'more', 'help-support': 'more',
     inbox: 'more', tools: 'more', search: 'more', saved: 'more',
-    'recycle-bin': 'more',
+    'recycle-bin': 'more', master: 'more',
   }[tab] || '';
 }
 

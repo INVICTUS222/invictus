@@ -113,13 +113,12 @@ const SETTINGS_ACCENTS = [
 ];
 const SETTINGS_LANGUAGES = [
   { id: 'en', label: 'English' },
-  { id: 'hi', label: 'Hindi (preference only)' },
-  { id: 'mr', label: 'Marathi (preference only)' },
+  { id: 'hi', label: 'Hindi (core labels)' },
+  { id: 'mr', label: 'Marathi (core labels)' },
 ];
 const SETTINGS_LANGUAGE_NOTE =
-  'Language preference is saved on this device. INVICTUS screens are ' +
-  'in English until real translations are added — nothing is machine-' +
-  'translated or faked.';
+  'Hindi/Marathi translate core navigation and Master Centre labels. ' +
+  'Other screens stay English until full translations exist — nothing is faked.';
 
 function settingsNormalizeAccent(value) {
   return SETTINGS_ACCENTS.some((accent) => accent.id === value) ? value : 'violet';
@@ -145,7 +144,7 @@ const DASHBOARD_WIDGETS = [
   { id: 'grades', label: 'Grades' },
   { id: 'life', label: 'Habits, goals & expenses' },
 ];
-const INVICTUS_VERSION = 'Step 33';
+const INVICTUS_VERSION = 'Step 34';
 function dashboardWidgetsNormalize(value) {
   const out = {};
   for (const widget of DASHBOARD_WIDGETS) {
