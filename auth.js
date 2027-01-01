@@ -519,6 +519,11 @@ function createInvictusAuth(options = {}) {
   function currentUser() {
     return services ? authUserSummary(services.auth.currentUser) : null;
   }
+  async function getIdToken() {
+    if (!services?.auth.currentUser) return null;
+    try { return await services.auth.currentUser.getIdToken(); }
+    catch { return null; }
+  }
 
   return {
     configStatus,
@@ -531,6 +536,7 @@ function createInvictusAuth(options = {}) {
     deleteAccount,
     onAuthState,
     currentUser,
+    getIdToken,
     ensureUserDoc,
     validateInput: authValidateInput,
     passwordStrength: authPasswordStrength,

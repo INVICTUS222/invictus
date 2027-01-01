@@ -1,0 +1,14 @@
+name = "invictus-ai"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "invictus-e9529"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+ALLOWED_ORIGINS = "https://invictus222.github.io,http://localhost:8931,http://127.0.0.1:8931"
+DAILY_LIMIT_PER_USER = "100"
+
+# GEMINI_API_KEY is a SECRET. Add it in the Cloudflare dashboard
+# (Worker > Settings > Variables and Secrets) or:
+#   npx wrangler secret put GEMINI_API_KEY
+# Never put the key in this file, GitHub, or the app.

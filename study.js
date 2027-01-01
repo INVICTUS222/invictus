@@ -968,10 +968,10 @@ async function studyBackendRequest(state, task, payload, fetchImpl, signal) {
   const url = String(state?.preferences?.aiBackendUrl || '').trim();
   if (!url || (typeof aiBackendUrlValid === 'function' &&
       !aiBackendUrlValid(url))) {
-    return { ok: false, error: 'No secure AI backend URL is saved. Add it in Settings → Real AI backend. Local mode keeps working.' };
+    return { ok: false, error: 'AI service is not configured yet.' };
   }
   const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
-  if (!doFetch) return { ok: false, error: 'Network is not available in this browser.' };
+  if (!doFetch) return { ok: false, error: 'Please check your internet connection.' };
   const controller = typeof AbortController === 'function'
     ? new AbortController() : null;
   if (signal && controller) {
@@ -981,28 +981,36 @@ async function studyBackendRequest(state, task, payload, fetchImpl, signal) {
   const timer = controller
     ? setTimeout(() => controller.abort(), 45000) : null;
   try {
+    const token = typeof InvictusAuth !== 'undefined' &&
+      InvictusAuth.getIdToken ? await InvictusAuth.getIdToken() : null;
     const response = await doFetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ app: 'INVICTUS', version: 1, task,
         subject: payload?.subject || '', chapter: payload?.chapter || '',
         mode: payload?.mode || '', question: String(payload?.question || '').slice(0, 4000),
-        material: String(payload?.material || '').slice(0, STUDY_TEXT_MAX_CHARS) }),
+        material: String(payload?.material || '').slice(0, STUDY_TEXT_MAX_CHARS),
+        educationProfile: state?.preferences?.educationProfile || null,
+        history: Array.isArray(payload?.history) ? payload.history.slice(-10) : [],
+        file: payload?.file || null }),
       signal: controller?.signal,
     });
     if (!response.ok) {
-      return { ok: false, error: `Backend replied ${response.status}. Check the backend deployment and try again.` };
+      const data = await response.json().catch(() => null);
+      return { ok: false, error: data?.error ||
+        'AI is temporarily unavailable. Please try again.' };
     }
     const data = await response.json().catch(() => null);
     const answer = data?.answer || data?.text || '';
     if (!answer || typeof answer !== 'string') {
-      return { ok: false, error: 'Backend reply had no answer text. Expected JSON {answer: "..."}.' };
+      return { ok: false, error: 'AI is temporarily unavailable. Please try again.' };
     }
     return { ok: true, answer: answer.slice(0, 9500) };
   } catch (error) {
     return { ok: false, error: error?.name === 'AbortError'
-      ? 'Backend took too long (45s). Try again.'
-      : `Could not reach your backend: ${error?.message || 'network error'}` };
+      ? 'AI is temporarily unavailable. Please try again.'
+      : 'Please check your internet connection.' };
   } finally {
     if (timer) clearTimeout(timer);
   }
