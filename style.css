@@ -1575,3 +1575,69 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 .form-grid{display:grid;gap:.7rem;margin-top:.8rem}
 .form-grid label{display:grid;gap:.35rem;font-weight:600}
 .form-grid .input,.form-grid .select{width:100%;box-sizing:border-box;min-height:44px}
+
+/* Step 40 — premium Welcome + Signup + Login (original INVICTUS
+   split purple panel; stacked hero on phones; no external assets). */
+.welcome-tagline{margin:2px 0 8px;font-weight:800;letter-spacing:.02em;color:var(--lavender,#c4b5fd)}
+section.profile-account.account-login-shell{padding:0;overflow:hidden;border-radius:26px;background:#07030f;border:1px solid rgba(167,139,250,.35);box-shadow:0 24px 60px rgba(76,29,149,.45)}
+.account-split{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);min-height:560px}
+.account-art{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 80% 0%,rgba(217,70,239,.35),transparent 55%),linear-gradient(160deg,#2e1065,#120826 70%)}
+.account-art-svg{position:absolute;inset:0;width:100%;height:100%}
+.account-art-brand{position:absolute;top:26px;left:28px;display:flex;align-items:center;gap:10px;color:#fff;font-weight:900;letter-spacing:.14em;font-size:18px}
+.account-logo-mark{display:grid;place-items:center;width:34px;height:34px;color:#e9d5ff;filter:drop-shadow(0 0 10px rgba(217,70,239,.8))}
+.account-logo-mark svg{width:30px;height:30px}
+.account-art-tagline{position:absolute;left:28px;bottom:52px;margin:0;color:rgba(255,255,255,.88);font-weight:700}
+.account-art-dots{position:absolute;left:28px;bottom:28px;display:flex;gap:7px}
+.account-art-dots span{width:22px;height:3px;border-radius:99px;background:rgba(255,255,255,.35)}
+.account-art-dots span.is-active{background:#fff;width:34px}
+.account-panel{position:relative;padding:clamp(24px,4vw,44px);color:#f5f0ff;background:radial-gradient(90% 70% at 100% 100%,rgba(124,58,237,.45),transparent 60%),linear-gradient(165deg,#0d0618,#170b30)}
+.account-panel-top{display:flex;align-items:center;justify-content:flex-end;gap:12px;min-height:44px;color:rgba(237,233,255,.72);font-size:13px}
+.account-pill{min-height:44px;padding:9px 18px;border:0;border-radius:999px;background:#fff;color:#2e1065;font:inherit;font-weight:800;cursor:pointer;box-shadow:0 8px 24px rgba(255,255,255,.18)}
+.account-headline{margin:34px 0 8px;font-size:clamp(24px,3.4vw,32px);line-height:1.18;letter-spacing:-.02em;color:#fff}
+.account-subline{margin:0 0 28px;color:rgba(237,233,255,.78);line-height:1.55}
+.account-intro{color:rgba(237,233,255,.85);line-height:1.65;margin:0 0 22px}
+.account-welcome-actions{display:grid;gap:12px;justify-items:stretch}
+.account-welcome-signin{min-height:52px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(196,181,253,.45);color:#fff;font-weight:800;cursor:pointer;font:inherit}
+.account-login-shell .account-field{display:block;margin:0 0 20px}
+.account-field-label{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#ddd6fe;margin-bottom:2px}
+.account-field-label svg{width:16px;height:16px;color:#c084fc;flex:0 0 auto}
+.account-login-shell .account-input{width:100%;box-sizing:border-box;min-height:48px;padding:10px 4px;font-size:16px;color:#fff;background:transparent;border:0;border-bottom:1px solid rgba(255,255,255,.38);border-radius:0;outline:none}
+.account-login-shell .account-input::placeholder{color:rgba(237,233,255,.45)}
+.account-login-shell .account-input:focus{border-bottom-color:#c084fc;box-shadow:0 1px 0 #c084fc}
+.account-login-shell .account-password-row{display:flex;align-items:flex-end;gap:8px}
+.account-login-shell .account-show-btn{min-height:44px;padding:0 10px;border:0;background:transparent;color:#c4b5fd;font:inherit;font-size:13px;font-weight:800;cursor:pointer}
+.account-login-shell .account-submit{width:min(280px,100%);min-height:52px;margin:14px auto 0;display:flex;align-items:center;justify-content:center;padding:14px 22px;border:0;border-radius:12px;background:linear-gradient(140deg,#8b5cf6,#6d28d9);color:#fff;font:inherit;font-size:15px;font-weight:900;cursor:pointer;box-shadow:0 14px 34px rgba(124,58,237,.5)}
+.account-login-shell .account-submit:disabled{opacity:.6;cursor:wait}
+.account-login-shell .account-spinner{border-color:rgba(255,255,255,.35);border-top-color:#fff}
+.account-login-shell .account-forgot-link{display:block;margin:14px auto 0;min-height:44px;padding:10px;color:rgba(237,233,255,.82);font-size:13px}
+.account-note{margin:16px 0 0;text-align:center;color:rgba(237,233,255,.62);font-size:12px;line-height:1.55}
+.account-login-shell .account-blocked{margin:0 0 20px;color:#f5f0ff}
+.account-login-shell .account-blocked span{color:rgba(237,233,255,.78)}
+.account-login-shell .account-message{color:#fff}
+.account-strength{margin:-8px 0 18px;color:rgba(237,233,255,.75);font-size:12px}
+.account-strength-track{height:6px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden;margin-bottom:7px}
+.account-strength-track span{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#f472b6,#a855f7,#8b5cf6);transition:width .25s ease}
+.account-terms{display:flex;gap:11px;align-items:flex-start;min-height:44px;margin:4px 0 8px;color:rgba(237,233,255,.85);font-size:13px;line-height:1.5;cursor:pointer}
+.account-terms input{width:22px;height:22px;flex:0 0 auto;margin-top:1px;accent-color:#8b5cf6}
+.account-legal-link{border:0;background:none;padding:0;color:#c4b5fd;font:inherit;font-weight:800;text-decoration:underline;cursor:pointer;min-height:24px}
+.account-legal-backdrop{position:fixed;inset:0;z-index:80;display:grid;place-items:end center;padding:16px;padding-bottom:max(16px,env(safe-area-inset-bottom));background:rgba(3,0,10,.72);backdrop-filter:blur(8px)}
+.account-legal{width:min(640px,100%);max-height:86vh;overflow:auto;border-radius:24px;padding:22px;color:#f5f0ff;background:linear-gradient(165deg,#1b0f38,#0d0618);border:1px solid rgba(167,139,250,.45);box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.account-legal p{line-height:1.65;color:rgba(237,233,255,.88);font-size:14px}
+.account-pill:focus-visible,.account-welcome-signin:focus-visible,.account-login-shell .account-submit:focus-visible,.account-login-shell .account-show-btn:focus-visible,.account-login-shell .account-forgot-link:focus-visible,.account-legal-link:focus-visible{outline:3px solid #e9d5ff;outline-offset:3px}
+@keyframes accountPanelIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.account-panel{animation:accountPanelIn .45s ease both}
+@media (max-width:760px){
+  .account-split{grid-template-columns:minmax(0,1fr);min-height:0}
+  .account-art{min-height:188px}
+  .account-art-brand{top:20px;left:20px}
+  .account-art-tagline{left:20px;bottom:42px}
+  .account-art-dots{left:20px;bottom:20px}
+  .account-panel{padding:22px 20px max(24px,env(safe-area-inset-bottom))}
+  .account-headline{margin-top:20px;font-size:26px}
+  .account-panel-top{justify-content:space-between}
+  .account-login-shell .account-submit{width:100%}
+}
+@media (prefers-reduced-motion:reduce){
+  .account-panel{animation:none}
+  .account-strength-track span{transition:none}
+}

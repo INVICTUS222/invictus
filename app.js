@@ -80,7 +80,7 @@ let onboardingDraft = null;
 // IndexedDB/localStorage, and the password fields always render empty.
 // accountUser is only ever a real Firebase user summary (or null) —
 // with the placeholder config it stays null and nothing is faked.
-let accountMode = 'login'; // login | signup | forgot
+let accountMode = 'welcome'; // welcome | login | signup | forgot
 let accountUser = null;
 let accountConfigured = false;
 let accountBusy = '';
@@ -90,6 +90,9 @@ let accountEmailDraft = '';
 let accountNameDraft = '';
 let accountConfirmLogout = false;
 let accountConfirmDelete = false;
+let accountRememberMe = true;
+let accountTermsAccepted = false;
+let accountLegal = ''; // '' | 'terms' | 'privacy' (in-app readable text)
 let pinFailures = 0; let pinLockedUntil = 0;
 // Step 15 menu state. menuOpen shows the Main sections sheet;
 // pendingFocusId deep-links to a real section after navigation.
@@ -3227,9 +3230,9 @@ function renderOnboarding() {
 
   let body = '';
   if (onboardingStep === 0) {
-    // Step 20: first screen like HARI's photo, original INVICTUS
-    // version — premium black/purple glass, CSS 3D ribbon (no
-    // copied asset), "Think Less. Do More.", Get Started + Sign In.
+    // Step 40: premium Welcome landing (original INVICTUS branding).
+    // Create/Sign In open the real account screens in Profile;
+    // Get Started keeps the local-first setup; Skip never traps.
     body = `
       <div class="ob-hero" aria-hidden="true">
         <span class="ob-ribbon ob-ribbon-a"></span>
@@ -3240,14 +3243,20 @@ function renderOnboarding() {
         <span class="ob-glass-chip ob-chip-goals">Goals</span>
         <span class="ob-hero-badge">${escapeHtml(profileInitials(draft.name || state.profile.name))}</span>
       </div>
-      <p class="onboarding-kicker">INVICTUS · Personal Life Management</p>
-      <h2 class="ob-headline">Think Less.<br />Do More.</h2>
-      <p class="muted onboarding-text">Hey ${escapeHtml(draft.name || state.profile.name || 'HARI')} — your academics, timetable, tasks, notes and goals in one private place. Real data only, saved on this phone, works offline.</p>
-      <button type="button" class="btn-primary onboarding-cta" id="onboardingStartBtn">Get Started</button>
-      <button type="button" class="btn-secondary ob-signin" id="onboardingSignInBtn">Sign In (setup needed)</button>
-      <p class="muted ob-signin-note">${accountConfigured
-        ? 'Sign In opens your INVICTUS account in Profile.'
-        : 'Account is not connected yet — Sign In shows the honest setup state in Profile. Nothing is sent anywhere.'}</p>
+      <p class="onboarding-kicker">INVICTUS</p>
+      <p class="welcome-tagline">Your Life. Your Goals. Your Victory.</p>
+      <h2 class="ob-headline">Welcome to your<br />next chapter.</h2>
+      <p class="muted onboarding-text">Hey ${escapeHtml(draft.name || state.profile.name || 'HARI')} — INVICTUS brings your academics, timetable, tasks, notes, habits and goals into one private, premium place. Your data stays on this device first, works offline, and an account is optional.</p>
+      ${accountUser
+        ? '<button type="button" class="btn-primary onboarding-cta" id="onboardingDashboardBtn">Go to Today dashboard</button>'
+        : `<button type="button" class="btn-primary onboarding-cta" id="onboardingCreateBtn">Create Your Account</button>
+      <button type="button" class="btn-secondary ob-signin" id="onboardingSignInBtn">Sign In</button>`}
+      <button type="button" class="btn-secondary ob-signin" id="onboardingStartBtn">Get Started on this device</button>
+      <p class="muted ob-signin-note">${accountUser
+        ? `Signed in as ${escapeHtml(accountUser.email)}.`
+        : accountConfigured
+          ? 'Create Your Account and Sign In use real Firebase email/password accounts. Continuing on this device needs no account.'
+          : 'Account is not connected yet — account buttons show the honest setup state. Nothing is sent anywhere.'}</p>
       ${skipBtn}`;
   } else if (onboardingStep === 1) {
     body = `
@@ -3394,7 +3403,8 @@ function renderAccountCard() {
              <button type="button" class="btn-secondary" id="accountDeleteCancelBtn" ${busy ? 'disabled' : ''}>Cancel</button>
              <button type="button" class="btn-primary account-submit-inline" id="accountDeleteConfirmBtn" ${busy ? 'disabled' : ''}>${accountBusy === 'delete' ? 'Deleting…' : 'Delete account forever'}</button>
            </div></div>`
-      : `<span class="chip-row"><button type="button" class="btn-secondary" id="changePasswordBtn" ${busy ? 'disabled' : ''}>Change password</button>
+      : `<span class="chip-row"><button type="button" class="btn-primary account-submit-inline" id="accountDashboardBtn" ${busy ? 'disabled' : ''}>Go to Today dashboard</button>
+         <button type="button" class="btn-secondary" id="changePasswordBtn" ${busy ? 'disabled' : ''}>Change password</button>
          ${accountUser.emailVerified ? '' : `<button type="button" class="btn-secondary" id="resendVerificationBtn" ${busy ? 'disabled' : ''}>Resend verification email</button>`}
          <button type="button" class="btn-secondary profile-signout" id="signOutBtn" ${busy ? 'disabled' : ''}>Sign out</button>
          <button type="button" class="btn-secondary planner-delete" id="deleteAccountBtn" ${busy ? 'disabled' : ''}>Delete account</button></span>`;
@@ -3418,76 +3428,165 @@ function renderAccountCard() {
     </section>`;
   }
 
-  const mode = accountMode;
-  const tabs = [
-    ['login', 'Log in'], ['signup', 'Sign up'], ['forgot', 'Forgot password'],
-  ].map(([key, label]) =>
-    `<button type="button" class="account-tab${mode === key ? ' is-active' : ''}"
-       data-account-mode="${key}" aria-pressed="${mode === key}" ${busy ? 'disabled' : ''}>${label}</button>`
-  ).join('');
+  const mode = ['welcome', 'login', 'signup', 'forgot'].includes(accountMode)
+    ? accountMode : 'welcome';
   const submitLabel = busy
     ? 'Please wait…'
-    : mode === 'signup' ? 'Create account'
-    : mode === 'forgot' ? 'Send reset email' : 'Log in';
+    : mode === 'signup' ? 'Create Account'
+    : mode === 'forgot' ? 'Send reset email' : 'Sign In';
+  const headline = mode === 'signup' ? 'Create your INVICTUS account'
+    : mode === 'forgot' ? 'Reset your password'
+    : mode === 'login' ? 'Welcome back to INVICTUS'
+    : 'Welcome to your next chapter.';
+  const subline = mode === 'signup'
+    ? 'One account for your INVICTUS journey. Your records still stay on this device first.'
+    : mode === 'forgot'
+      ? 'Enter your account email and Firebase will send a secure reset link.'
+      : mode === 'login'
+        ? 'Exclusive access to your personal INVICTUS platform.'
+        : 'Your Life. Your Goals. Your Victory.';
+  const topSwitch = mode === 'login'
+    ? `<span>New here?</span><button type="button" class="account-pill" data-account-mode="signup" ${busy ? 'disabled' : ''}>Create account</button>`
+    : mode === 'signup'
+      ? `<span>Already have an account?</span><button type="button" class="account-pill" data-account-mode="login" ${busy ? 'disabled' : ''}>Sign In</button>`
+      : mode === 'forgot'
+        ? `<span>Remember it?</span><button type="button" class="account-pill" data-account-mode="login" ${busy ? 'disabled' : ''}>Sign In</button>`
+        : `<span class="type-chip chip-event">${ui.chip}</span>`;
+  const iconMail = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>';
+  const iconLock = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  const iconUser = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>';
+  const field = (label, icon, inner) => `
+        <label class="account-field"><span class="account-field-label">${icon}${label}</span>${inner}</label>`;
+  const passwordField = (id, label, autocomplete) => field(label, iconLock, `
+          <span class="account-password-row">
+            <input class="input account-input" id="${id}" type="password"
+              autocomplete="${autocomplete}" placeholder="${label}" value=""
+              ${busy || !accountConfigured ? 'disabled' : ''} />
+            <button type="button" class="account-show-btn" data-toggle-password="${id}"
+              aria-label="Show ${label.toLowerCase()}" ${busy || !accountConfigured ? 'disabled' : ''}>Show</button>
+          </span>`);
+  const legalModal = accountLegal ? `
+      <div class="account-legal-backdrop">
+        <div class="account-legal" role="dialog" aria-modal="true"
+          aria-label="${accountLegal === 'terms' ? 'INVICTUS Terms' : 'INVICTUS Privacy Policy'}">
+          <div class="section-head"><h3 class="section-title">${accountLegal === 'terms' ? 'Terms of Use' : 'Privacy Policy'}</h3>
+            <button type="button" class="btn-secondary" id="accountLegalCloseBtn">Close</button></div>
+          ${accountLegal === 'terms' ? `
+          <p>INVICTUS is HARI's personal life-management and study app. By creating an account you agree to use it lawfully and only with your own email address.</p>
+          <p>Your account is provided through Firebase Authentication. Keep your password private; INVICTUS never asks you to send it in chat, email or anywhere else.</p>
+          <p>INVICTUS is local-first: your subjects, marks, tasks, notes and other records stay on your device unless a future cloud-sync feature is separately explained and you switch it on. Signing in does not upload those records by itself.</p>
+          <p>AI Study answers generated on this device come from material you provide and are study help, not official examination results. Cloud AI, OCR and similar services are only used if a secure backend is configured and you confirm sending material.</p>
+          <p>You can sign out or delete your account from Profile at any time. Deleting the account removes the Firebase login and cloud profile document; data on this device remains until you reset or delete it yourself.</p>
+          <p>The app is provided as-is for personal use. Keep your own exported backup of important data.</p>`
+          : `
+          <p><strong>What stays on this device:</strong> your profile details, subjects, marks, attendance, timetable, tasks, notes, habits, goals, expenses, journal and study material are stored in this browser's IndexedDB on your device. They are not uploaded by signing in.</p>
+          <p><strong>What Firebase holds:</strong> your email address, display name if you provide one, email-verification status, and an owner-only profile document at users/{your-id}. Firebase Authentication handles your password; INVICTUS never sees, stores or logs it.</p>
+          <p><strong>Backups:</strong> exported backup files are under your control and never contain your password. Anyone with a backup file can read it, so store it safely.</p>
+          <p><strong>AI features:</strong> local AI generators run on this device over categories you allow. Nothing is sent to an external AI service unless a secure backend is configured and you preview and confirm what is sent.</p>
+          <p><strong>Your controls:</strong> change password by secure email link, resend verification, sign out, delete your account, export/import/reset local data from Profile and Settings.</p>
+          <p>No advertising trackers are built into INVICTUS, and your personal data is not sold.</p>`}
+        </div>
+      </div>` : '';
 
-  return `
-    <section class="card profile-account" id="section-account" tabindex="-1" aria-label="Account">
-      <div class="section-head">
-        <h2 class="section-title">${ui.heading}</h2>
-        <span class="type-chip chip-event">${ui.chip}</span>
-      </div>
+  const panelBody = mode === 'welcome' ? `
+      <p class="account-intro">INVICTUS brings your academics, planner, habits, goals and AI Study tools into one private, premium place — local-first on this device, with an optional real account.</p>
       ${ui.status === 'not-connected'
-        ? `<div class="account-blocked" role="note">
-             <strong>Firebase setup needed before accounts can work.</strong>
-             <span>This screen is ready, but no Firebase project is connected yet, so signing up or logging in is blocked for now and nothing you type is sent anywhere. INVICTUS remains fully usable local-only. Setup steps are in FIREBASE-SETUP.md — send Muse the Firebase web config only, never your password.</span>
-           </div>`
-        : '<p class="muted profile-note">Use your INVICTUS account email and password. Your data on this device stays here either way.</p>'}
-      <div class="account-tabs" role="group" aria-label="Account actions">${tabs}</div>
+        ? `<div class="account-blocked" role="note"><strong>Firebase setup needed before accounts can work.</strong>
+             <span>Nothing you type is sent anywhere and INVICTUS remains fully usable local-only.</span></div>` : ''}
+      ${message}
+      <div class="account-welcome-actions">
+        <button type="button" class="btn-primary account-submit" data-account-mode="signup" ${busy ? 'disabled' : ''}>Create Your Account</button>
+        <button type="button" class="btn-secondary account-welcome-signin" data-account-mode="login" ${busy ? 'disabled' : ''}>Sign In</button>
+        <button type="button" class="text-link account-forgot-link" id="accountContinueBtn">Continue without an account</button>
+      </div>
+      <p class="account-note">No account is required to use INVICTUS on this device. Your data stays here either way.</p>`
+    : `
+      ${ui.status === 'not-connected'
+        ? `<div class="account-blocked" role="note"><strong>Firebase setup needed before accounts can work.</strong>
+             <span>This screen is ready, but no Firebase project is connected, so nothing you type is sent anywhere. INVICTUS remains fully usable local-only.</span></div>`
+        : ''}
       <form id="accountForm" novalidate>
-        ${mode === 'signup' ? `
-        <label class="planner-field">Your name (optional)
-          <input class="input" id="accountNameInput" maxlength="80" autocomplete="name"
-            value="${escapeHtml(accountNameDraft)}" placeholder="Your name" ${busy || !accountConfigured ? 'disabled' : ''} />
-        </label>` : ''}
-        <label class="planner-field">Email
-          <input class="input" id="accountEmailInput" type="email" autocomplete="email"
+        ${mode === 'signup' ? field('Full name', iconUser, `
+          <input class="input account-input" id="accountNameInput" maxlength="80" autocomplete="name"
+            value="${escapeHtml(accountNameDraft)}" placeholder="Your full name" ${busy || !accountConfigured ? 'disabled' : ''} />`) : ''}
+        ${field('Email', iconMail, `
+          <input class="input account-input" id="accountEmailInput" type="email" autocomplete="email"
             inputmode="email" value="${escapeHtml(accountEmailDraft)}"
-            placeholder="name@example.com" ${busy || !accountConfigured ? 'disabled' : ''} />
-        </label>
-        ${mode !== 'forgot' ? `
-        <label class="planner-field">Password
-          <span class="account-password-row">
-            <input class="input" id="accountPasswordInput" type="password"
-              autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}"
-              placeholder="Password" value="" ${busy || !accountConfigured ? 'disabled' : ''} />
-            <button type="button" class="account-show-btn" data-toggle-password="accountPasswordInput"
-              aria-label="Show password" ${busy || !accountConfigured ? 'disabled' : ''}>Show</button>
-          </span>
-        </label>`
-          : '<p class="muted profile-note">Enter your account email and we will ask Firebase to send a password-reset link. INVICTUS never sees or stores your password.</p>'}
+            placeholder="name@example.com" ${busy || !accountConfigured ? 'disabled' : ''} />`)}
+        ${mode !== 'forgot' ? passwordField('accountPasswordInput', 'Password',
+          mode === 'signup' ? 'new-password' : 'current-password')
+          : '<p class="account-note">INVICTUS never sees or stores your password. If an account exists for that email, a reset link is sent.</p>'}
         ${mode === 'signup' ? `
-        <label class="planner-field">Confirm password
-          <span class="account-password-row">
-            <input class="input" id="accountConfirmInput" type="password"
-              autocomplete="new-password" placeholder="Confirm password"
-              value="" ${busy || !accountConfigured ? 'disabled' : ''} />
-            <button type="button" class="account-show-btn" data-toggle-password="accountConfirmInput"
-              aria-label="Show confirm password" ${busy || !accountConfigured ? 'disabled' : ''}>Show</button>
-          </span>
-        </label>
-        <p class="muted profile-note">Use at least 8 characters with one letter and one number.</p>`
-          : ''}
+        <div class="account-strength" aria-live="polite">
+          <div class="account-strength-track"><span id="accountStrengthBar"></span></div>
+          <span id="accountStrengthLabel">Password strength: enter a password (8+ characters, letter + number).</span>
+        </div>
+        ${passwordField('accountConfirmInput', 'Confirm password', 'new-password')}
+        <label class="account-terms">
+          <input type="checkbox" id="accountTermsInput" ${accountTermsAccepted ? 'checked' : ''}
+            ${busy || !accountConfigured ? 'disabled' : ''} />
+          <span>I accept the <button type="button" class="account-legal-link" data-account-legal="terms">Terms</button>
+          and <button type="button" class="account-legal-link" data-account-legal="privacy">Privacy Policy</button>.</span>
+        </label>` : ''}
+        ${mode === 'login' ? `
+        <label class="account-terms">
+          <input type="checkbox" id="accountRememberInput" ${accountRememberMe ? 'checked' : ''}
+            ${busy || !accountConfigured ? 'disabled' : ''} />
+          <span>Remember me on this device</span>
+        </label>` : ''}
         ${message}
         <button type="submit" class="btn-primary account-submit" id="accountSubmitBtn" ${busy ? 'disabled' : ''}>
           ${busy ? '<span class="account-spinner" aria-hidden="true"></span>' : ''}${submitLabel}${ui.status === 'not-connected' && !busy ? ' (setup needed)' : ''}
         </button>
       </form>
       ${mode === 'login'
-        ? '<button type="button" class="text-link account-forgot-link" data-account-mode="forgot">Forgot your password?</button>'
+        ? '<button type="button" class="text-link account-forgot-link" data-account-mode="forgot">Forgot password?</button>'
         : mode === 'forgot'
-          ? '<button type="button" class="text-link account-forgot-link" data-account-mode="login">Back to log in</button>'
-          : '<button type="button" class="text-link account-forgot-link" data-account-mode="login">Already have an account? Log in</button>'}
-      <p class="muted profile-note">Your password is never saved on this device, in backups, or in logs. It goes only to Firebase Authentication when accounts are connected.</p>
+          ? '<button type="button" class="text-link account-forgot-link" data-account-mode="login">Back to Sign In</button>'
+          : '<button type="button" class="text-link account-forgot-link" data-account-mode="login">Already have an account? Sign In</button>'}
+      <button type="button" class="text-link account-forgot-link" data-account-mode="welcome">Back to Welcome</button>
+      <p class="account-note">Your password is never saved on this device, in backups, or in logs. It goes only to Firebase Authentication.</p>`;
+
+  return `
+    <section class="card profile-account account-login-shell" id="section-account" tabindex="-1" aria-label="Account">
+      <div class="account-split">
+        <div class="account-art" aria-hidden="true">
+          <svg class="account-art-svg" viewBox="0 0 400 560" preserveAspectRatio="xMidYMid slice" focusable="false">
+            <defs>
+              <linearGradient id="acctGradA" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#e9d5ff"/><stop offset=".45" stop-color="#a855f7"/><stop offset="1" stop-color="#4c1d95"/>
+              </linearGradient>
+              <linearGradient id="acctGradB" x1="1" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#f0abfc"/><stop offset=".5" stop-color="#7c3aed"/><stop offset="1" stop-color="#1e0a3c"/>
+              </linearGradient>
+              <radialGradient id="acctGlow" cx=".5" cy=".5" r=".5">
+                <stop offset="0" stop-color="#d946ef" stop-opacity=".55"/><stop offset="1" stop-color="#d946ef" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <rect width="400" height="560" fill="#160a2e"/>
+            <circle cx="310" cy="110" r="190" fill="url(#acctGlow)"/>
+            <ellipse cx="330" cy="70" rx="150" ry="95" fill="none" stroke="url(#acctGradA)" stroke-width="46" opacity=".85" transform="rotate(-24 330 70)"/>
+            <ellipse cx="70" cy="330" rx="185" ry="105" fill="none" stroke="url(#acctGradB)" stroke-width="52" opacity=".9" transform="rotate(-18 70 330)"/>
+            <ellipse cx="250" cy="500" rx="170" ry="90" fill="none" stroke="url(#acctGradA)" stroke-width="34" opacity=".55" transform="rotate(14 250 500)"/>
+            <polygon points="40,150 210,90 260,190 90,250" fill="#7c3aed" opacity=".28"/>
+            <polygon points="180,250 360,200 400,330 230,390" fill="#a855f7" opacity=".20"/>
+            <path d="M-20 430 C110 360 240 470 420 390" fill="none" stroke="#e9d5ff" stroke-width="3" opacity=".5"/>
+          </svg>
+          <div class="account-art-brand">
+            <span class="account-logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 22 12 12 22 2 12Z"/><path d="M12 7 17 12 12 17 7 12Z"/></svg></span>
+            <span>INVICTUS</span>
+          </div>
+          <p class="account-art-tagline">Think Less. Do More.</p>
+          <div class="account-art-dots"><span class="is-active"></span><span></span><span></span></div>
+        </div>
+        <div class="account-panel">
+          <div class="account-panel-top">${topSwitch}</div>
+          <h2 class="account-headline">${headline}</h2>
+          <p class="account-subline">${subline}</p>
+          ${panelBody}
+        </div>
+      </div>
+      ${legalModal}
     </section>`;
 }
 
@@ -3503,6 +3602,10 @@ function captureAccountDrafts() {
   if (email) accountEmailDraft = email.value;
   const name = document.getElementById('accountNameInput');
   if (name) accountNameDraft = name.value;
+  const terms = document.getElementById('accountTermsInput');
+  if (terms) accountTermsAccepted = terms.checked;
+  const remember = document.getElementById('accountRememberInput');
+  if (remember) accountRememberMe = remember.checked;
 }
 
 async function handleAccountSubmit(event) {
@@ -3522,6 +3625,7 @@ async function handleAccountSubmit(event) {
     email: accountEmailDraft,
     password,
     confirmPassword,
+    termsAccepted: accountTermsAccepted,
   });
   if (!check.ok) {
     setAccountMessage(check.errors.join(' '), true);
@@ -3541,6 +3645,7 @@ async function handleAccountSubmit(event) {
     if (mode === 'signup') {
       const result = await InvictusAuth.signUp({
         name: accountNameDraft, email: check.email, password, confirmPassword,
+        termsAccepted: accountTermsAccepted,
       });
       accountUser = result.user;
       setAccountMessage(result.warning ||
@@ -3558,12 +3663,19 @@ async function handleAccountSubmit(event) {
       );
     } else {
       const result = await InvictusAuth.signIn({
-        email: check.email, password,
+        email: check.email, password, rememberMe: accountRememberMe,
       });
       accountUser = result.user;
       setAccountMessage(result.warning ||
         `Welcome back — signed in as ${result.user.email}.`,
         Boolean(result.warning));
+    }
+    if (mode === 'signup' || mode === 'login') {
+      // Authenticated users land on the Today dashboard.
+      setAppStatus(accountMessage, accountMessageIsError);
+      activeTab = 'home';
+      activeSectionId = 'today';
+      window.scrollTo?.(0, 0);
     }
   } catch (error) {
     setAccountMessage(InvictusAuth.errorMessage(error), true);
@@ -3584,7 +3696,11 @@ async function handleAccountLogout() {
     accountConfirmLogout = false;
     accountEmailDraft = ''; accountNameDraft = '';
     appUnlocked = false; journalUnlocked = false;
-    accountMode = 'login';
+    accountMode = 'welcome';
+    accountTermsAccepted = false;
+    activeTab = 'profile';
+    activeSectionId = 'profile';
+    pendingFocusId = 'section-account';
     setAccountMessage('Signed out. Your data stays saved on this device.');
   } catch (error) {
     setAccountMessage(InvictusAuth.errorMessage(error), true);
@@ -7444,20 +7560,36 @@ function bindEvents() {
   if (onboardingStartBtn) {
     onboardingStartBtn.onclick = () => { onboardingStep = 1; renderApp(); };
   }
-  const onboardingSignInBtn = document.getElementById('onboardingSignInBtn');
-  if (onboardingSignInBtn) {
-    onboardingSignInBtn.onclick = () => {
-      // Real account screen in Profile (honest not-connected state
-      // until HARI's Firebase config exists). Onboarding flag is
-      // not faked as completed.
+  const openAccountEntry = (mode) => {
+    if (accountUser) {
+      // Authenticated users opening account entry go to Today.
       onboardingOpen = false;
       onboardingDraft = null;
-      accountMode = 'login';
-      activeTab = 'profile';
-      activeSectionId = 'profile';
-      pendingFocusId = 'section-account';
+      activeTab = 'home';
+      activeSectionId = 'today';
       renderApp();
-    };
+      return;
+    }
+    onboardingOpen = false;
+    onboardingDraft = null;
+    accountMode = mode;
+    activeTab = 'profile';
+    activeSectionId = 'profile';
+    pendingFocusId = 'section-account';
+    renderApp();
+  };
+  const onboardingCreateBtn = document.getElementById('onboardingCreateBtn');
+  if (onboardingCreateBtn) {
+    onboardingCreateBtn.onclick = () => openAccountEntry('signup');
+  }
+  const onboardingDashboardBtn =
+    document.getElementById('onboardingDashboardBtn');
+  if (onboardingDashboardBtn) {
+    onboardingDashboardBtn.onclick = () => openAccountEntry('login');
+  }
+  const onboardingSignInBtn = document.getElementById('onboardingSignInBtn');
+  if (onboardingSignInBtn) {
+    onboardingSignInBtn.onclick = () => openAccountEntry('login');
   }
   const onboardingNextBtn = document.getElementById('onboardingNextBtn');
   if (onboardingNextBtn) {
@@ -7528,6 +7660,59 @@ function bindEvents() {
   });
   const accountForm = document.getElementById('accountForm');
   if (accountForm) accountForm.onsubmit = handleAccountSubmit;
+  const accountContinueBtn = document.getElementById('accountContinueBtn');
+  if (accountContinueBtn) {
+    accountContinueBtn.onclick = () => {
+      activeTab = 'home';
+      activeSectionId = 'today';
+      window.scrollTo?.(0, 0);
+      renderApp();
+    };
+  }
+  const accountDashboardBtn = document.getElementById('accountDashboardBtn');
+  if (accountDashboardBtn) {
+    accountDashboardBtn.onclick = () => {
+      activeTab = 'home';
+      activeSectionId = 'today';
+      window.scrollTo?.(0, 0);
+      renderApp();
+    };
+  }
+  document.querySelectorAll('[data-account-legal]').forEach((btn) => {
+    btn.onclick = () => {
+      captureAccountDrafts();
+      accountLegal = btn.dataset.accountLegal;
+      pendingFocusId = 'accountLegalCloseBtn';
+      renderApp();
+    };
+  });
+  const accountLegalCloseBtn =
+    document.getElementById('accountLegalCloseBtn');
+  if (accountLegalCloseBtn) {
+    accountLegalCloseBtn.onclick = () => {
+      accountLegal = '';
+      pendingFocusId = 'section-account';
+      renderApp();
+    };
+  }
+  const accountPasswordInput =
+    document.getElementById('accountPasswordInput');
+  const accountStrengthBar = document.getElementById('accountStrengthBar');
+  if (accountPasswordInput && accountStrengthBar) {
+    accountPasswordInput.oninput = () => {
+      // Score only; the password value is never stored anywhere.
+      const strength = InvictusAuth.passwordStrength(
+        accountPasswordInput.value);
+      accountStrengthBar.style.width = `${strength.percent}%`;
+      accountStrengthBar.dataset.score = String(strength.score);
+      const label = document.getElementById('accountStrengthLabel');
+      if (label) {
+        label.textContent = accountPasswordInput.value
+          ? `Password strength: ${strength.label}. Use 8+ characters with a letter and a number.`
+          : 'Password strength: enter a password (8+ characters, letter + number).';
+      }
+    };
+  }
   const changePasswordBtn = document.getElementById('changePasswordBtn');
   if (changePasswordBtn) {
     changePasswordBtn.onclick = async () => {
@@ -7583,7 +7768,7 @@ function bindEvents() {
     const password=document.getElementById('accountDeletePasswordInput')?.value||'';
     if(!password){ setAccountMessage('Enter your current password to delete the account.',true); renderApp(); return; }
     accountBusy='delete'; renderApp();
-    try{ await InvictusAuth.deleteAccount({password}); accountUser=null; accountConfirmDelete=false; accountMode='login'; setAccountMessage('Account deleted. Data on this device was not deleted.'); }
+    try{ await InvictusAuth.deleteAccount({password}); accountUser=null; accountConfirmDelete=false; accountMode='welcome'; setAccountMessage('Account deleted. Data on this device was not deleted.'); }
     catch(e){ setAccountMessage(InvictusAuth.errorMessage(e),true); }
     finally{ accountBusy=''; renderApp(); }
   };

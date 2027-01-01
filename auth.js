@@ -1,16 +1,14 @@
 /*
- * Step 13 — Accounts UI support + Firebase-ready integration.
+ * Step 13/35/36/40 — Accounts + Firebase integration.
  *
- * Honest status: NO Firebase project is connected yet. The config in
- * firebase-config.js is an all-null placeholder (REPLACE_WITH_HARI_CONFIG),
- * so today every function here reports "not connected", the Firebase SDK
- * is never downloaded, no account or session is created, and INVICTUS
- * stays fully usable local-only with its IndexedDB data untouched.
- *
- * When HARI adds a real config (see FIREBASE-SETUP.md), this same code
- * dynamically loads the Firebase JS SDK 11.6.0 (modular build from the
- * official gstatic CDN) and provides sign-up / login / logout /
- * forgot-password plus an owner-only Firestore document at users/{uid}.
+ * HARI's Firebase project invictus-e9529 is connected via the public
+ * web config in firebase-config.js (public config only, no secret).
+ * This code dynamically loads the Firebase JS SDK 11.6.0 (modular
+ * build from the official gstatic CDN) and provides sign-up / login /
+ * logout / forgot-password / email verification / account deletion
+ * plus an owner-only Firestore document at users/{uid}. If the config
+ * were ever removed, every function reports "not connected", nothing
+ * is sent, and INVICTUS stays fully usable local-only.
  *
  * Password safety rules encoded here:
  * - Passwords are only ever passed straight to Firebase Auth in memory.
@@ -104,6 +102,29 @@ function authValidatePassword(password, mode) {
   return '';
 }
 
+// Real password-strength scoring for the sign-up meter. Scores
+// length and character variety only; the password is never stored,
+// returned in validation results, or logged.
+function authPasswordStrength(password) {
+  const value = typeof password === 'string' ? password : '';
+  const checks = {
+    length8: value.length >= 8,
+    length12: value.length >= 12,
+    letter: /[A-Za-z]/.test(value),
+    number: /[0-9]/.test(value),
+    mixedCase: /[a-z]/.test(value) && /[A-Z]/.test(value),
+    symbol: /[^A-Za-z0-9]/.test(value),
+  };
+  let score = 0;
+  if (checks.length8) score += 1;
+  if (checks.length12) score += 1;
+  if (checks.letter && checks.number) score += 1;
+  if (checks.mixedCase || checks.symbol) score += 1;
+  if (!value) score = 0;
+  const labels = ['Enter a password', 'Weak', 'Fair', 'Good', 'Strong'];
+  return { score, label: labels[score], percent: score * 25, checks };
+}
+
 // Validate one account form. mode: 'login' | 'signup' | 'forgot'.
 // Returns { ok, errors, email } — note there is NO password in the
 // result, by design, so it can never be saved by accident.
@@ -128,8 +149,13 @@ function authValidateInput(input) {
     else if (confirm !== source.password) {
       errors.push('The two passwords do not match. Type them again.');
     }
-    if (typeof source.name === 'string' && source.name.trim().length > 80) {
+    const name = typeof source.name === 'string' ? source.name.trim() : '';
+    if (!name) errors.push('Enter your full name.');
+    else if (name.length > 80) {
       errors.push('Your name must be 80 characters or fewer.');
+    }
+    if (source.termsAccepted !== true) {
+      errors.push('Please accept the Terms and Privacy Policy to create your account.');
     }
   }
   return { ok: errors.length === 0, errors, email, mode };
@@ -284,12 +310,9 @@ function createInvictusAuth(options = {}) {
           const e = new Error('Firebase app project mismatch.'); e.code='AUTH_CONFIG_MISMATCH'; throw e;
         }
         const auth = sdk.auth.getAuth(app);
-        // Explicit persistent session (Firebase default on web, made
-        // deliberate): survives refresh/reopen, cleared on sign-out.
-        if (typeof sdk.auth.setPersistence === 'function' &&
-            sdk.auth.browserLocalPersistence) {
-          try { await sdk.auth.setPersistence(auth, sdk.auth.browserLocalPersistence); } catch (ignored) {}
-        }
+        // Persistence is deliberately NOT forced here: Step 40
+        // Remember-me chooses LOCAL vs SESSION at sign-in time, and
+        // forcing LOCAL on init could upgrade a session-only login.
         return { sdk, app, auth, db: sdk.firestore.getFirestore(app) };
       })();
       // A failed load (e.g. offline) must not poison later retries.
@@ -349,9 +372,9 @@ function createInvictusAuth(options = {}) {
     }
   }
 
-  async function signUp({ name, email, password, confirmPassword } = {}) {
+  async function signUp({ name, email, password, confirmPassword, termsAccepted } = {}) {
     const check = authValidateInput({
-      mode: 'signup', name, email, password, confirmPassword,
+      mode: 'signup', name, email, password, confirmPassword, termsAccepted,
     });
     if (!check.ok) {
       const error = new Error(check.errors.join(' '));
@@ -360,6 +383,10 @@ function createInvictusAuth(options = {}) {
       throw error;
     }
     const { sdk, auth } = await ensureServices();
+    if (typeof sdk.auth.setPersistence === 'function' &&
+        sdk.auth.browserLocalPersistence) {
+      await sdk.auth.setPersistence(auth, sdk.auth.browserLocalPersistence);
+    }
     const credential = await sdk.auth.createUserWithEmailAndPassword(
       auth, check.email, password
     );
@@ -383,7 +410,7 @@ function createInvictusAuth(options = {}) {
     return { ...result, verificationSent };
   }
 
-  async function signIn({ email, password } = {}) {
+  async function signIn({ email, password, rememberMe = true } = {}) {
     const check = authValidateInput({ mode: 'login', email, password });
     if (!check.ok) {
       const error = new Error(check.errors.join(' '));
@@ -392,6 +419,16 @@ function createInvictusAuth(options = {}) {
       throw error;
     }
     const { sdk, auth } = await ensureServices();
+    // Remember me: LOCAL survives browser restart; SESSION ends when
+    // the tab/browser session ends. Applied BEFORE sign-in, as
+    // Firebase requires. A persistence failure is surfaced honestly
+    // instead of silently signing in with the wrong lifetime.
+    const persistence = rememberMe
+      ? sdk.auth.browserLocalPersistence
+      : sdk.auth.browserSessionPersistence;
+    if (typeof sdk.auth.setPersistence === 'function' && persistence) {
+      await sdk.auth.setPersistence(auth, persistence);
+    }
     const credential = await sdk.auth.signInWithEmailAndPassword(
       auth, check.email, password
     );
@@ -496,6 +533,7 @@ function createInvictusAuth(options = {}) {
     currentUser,
     ensureUserDoc,
     validateInput: authValidateInput,
+    passwordStrength: authPasswordStrength,
     errorMessage: authErrorMessage,
     uiState: authUiState,
     userDocPath: authUserDocPath,

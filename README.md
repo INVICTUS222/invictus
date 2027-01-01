@@ -15,7 +15,10 @@ budget and profile, in a premium dark purple/black design.
   authorised domain `invictus222.github.io`, Firestore asia-south1
   production mode, owner-only rules published) and its public web
   config is in `firebase-config.js`. Live signup/login still needs a
-  real phone test after publishing. See `FIREBASE-SETUP.md` and
+  real phone test after publishing. Step 40 (local) adds the premium
+  Welcome/Signup/Login experience: split purple panel, password
+  strength, Terms/Privacy, Remember-me persistence. See
+  `FIREBASE-SETUP.md` and
   `firestore.rules`. Signing in never moves local data to the cloud
   by itself.
 - Installable PWA (manifest + service worker) with offline app shell.
@@ -27,7 +30,7 @@ budget and profile, in a premium dark purple/black design.
 Open `index.html` through any static file server, or use the GitHub Pages
 site, then Add to Home Screen on iPhone.
 
-## AI Study System (Steps 37-40, local/unpublished)
+## AI Study System (Steps 37-39)
 
 More → **AI Study System** adds, without removing anything:
 AI Study Assistant (local material answers + secure-backend
