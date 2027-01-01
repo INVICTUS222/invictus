@@ -1650,3 +1650,25 @@ section.profile-account.account-login-shell{padding:0;overflow:hidden;border-rad
 .subject-picker-row:hover,.subject-picker-row:focus-visible{background:rgba(139,92,246,.22);outline:2px solid rgba(167,139,250,.7)}
 .subject-picker-row small{opacity:.72;font-size:.78rem}
 @media (prefers-reduced-motion:reduce){.subject-picker-results{scroll-behavior:auto}}
+
+/* Step 42 Global Education */
+.edu-hero{background:linear-gradient(160deg,rgba(124,58,237,.22),rgba(10,6,24,.6));}
+.edu-progress{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:12px 0;}
+.edu-progress button{min-height:44px;border-radius:999px;padding:8px 12px;background:rgba(255,255,255,.06);color:inherit;border:1px solid rgba(167,139,250,.35);}
+.edu-progress li.active button{background:#7c3aed;color:#fff;}
+.edu-progress li.done button{border-color:#a78bfa;}
+.edu-message{background:rgba(124,58,237,.18);border:1px solid rgba(167,139,250,.5);border-radius:12px;padding:10px 12px;}
+.edu-board-list,.edu-subject-list{display:grid;gap:8px;margin:10px 0;max-height:420px;overflow:auto;}
+.edu-board-row,.edu-subject-row{display:flex;justify-content:space-between;gap:10px;align-items:center;text-align:left;min-height:44px;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.05);color:inherit;border:1px solid rgba(167,139,250,.25);width:100%;}
+.edu-board-row small,.edu-subject-row small{display:block;opacity:.75;}
+.edu-board-row.selected,.edu-subject-row.selected{border-color:#a78bfa;background:rgba(124,58,237,.25);}
+.edu-subject-row:disabled{opacity:.45;}
+.edu-counter{font-size:1.15rem;}
+.edu-confirm-row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid rgba(167,139,250,.18);}
+.edu-confirm-row small{display:block;opacity:.75;}
+.edu-confirm-row .btn-secondary{min-height:44px;}
+.edu-nav{margin-top:14px;}
+.edu-book{padding:10px 0;border-bottom:1px solid rgba(167,139,250,.18);}
+.edu-status-verified{background:rgba(34,197,94,.25);}
+.edu-status-awaiting-verification{background:rgba(245,158,11,.25);}
+@media (prefers-reduced-motion:reduce){.edu-progress button{transition:none;}}

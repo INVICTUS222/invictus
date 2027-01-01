@@ -911,6 +911,21 @@ function studyContext(state) {
     revisionPerDay: Number(saved.revisionPerDay) || 20,
     subjects: (state?.subjects || []).filter((s) => !s.archived)
       .map((s) => s.name),
+    // Step 42: curriculum context from the education profile.
+    education: state?.preferences?.educationProfile ? {
+      country: state.preferences.educationProfile.countryName,
+      region: state.preferences.educationProfile.region,
+      board: state.preferences.educationProfile.boardName,
+      boardStatus: state.preferences.educationProfile.boardStatus,
+      grade: state.preferences.educationProfile.grade,
+      stream: state.preferences.educationProfile.stream,
+      medium: state.preferences.educationProfile.medium,
+      subjects: (state.preferences.educationProfile.subjects || [])
+        .map((s) => s.name),
+      curriculumNote: state.preferences.educationProfile.boardStatus === 'verified'
+        ? 'Board data verified.'
+        : 'Reliable board syllabus information is not yet verified in INVICTUS; do not guess board-specific rules.',
+    } : null,
     completedChapters: (state?.subjects || []).reduce((sum, s) =>
       sum + (s.chapters || []).filter((c) => c.done).length, 0),
   };

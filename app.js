@@ -182,7 +182,7 @@ function invictusPlatformLabel() {
 (function applyTabDeepLink() {
   try {
     const tab = new URLSearchParams(location.search).get('tab');
-    const allowed = ['home','academics','notes','progress','profile','planner','life','more','goals','exams','reports','notifications','tasks-deadlines','backup-sync','help-support','wellness','inbox','tools','search','saved','recycle-bin','master','ai-study'];
+    const allowed = ['home','academics','notes','progress','profile','planner','life','more','goals','exams','reports','notifications','tasks-deadlines','backup-sync','help-support','wellness','inbox','tools','search','saved','recycle-bin','master','ai-study','global-edu'];
     const aliases = { today:'home', study:'academics', ai:'notes' };
     if (allowed.includes(tab)) activeTab = tab;
     else if (aliases[tab]) activeTab = aliases[tab];
@@ -4409,6 +4409,7 @@ function moreSubtitle(id) {
   }
   if (id === 'invictus-ai') return 'Assistant, tutor and notes — local, private';
   if (id === 'ai-study') return 'Notes, flashcards, quiz, tutor, simulations';
+  if (id === 'global-edu') { const p = eduProfile(state); return p ? `${p.countryName} · ${p.boardAbbreviation || p.boardName} · ${p.subjects.length}/6 subjects` : 'Country, board, class and your 6 subjects'; }
   if (id === 'progress') return 'Analytics from your real records';
   if (id === 'profile') return 'You, account and settings';
   if (id === 'recycle-bin') {
@@ -5248,6 +5249,7 @@ function bindEvents() {
   bindSubjectPickers();
   if (typeof bindMasterEvents === 'function') bindMasterEvents();
   if (typeof bindStudyEvents === 'function') bindStudyEvents();
+  if (typeof bindGlobalEduEvents === 'function') bindGlobalEduEvents();
   // Step 27: Enter submits the obvious single-input add/save forms.
   const enterTargets = {
     quickHwInput: 'quickHwBtn', newSubjectInput: 'addSubjectBtn',
@@ -8305,6 +8307,7 @@ function renderApp() {
   else if (activeTab === 'master') screen = renderMaster();
   else if (activeTab === 'ai-feature') screen = renderAiFeature();
   else if (activeTab === 'ai-study') screen = renderAiStudy();
+  else if (activeTab === 'global-edu') screen = renderGlobalEdu();
   else screen = renderHome(); // Step 27: never a blank screen
   if (state.preferences.appLock && !appUnlocked) {
     container.innerHTML = renderStatus() + renderLockScreen();

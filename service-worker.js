@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'invictus-cache-';
-const CACHE_NAME = `${CACHE_PREFIX}v42`;
+const CACHE_NAME = `${CACHE_PREFIX}v43`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -11,6 +11,9 @@ const APP_SHELL = [
   './attendance.js',
   './marks.js',
   './subjects.js',
+  './global-edu-data.js',
+  './global-edu.js',
+  './global-edu-ui.js',
   './planner.js',
   './notes.js',
   './chat.js',

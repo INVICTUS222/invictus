@@ -57,6 +57,9 @@ const DEFAULT_INVICTUS_DB = {
       study: true, attendance: true, ai: true, habits: true, life: true,
     },
     dashboardWidgets: {},
+    // Step 42 global education profile + board requests (additive).
+    educationProfile: null,
+    boardRequests: [],
   },
   streakDays: 0,
   completedPomodoros: 0,
@@ -693,6 +696,26 @@ function invictusValidateSettings(snapshot, errors) {
     if (preferences.aiShareConsentVersion !== undefined &&
         preferences.aiShareConsentVersion !== 1) {
       errors.push('Preference aiShareConsentVersion is invalid.');
+    }
+    // Step 42: education profile (max 6 subjects enforced on save).
+    if (preferences.educationProfile !== undefined &&
+        preferences.educationProfile !== null) {
+      const ep = preferences.educationProfile;
+      if (!invictusIsObject(ep) ||
+          ['countryCode','countryName','region','city','boardId','boardName','boardAbbreviation','boardStatus','level','grade','academicYear','stream','curriculum','medium','qualification']
+            .some((f) => ep[f] !== undefined &&
+              (typeof ep[f] !== 'string' || ep[f].length > 300)) ||
+          !Array.isArray(ep.subjects) || ep.subjects.length > 6 ||
+          ep.subjects.some((s) => !invictusIsObject(s) ||
+            typeof s.name !== 'string' || !s.name.trim() ||
+            s.name.length > 120)) {
+        errors.push('Preference educationProfile is invalid (maximum 6 subjects).');
+      }
+    }
+    if (preferences.boardRequests !== undefined &&
+        (!Array.isArray(preferences.boardRequests) ||
+         preferences.boardRequests.length > 50)) {
+      errors.push('Preference boardRequests must be at most 50 items.');
     }
     // Step 28: subject combination (optional; older data has none).
     if (preferences.subjectCombination !== undefined) {
@@ -2950,7 +2973,7 @@ const InvictusDB = {
       }
     }
     for (const field of ['onboardingCompleted', 'onboardingCompletedAt',
-      'accent', 'language', 'aiShare', 'aiShareConsentVersion', 'aiHistory', 'aiMemory', 'wellnessLogs', 'inboxItems', 'financeAccounts', 'financeRecurring', 'financeSavings', 'recycleBin', 'recentSections', 'favouriteSections', 'appLock', 'journalLockEnabled', 'lastBackupAt', 'routines', 'wishlistItems', 'vaultItems', 'debts', 'alarms', 'activityHistory', 'dashboardOrder', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl']) {
+      'accent', 'language', 'aiShare', 'aiShareConsentVersion', 'aiHistory', 'aiMemory', 'wellnessLogs', 'inboxItems', 'financeAccounts', 'financeRecurring', 'financeSavings', 'recycleBin', 'recentSections', 'favouriteSections', 'appLock', 'journalLockEnabled', 'lastBackupAt', 'routines', 'wishlistItems', 'vaultItems', 'debts', 'alarms', 'activityHistory', 'dashboardOrder', 'notificationPrefs', 'dashboardWidgets', 'aiBackendUrl', 'educationProfile', 'boardRequests', 'subjectCombination']) {
       if (!invictusHasOwn(state.preferences || {}, field) &&
           currentSettings.preferences?.[field] !== undefined) {
         convertedSettings.preferences[field] =
