@@ -931,6 +931,21 @@ function studyContext(state) {
   };
 }
 
+// Step 44: sanitised markdown-lite (escape first, then bold/code/
+// lists/headings). No raw HTML ever passes through.
+function studyMarkdownHtml(text, escapeFn) {
+  const esc = escapeFn || ((v) => String(v).replace(/[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;',
+      '"': '&quot;', "'": '&#39;' }[c])));
+  return esc(String(text || '')).split('\n').map((line) => {
+    let html = line
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+    if (/^#{1,3} /.test(html)) return `<strong>${html.replace(/^#{1,3} /, '')}</strong>`;
+    if (/^[-*] /.test(html)) return `• ${html.slice(2)}`;
+    return html;
+  }).join('<br>');
+}
 // ---------- secure backend contract ----------
 // POST {app, version, task, subject, chapter, mode, question,
 // material} to HARI's own HTTPS backend (aiBackendUrl). The backend
@@ -949,7 +964,7 @@ function studyBackendPreview(task, payload) {
     'Your API key stays on your backend — it is never in this app.',
   ].filter(Boolean).join('\n');
 }
-async function studyBackendRequest(state, task, payload, fetchImpl) {
+async function studyBackendRequest(state, task, payload, fetchImpl, signal) {
   const url = String(state?.preferences?.aiBackendUrl || '').trim();
   if (!url || (typeof aiBackendUrlValid === 'function' &&
       !aiBackendUrlValid(url))) {
@@ -959,6 +974,10 @@ async function studyBackendRequest(state, task, payload, fetchImpl) {
   if (!doFetch) return { ok: false, error: 'Network is not available in this browser.' };
   const controller = typeof AbortController === 'function'
     ? new AbortController() : null;
+  if (signal && controller) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
   const timer = controller
     ? setTimeout(() => controller.abort(), 45000) : null;
   try {

@@ -6,6 +6,7 @@ let studyUi = {
   module: 'home',
   subjectName: '', chapter: '', mode: 'normal', question: '',
   conversationId: '', backendPreview: '', backendBusy: false,
+  chatSearch: '', chatTyping: false, backendAbort: null,
   libraryQuery: '', librarySubject: '', librarySort: 'new',
   materialId: '', notesTab: 'detailed', notesDraft: '', notesTitle: '',
   confirmDeleteId: '', renameId: '', message: '', messageError: false,
@@ -98,72 +99,56 @@ function studyStat(label, value, sub) {
     <p class="stat-sub">${studyEsc(sub)}</p></div>`;
 }
 function renderStudyHome() {
-  const todayKey = plannerTodayKey();
-  const cards = studyFlashcardStats(state, todayKey);
-  const analytics = studyAnalytics(state, todayKey);
-  const exams = menuUpcomingExams(state, todayKey);
-  const recs = studyRecommendations(state, todayKey);
-  const materials = [...studyItems(state, 'material')]
-    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-    .slice(0, 4);
   const conversations = [...studyItems(state, 'conversation')]
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     .slice(0, 3);
-  const plan = studyGeneratePlan(state, { todayKey,
-    minutesPerDay: studyContext(state).dailyMinutes })[0];
-  const firstName = String(state.profile.name || 'HARI').trim().split(/\s+/)[0];
-  return `${studyHeader('AI Study Home',
-    `Welcome, ${firstName}. Local generators work from your own material on this phone; cloud AI needs your secure backend and is never faked.`)}
-  <section class="card" aria-label="Study overview">
-    <div class="stats-grid profile-stats">
-      ${studyStat('Due revision', cards.due, `${cards.total} flashcards`)}
-      ${studyStat('Quiz average', analytics.quizAvg === null ? '—' : `${analytics.quizAvg}%`, `${analytics.quizCount} quizzes`)}
-      ${studyStat('Study time', `${analytics.studyMinutes}m`, `${analytics.sessions} sessions`)}
-      ${studyStat('Materials', studyItems(state, 'material').length, 'in Study Library')}
-    </div>
+  const edu = state.preferences?.educationProfile;
+  const firstName = String(state.profile.name || 'there').trim().split(/\s+/)[0];
+  const actions = [
+    ['assistant|', 'Ask Anything', 'Any doubt, any subject'],
+    ['assistant|Explain this topic simply: ', 'Explain a Topic', 'Easy words, clear steps'],
+    ['notes|', 'Make Notes', 'From your chapter material'],
+    ['solve|', 'Solve a Question', 'Step-by-step working'],
+    ['notes|', 'Summarise a Chapter', 'Short and clear'],
+    ['quiz|', 'Create a Quiz', 'Test yourself'],
+    ['assistant|Help me with my homework: ', 'Help with Homework', 'Guided, not copied'],
+    ['exam|', 'Prepare for Exams', 'Plan and revise'],
+  ];
+  return `<section class="card ai-home-hero" aria-label="AI Study">
+    <h2 class="ai-home-title">Hi ${studyEsc(firstName)}! What would you like to learn today?</h2>
+    ${edu ? `<p class="muted">${studyEsc(edu.boardAbbreviation || edu.boardName)} · ${studyEsc(edu.grade)}${edu.stream ? ` · ${studyEsc(edu.stream)}` : ''} · ${edu.subjects.length} subjects</p>` : ''}
+    <label class="study-label">Ask anything
+      <textarea class="input study-textarea ai-home-input" id="studyHomeInput" rows="3"
+        maxlength="1000" placeholder="Type your question…"></textarea></label>
     <div class="chip-row">
-      <button type="button" class="btn-primary" data-study-module="assistant">Ask a doubt</button>
-      <button type="button" class="btn-secondary" data-study-module="flashcards">Daily flashcards</button>
-      <button type="button" class="btn-secondary" data-study-module="quiz">Take a quiz</button>
-      <button type="button" class="btn-secondary" data-study-module="library">Add material</button>
+      <button type="button" class="btn-primary" id="studyHomeSendBtn">Send</button>
+      <button type="button" class="btn-secondary" data-study-module="library">Attach file</button>
+      <button type="button" class="btn-secondary" data-study-module="assistant">Recent chats</button>
     </div>
+    <p class="muted">Answers come from your saved material on this phone, clearly labelled. Cloud AI needs your secure backend — never faked. PDF/photo reading needs that backend too; text files work now.</p>
   </section>
-  <section class="card" aria-label="Recommended next">
-    <h3 class="section-title">Recommended next</h3>
-    ${recs.map((rec) => `<div class="row-item"><div><strong>${studyEsc(rec.title)}</strong>
-      <div class="muted">${studyEsc(rec.detail)}</div></div>
-      <button type="button" class="chip-btn" data-study-module="${studyEsc(rec.module)}">Open</button></div>`).join('')}
+  <section class="ai-action-grid" aria-label="Study actions">
+    ${actions.map(([action, title, sub]) => `<button type="button" class="card ai-action-card" data-study-action="${studyEsc(action)}">
+      <strong>${title}</strong><span>${sub}</span></button>`).join('')}
   </section>
-  <section class="card" aria-label="Today study plan">
-    <h3 class="section-title">Today’s study plan</h3>
-    ${plan.sessions.map((s) => `<div class="row-item"><div><strong>${studyEsc(s.title)}</strong>
-      <div class="muted">${s.minutes} min · ${studyEsc(s.kind)}</div></div></div>`).join('')}
-    <div class="chip-row"><button type="button" class="btn-secondary" data-study-module="planner">Open Study Planner</button></div>
-  </section>
-  <section class="card" aria-label="Upcoming exams and progress">
-    <h3 class="section-title">Upcoming exams</h3>
-    ${exams.length ? exams.slice(0, 3).map((exam) => `<div class="row-item">
-      <div><strong>${studyEsc(exam.title)}</strong>
-      <div class="muted">${studyEsc([exam.subject, exam.dateKey].filter(Boolean).join(' · '))}</div></div></div>`).join('')
-      : emptyStateHtml('No upcoming exams', 'Add an exam in Exams or Exam Prep and your revision plan builds from it.')}
-    ${analytics.weakest ? `<p class="study-error">Weak-topic alert: ${studyEsc(analytics.weakest.name)} quiz average ${analytics.weakest.quizAvg}%.</p>` : ''}
-    <p class="muted">Academic progress: ${analytics.completedSets} completed study sets · flashcard mastery ${cards.masteryPct === null ? '—' : `${cards.masteryPct}%`}.</p>
-  </section>
-  <section class="card" aria-label="Recent study activity">
-    <h3 class="section-title">Recent materials</h3>
-    ${materials.length ? materials.map((m) => `<div class="row-item">
-      <div><strong>${studyEsc(m.title)}</strong>
-      <div class="muted">${studyEsc(m.subjectName || 'General')}${m.chapter ? ` · ${studyEsc(m.chapter)}` : ''} · ${m.text ? `${m.text.length} chars` : 'provider file'}</div></div>
-      <button type="button" class="chip-btn" data-study-open-material="${studyEsc(m.id)}">Notes</button></div>`).join('')
-      : emptyStateHtml('No material yet', 'Add chapter text in the Library to generate notes, flashcards and quizzes.')}
+  <section class="card" aria-label="Recent conversations">
     <h3 class="section-title">Recent conversations</h3>
     ${conversations.length ? conversations.map((c) => `<div class="row-item">
       <div><strong>${studyEsc(c.title)}</strong>
       <div class="muted">${(c.messages || []).length} messages</div></div>
       <button type="button" class="chip-btn" data-study-open-conversation="${studyEsc(c.id)}">Open</button></div>`).join('')
-      : '<p class="muted">No saved conversations yet.</p>'}
+      : '<p class="muted">No saved conversations yet. Ask your first question above.</p>'}
+    <p class="muted">More tools: <button type="button" class="text-link" data-study-module="flashcards">Flashcards</button> ·
+    <button type="button" class="text-link" data-study-module="written">Written test</button> ·
+    <button type="button" class="text-link" data-study-module="planner">Planner</button> ·
+    <button type="button" class="text-link" data-study-module="podcast">Podcast</button> ·
+    <button type="button" class="text-link" data-study-module="tutor">Live tutor</button> ·
+    <button type="button" class="text-link" data-study-module="sims">Simulations</button> ·
+    <button type="button" class="text-link" data-study-module="analytics">Progress</button> ·
+    <button type="button" class="text-link" data-study-module="library">Library</button></p>
   </section>`;
 }
+
 
 // ---------- Assistant ----------
 function studyCurrentConversation() {
@@ -174,11 +159,28 @@ function renderStudyAssistant() {
   const conversation = studyCurrentConversation();
   const messages = conversation?.messages || [];
   const recent = [...studyItems(state, 'conversation')]
+    .filter((c) => !studyUi.chatSearch ||
+      `${c.title} ${(c.messages || []).map((m) => m.text).join(' ')}`
+        .toLocaleLowerCase().includes(studyUi.chatSearch.toLocaleLowerCase()))
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-    .slice(0, 6);
+    .slice(0, 12);
   const backendUrl = state.preferences.aiBackendUrl || '';
+  const edu = state.preferences?.educationProfile;
+  const prompts = edu ? [
+    `Explain my ${edu.subjects[0]?.name || 'subject'} chapter simply`,
+    'Make a revision plan for my 6 subjects',
+    'Important topics for my exam',
+    'Help me organise today\'s study',
+  ] : ['Explain this chapter simply', 'Make revision notes',
+    'Practice questions please', 'Help me organise today\'s study'];
   return `${studyHeader('AI Study Assistant',
-    'Subject/chapter doubts answered from your saved material locally, or by your secure backend when connected. No invented answers.')}
+    `Hello ${state.profile?.name || 'Student'}${edu ? ` · ${edu.boardAbbreviation || edu.boardName} · ${edu.grade}` : ''}. Doubts answered from your saved material locally, or by your secure backend when connected. No invented answers.`)}
+  <section class="card" aria-label="Suggested prompts">
+    <div class="chip-row">${prompts.map((p) =>
+      `<button type="button" class="chip-btn" data-study-prompt="${studyEsc(p)}">${studyEsc(p)}</button>`).join('')}</div>
+    ${edu?.subjects?.length ? `<div class="chip-row" aria-label="Your subjects">${edu.subjects.map((s) =>
+      `<button type="button" class="chip-btn" data-study-subject-shortcut="${studyEsc(s.name)}">${studyEsc(s.name)}</button>`).join('')}</div>` : ''}
+  </section>
   <section class="card" aria-label="Ask a doubt">
     <div class="form-grid">
       <label>Subject${studySubjectSelect('studySubjectSelect', studyUi.subjectName)}</label>
@@ -215,24 +217,31 @@ function renderStudyAssistant() {
     ${messages.length ? messages.map((msg, index) => `
       <div class="study-msg ${msg.role === 'user' ? 'is-user' : ''}">
         <strong>${msg.role === 'user' ? 'You' : 'INVICTUS Study'}</strong>
-        <p>${studyEsc(msg.text).replace(/\n/g, '<br>')}</p>
+        <p>${studyMarkdownHtml(msg.text, studyEsc)}</p>
         ${msg.role === 'assistant' ? `<div class="chip-row">
           <button type="button" class="chip-btn" data-study-save-answer="${index}">Save answer as note</button>
           <button type="button" class="chip-btn" data-study-speak="${index}">Listen</button>
+          <button type="button" class="chip-btn" data-study-copy="${index}">Copy</button>
+          ${index === messages.length - 1 ? '<button type="button" class="chip-btn" id="studyRegenerateBtn">Regenerate</button>' : ''}
         </div>` : ''}
       </div>`).join('')
       : emptyStateHtml('No messages yet', 'Ask a doubt above. Answers use your Study Library material first.')}
+    ${studyUi.chatTyping ? '<p class="muted" role="status">INVICTUS is preparing your local answer…</p>' : ''}
+    ${studyUi.backendBusy ? '<button type="button" class="btn-secondary" id="studyStopBtn">Stop generation</button>' : ''}
   </section>
   <section class="card" aria-label="Recent conversations">
     <h3 class="section-title">Recent conversations</h3>
+    <input class="input" id="studyChatSearch" type="search" value="${studyEsc(studyUi.chatSearch)}"
+      placeholder="Search conversations…" aria-label="Search conversations" />
     ${recent.length ? recent.map((c) => `<div class="row-item">
       <div><strong>${studyEsc(c.title)}</strong>
       <div class="muted">${(c.messages || []).length} messages · ${studyEsc(String(c.updatedAt || '').slice(0, 10))}</div></div>
       <span class="chip-row">
         <button type="button" class="chip-btn" data-study-open-conversation="${studyEsc(c.id)}">Open</button>
+        <button type="button" class="chip-btn" data-study-rename-chat="${studyEsc(c.id)}">Rename</button>
         <button type="button" class="chip-btn planner-delete" data-study-delete="${studyEsc(c.id)}">Delete</button>
       </span></div>`).join('')
-      : '<p class="muted">Saved conversations will appear here.</p>'}
+      : '<p class="muted">No conversations match.</p>'}
     ${studyConfirmDeleteHtml()}
   </section>`;
 }
@@ -281,6 +290,8 @@ async function studyAskBackendConfirmed() {
   const question = studyUi.pendingBackendQuestion || '';
   studyUi.backendPreview = '';
   studyUi.backendBusy = true;
+  studyUi.backendAbort = typeof AbortController === 'function'
+    ? new AbortController() : null;
   renderApp();
   const material = studyItems(state, 'material')
     .filter((m) => !studyUi.subjectName ||
@@ -288,7 +299,8 @@ async function studyAskBackendConfirmed() {
     .map((m) => m.text || '').join('\n').slice(0, STUDY_TEXT_MAX_CHARS);
   const result = await studyBackendRequest(state, 'study-assistant', {
     subject: studyUi.subjectName, chapter: studyUi.chapter,
-    mode: studyUi.mode, question, material });
+    mode: studyUi.mode, question, material }, undefined,
+    studyUi.backendAbort?.signal);
   studyUi.backendBusy = false;
   const messages = [...(studyCurrentConversation()?.messages || []),
     { role: 'user', text: question },
@@ -1368,7 +1380,86 @@ function bindStudyEvents() {
 
   // Assistant
   const askBtn = document.getElementById('studyAskBtn');
-  if (askBtn) askBtn.onclick = studyAskLocal;
+  if (askBtn) askBtn.onclick = () => {
+    studyUi.chatTyping = true; renderApp();
+    setTimeout(() => { studyUi.chatTyping = false; studyAskLocal(); }, 250);
+  };
+  document.querySelectorAll('[data-study-prompt]').forEach((btn) => {
+    btn.onclick = () => {
+      const input = document.getElementById('studyQuestionInput');
+      if (input) { input.value = btn.dataset.studyPrompt; input.focus(); }
+    };
+  });
+  document.querySelectorAll('[data-study-subject-shortcut]').forEach((btn) => {
+    btn.onclick = () => {
+      studyUi.subjectName = btn.dataset.studySubjectShortcut; renderApp();
+    };
+  });
+  const chatSearch = document.getElementById('studyChatSearch');
+  if (chatSearch) chatSearch.oninput = () => {
+    studyUi.chatSearch = chatSearch.value;
+    const pos = chatSearch.selectionStart; renderApp();
+    const again = document.getElementById('studyChatSearch');
+    again?.focus(); again?.setSelectionRange(pos, pos);
+  };
+  document.querySelectorAll('[data-study-rename-chat]').forEach((btn) => {
+    btn.onclick = () => {
+      const item = studyById(state, btn.dataset.studyRenameChat);
+      const title = window.prompt('Rename conversation', item?.title || '');
+      if (item && title?.trim()) {
+        studyCommit(studyUpsert(state,
+          { ...item, title: title.trim().slice(0, 80) }), 'Renamed.');
+      }
+    };
+  });
+  document.querySelectorAll('[data-study-copy]').forEach((btn) => {
+    btn.onclick = async () => {
+      const msg = studyCurrentConversation()?.messages
+        ?.[Number(btn.dataset.studyCopy)];
+      if (!msg) return;
+      try {
+        await navigator.clipboard.writeText(msg.text);
+        studySetMessage('Answer copied.');
+      } catch { studySetMessage('Copy is not available in this browser.', true); }
+      renderApp();
+    };
+  });
+  const regenerateBtn = document.getElementById('studyRegenerateBtn');
+  if (regenerateBtn) regenerateBtn.onclick = () => {
+    const messages = studyCurrentConversation()?.messages || [];
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+    if (!lastUser) return;
+    const input = document.getElementById('studyQuestionInput');
+    if (input) input.value = lastUser.text;
+    studyAskLocal();
+  };
+  const stopBtn = document.getElementById('studyStopBtn');
+  if (stopBtn) stopBtn.onclick = () => studyUi.backendAbort?.abort();
+  document.querySelectorAll('[data-study-action]').forEach((btn) => {
+    btn.onclick = () => {
+      const [module, prompt] = btn.dataset.studyAction.split('|');
+      studyUi.module = module;
+      if (prompt) studyUi.question = prompt;
+      renderApp();
+      document.getElementById('studyQuestionInput')?.focus();
+    };
+  });
+  const homeSend = document.getElementById('studyHomeSendBtn');
+  if (homeSend) homeSend.onclick = () => {
+    const question = studyVal('studyHomeInput').trim();
+    if (!question) {
+      studySetMessage('Type what you want to learn first.', true);
+      renderApp(); return;
+    }
+    const edu = state.preferences?.educationProfile;
+    if (!studyUi.subjectName && edu?.subjects?.[0]) {
+      studyUi.subjectName = edu.subjects[0].name;
+    }
+    studyUi.question = question;
+    studyUi.module = 'assistant';
+    renderApp();
+    studyAskLocal();
+  };
   const askBackendBtn = document.getElementById('studyAskBackendBtn');
   if (askBackendBtn) askBackendBtn.onclick = () => {
     const question = studyVal('studyQuestionInput').trim();

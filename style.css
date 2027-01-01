@@ -1672,3 +1672,11 @@ section.profile-account.account-login-shell{padding:0;overflow:hidden;border-rad
 .edu-status-verified{background:rgba(34,197,94,.25);}
 .edu-status-awaiting-verification{background:rgba(245,158,11,.25);}
 @media (prefers-reduced-motion:reduce){.edu-progress button{transition:none;}}
+/* Step 44 simple AI home */
+.ai-home-title{font-size:1.5rem;line-height:1.25;margin:.2rem 0 .6rem}
+.ai-home-input{font-size:1.05rem;min-height:88px}
+.ai-action-grid{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;margin:.7rem 0}
+.ai-action-card{display:flex;flex-direction:column;gap:.25rem;align-items:flex-start;text-align:left;min-height:76px;cursor:pointer;color:inherit;font:inherit}
+.ai-action-card strong{font-size:1.02rem}
+.ai-action-card span{opacity:.75;font-size:.88rem}
+@media (prefers-reduced-motion:reduce){.ai-action-card{transition:none}}
