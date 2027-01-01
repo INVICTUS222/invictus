@@ -61,6 +61,7 @@ const NAV_PRIMARY = [
 const NAV_MORE = [
   { id: 'invictus-ai', label: 'INVICTUS AI', caption: 'Assistant, tutor, notes', tab: 'notes', focusId: '', icon: 'ai' },
   { id: 'ai-study', label: 'AI Study System', caption: 'Assistant, notes, flashcards, quiz, tutor', tab: 'ai-study', focusId: '', icon: 'ai' },
+  { id: 'global-edu', label: 'Global Education', caption: 'Country, board, class & 6 subjects', tab: 'global-edu', focusId: '', icon: 'subjects' },
   { id: 'progress', label: 'Progress', caption: 'Analytics & trends', tab: 'progress', focusId: '', icon: 'analytics' },
   { id: 'profile', label: 'Profile', caption: 'You & your account', tab: 'profile', focusId: '', icon: 'profile' },
   { id: 'notifications', label: 'Notifications', caption: 'Reminders in app', tab: 'notifications', focusId: '', icon: 'notifications' },
@@ -103,7 +104,7 @@ const NAV_ALL = [...NAV_PRIMARY, ...NAV_MORE];
 const NAV_TAB_DEFAULT = {
   home: 'today', academics: 'academics', planner: 'planner',
   life: 'life', more: 'more', notes: 'invictus-ai',
-  'ai-feature': 'invictus-ai', 'ai-study': 'ai-study', progress: 'progress', profile: 'profile',
+  'ai-feature': 'invictus-ai', 'ai-study': 'ai-study', 'global-edu': 'global-edu', progress: 'progress', profile: 'profile',
   notifications: 'notifications', exams: 'exams', goals: 'goals',
   reports: 'reports', 'tasks-deadlines': 'tasks-deadlines',
   'backup-sync': 'backup-sync', 'help-support': 'help-support',
@@ -124,7 +125,7 @@ function navBottomTab(tab) {
     home: 'home', academics: 'academics', planner: 'planner',
     'tasks-deadlines': 'planner', exams: 'planner',
     life: 'life', goals: 'life', wellness: 'life',
-    more: 'more', notes: 'more', 'ai-feature': 'more', 'ai-study': 'more',
+    more: 'more', notes: 'more', 'ai-feature': 'more', 'ai-study': 'more', 'global-edu': 'more',
     progress: 'more', profile: 'more', notifications: 'more',
     reports: 'more', 'backup-sync': 'more', 'help-support': 'more',
     inbox: 'more', tools: 'more', search: 'more', saved: 'more',

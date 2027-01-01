@@ -433,7 +433,7 @@ function renderHome() {
   const firstName = String(state.profile.name || 'HARI').trim().split(/\s+/)[0];
   const avgPct = calcOverallPercentage(state.subjects);
   const att = calcOverallAttendance(state.subjects);
-  const hasMarks = state.subjects.some((s) => !s.archived && s.marks.length);
+  const hasMarks = state.subjects.some((s) => !s.archived && (s.marks || []).length);
   const pendingHomework = state.homework.filter((h) => !h.done);
   const stats = homeTodayStats(state, todayKey, nowMinutes);
   const next = plannerNextItem(state, todayKey, nowMinutes);
@@ -450,7 +450,7 @@ function renderHome() {
   const tomorrowKey = plannerAddDays(todayKey, 1);
   const bringTomorrow = plannerDayItems(state, tomorrowKey).filter((i) => !i.done);
   const absentCount = Math.max(0, att.total - att.attended);
-  const gradeCards = state.subjects.filter((x) => !x.archived && x.marks.length)
+  const gradeCards = state.subjects.filter((x) => !x.archived && (x.marks || []).length)
     .map((x) => ({ subject: x, avg: calcSubjectAverage(x),
       last: x.marks[x.marks.length - 1] }))
     .sort((a, b) => b.avg - a.avg).slice(0, 6);
@@ -904,7 +904,7 @@ function renderAcademics() {
   const subjectRows = visibleSubjects.map((subject) => {
     const entries = selectedInterval
       ? (intervalEntriesBySubject.get(subject.id) || [])
-      : subject.marks.map((mark) => ({ mark, pct: calcAssessmentPercentage(mark), dateKey: getAssessmentDateKey(mark) }))
+      : (subject.marks || []).map((mark) => ({ mark, pct: calcAssessmentPercentage(mark), dateKey: getAssessmentDateKey(mark) }))
           .filter((entry) => entry.pct !== null);
     const avg = entries.length
       ? Number((entries.reduce((sum, e) => sum + e.pct, 0) / entries.length).toFixed(1)) : null;
@@ -912,7 +912,7 @@ function renderAcademics() {
     return { subject, avg, last, count: entries.length };
   });
 
-  if (!targetCalc.touched && sub && sub.marks.length) {
+  if (!targetCalc.touched && sub && (sub.marks || []).length) {
     targetCalc.currentScore = String(sub.marks.reduce((sum, m) => sum + Number(m.score || 0), 0));
     targetCalc.currentMax = String(sub.marks.reduce((sum, m) => sum + Number(m.max || 100), 0));
     if (!targetCalc.targetPct && state.profile.targetPercentage > 0) {
@@ -933,7 +933,7 @@ function renderAcademics() {
   const savedGrading = parseGradingBands(state.preferences.gradingBands || '');
   const gpa = calcGradePointAverage(state.subjects, savedGrading.bands);
   const overallAvg = calcOverallPercentage(state.subjects);
-  const overallGrade = state.subjects.some((x) => !x.archived && x.marks.length)
+  const overallGrade = state.subjects.some((x) => !x.archived && (x.marks || []).length)
     ? gradeForPercentage(overallAvg, savedGrading.bands) : null;
   const weakRow = aiWeakSubjects(aiScopedState(state)).weakest[0] || null;
   if (!/^\d{4}-\d{2}$/.test(attendanceMonth)) {
@@ -1047,7 +1047,7 @@ function renderAcademics() {
     <section class="card" id="section-grading" tabindex="-1" aria-label="Your grading rule">
       <h2 class="section-title">Grades & GPA — your rule only</h2>
       <p class="muted">INVICTUS does not assume any college grading, GPA or CGPA formula. Type your own bands, one per line as <strong>minimum% grade points</strong> (points optional), for example <strong>90 A+ 4</strong>. Until you save a rule, only plain percentages are shown.</p>
-      ${savedGrading.bands.length ? `<p class="target-result">Overall: <strong>${state.subjects.some((x) => !x.archived && x.marks.length) ? `${escapeHtml(overallAvg)}%` : 'no marks yet'}</strong>${overallGrade ? ` · Grade <strong>${escapeHtml(overallGrade.grade)}</strong> by your rule` : ''}${gpa !== null ? ` · GPA (unweighted, your points): <strong>${escapeHtml(gpa)}</strong>` : ' · GPA not shown until every graded subject maps to a band with points'}${calcCreditCgpa(state.subjects, savedGrading.bands) !== null ? ` · CGPA (credit-weighted): <strong>${escapeHtml(calcCreditCgpa(state.subjects, savedGrading.bands))}</strong>` : ' · CGPA needs credits on every graded subject'}.</p>
+      ${savedGrading.bands.length ? `<p class="target-result">Overall: <strong>${state.subjects.some((x) => !x.archived && (x.marks || []).length) ? `${escapeHtml(overallAvg)}%` : 'no marks yet'}</strong>${overallGrade ? ` · Grade <strong>${escapeHtml(overallGrade.grade)}</strong> by your rule` : ''}${gpa !== null ? ` · GPA (unweighted, your points): <strong>${escapeHtml(gpa)}</strong>` : ' · GPA not shown until every graded subject maps to a band with points'}${calcCreditCgpa(state.subjects, savedGrading.bands) !== null ? ` · CGPA (credit-weighted): <strong>${escapeHtml(calcCreditCgpa(state.subjects, savedGrading.bands))}</strong>` : ' · CGPA needs credits on every graded subject'}.</p>
       ${marksByType(state.subjects).length ? `<p class="muted">By type: ${marksByType(state.subjects).map((g) => `${escapeHtml(g.label)} ${escapeHtml(g.averagePct)}% (${g.count})`).join(' · ')}</p>` : ''}` : '<p class="muted">No grading rule saved yet — no grade or GPA is invented.</p>'}
       <textarea class="textarea" id="gradingBandsInput" rows="4" placeholder="90 A+ 4&#10;80 A 3.7&#10;70 B 3&#10;0 F 0" aria-label="Your grading bands, one per line">${escapeHtml(gradingText)}</textarea>
       ${grading.errors.length && gradingDraft !== null ? `<p class="muted" role="alert">${escapeHtml(grading.errors.join(' '))}</p>` : ''}
@@ -1123,7 +1123,7 @@ function renderAcademics() {
         ? `
       <div class="card" id="section-marksheets" tabindex="-1">
         <h2 class="section-title">${escapeHtml(sub.name)} · Marksheets</h2>
-        <p class="muted">Avg: <strong>${sub.marks.length ? `${subAvg}%` : 'No marks yet'}</strong>${calcWeightedSubjectAverage(sub) !== null ? ` · Weighted: <strong>${escapeHtml(calcWeightedSubjectAverage(sub))}%</strong>` : ''} · Syllabus: <strong>${syllPct}%</strong> · Attendance: <strong>${sub.total ? `${attPct}%` : 'No classes yet'}</strong>${sub.archived ? ' · <strong>Archived (history preserved)</strong>' : ''}</p>
+        <p class="muted">Avg: <strong>${(sub.marks || []).length ? `${subAvg}%` : 'No marks yet'}</strong>${calcWeightedSubjectAverage(sub) !== null ? ` · Weighted: <strong>${escapeHtml(calcWeightedSubjectAverage(sub))}%</strong>` : ''} · Syllabus: <strong>${syllPct}%</strong> · Attendance: <strong>${sub.total ? `${attPct}%` : 'No classes yet'}</strong>${sub.archived ? ' · <strong>Archived (history preserved)</strong>' : ''}</p>
         ${sub.description ? `<p class="muted">${escapeHtml(sub.description)}</p>` : ''}
         <details class="subject-details-edit">
           <summary>Subject details (code, category, stream, board, marks, teacher, credits)</summary>
@@ -1183,7 +1183,7 @@ function renderAcademics() {
           <input class="input" id="examWeightInput" type="number" min="0.1" max="100" step="any" value="1" aria-label="Assessment weight" />
           <button type="button" class="btn-primary" id="saveMarkBtn">Save mark</button>
         </div>
-        ${sub.marks.length ? [...sub.marks].reverse()
+        ${(sub.marks || []).length ? [...sub.marks].reverse()
           .map((m) => `<div class="row-item"><span>${escapeHtml(m.exam)} <small class="mark-date">${escapeHtml(markTypeLabel(m.type))} · weight ${escapeHtml(Number(m.weight) > 0 ? m.weight : 1)}</small>${getAssessmentDateKey(m) ? `<small class="mark-date">${escapeHtml(getAssessmentDateKey(m))}</small>` : ''}</span><span class="chip-row"><strong>${escapeHtml(m.score)}/${escapeHtml(m.max)} · ${escapeHtml(calcAssessmentPercentage(m))}%</strong>
           <button type="button" class="chip-btn" data-edit-mark="${escapeHtml(m.id)}">Edit</button>
           <button type="button" class="chip-btn planner-delete" data-delete-mark="${escapeHtml(m.id)}">Delete</button></span></div>`)
@@ -1194,7 +1194,7 @@ function renderAcademics() {
           <input class="input" id="chapterTitleInput" placeholder="Add chapter..." aria-label="New chapter title" />
           <button type="button" class="btn-primary" id="addChapterBtn">Add</button>
         </div>
-        ${sub.chapters.length ? sub.chapters
+        ${(sub.chapters || []).length ? sub.chapters
           .map(
             (c) => `
             <div class="row-item">
@@ -6508,7 +6508,7 @@ function bindEvents() {
       }
       const confirmed = window.confirm(
         `Archive ${subject.name}?\n\nNothing is deleted: ` +
-        `${subject.marks.length} marks, ${subject.chapters.length} chapters, ` +
+        `${(subject.marks || []).length} marks, ${(subject.chapters || []).length} chapters, ` +
         `attendance, tasks and timetable links all stay saved. ` +
         `You can restore the subject any time.`);
       if (!confirmed) return;
@@ -8037,7 +8037,7 @@ function bindEvents() {
     saveSettingsYearBtn.onclick = () => {
       try {
         commit(updateProfileSettings(state, {
-          academicYear: document.getElementById('settingsYearInput').value,
+          academicYear: document.getElementById('settingsYearInput')?.value || '',
         }), 'Academic year saved.');
       } catch (error) { setAppStatus(error.message, true); renderApp(); }
     };
@@ -8045,7 +8045,7 @@ function bindEvents() {
   const saveAiBackendBtn = document.getElementById('saveAiBackendBtn');
   if (saveAiBackendBtn) {
     saveAiBackendBtn.onclick = () => {
-      const url = document.getElementById('aiBackendUrlInput').value.trim();
+      const url = (document.getElementById('aiBackendUrlInput')?.value || '').trim();
       if (!aiBackendUrlValid(url)) {
         setAppStatus('Enter an HTTPS backend URL without a username/password, or leave it blank. No API key ever goes in INVICTUS.', true);
         renderApp(); return;
