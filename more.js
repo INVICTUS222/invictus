@@ -91,6 +91,22 @@ function moreDueReminders(state, todayKey) {
       overdue: false,
     });
   });
+  // Steps 37-40: due flashcards + exam-plan countdown reminders.
+  const dueCards = (state?.studyItems || []).filter((item) =>
+    item.kind === 'flashcard' && item.dueDate && item.dueDate <= todayKey);
+  if (dueCards.length) {
+    reminders.push({ id: 'study:flashcards',
+      title: `${dueCards.length} flashcards due for revision`,
+      kind: 'study', dateKey: todayKey,
+      label: 'Spaced repetition queue', overdue: false });
+  }
+  (state?.studyItems || []).filter((item) => item.kind === 'examPlan' &&
+      item.examDate && item.examDate >= todayKey &&
+      item.examDate <= plannerAddDays(todayKey, 7))
+    .forEach((plan) => reminders.push({ id: `study:exam:${plan.id}`,
+      title: plan.title, kind: 'exam', dateKey: plan.examDate,
+      label: plan.examDate === todayKey ? 'Exam today' : `Exam ${plan.examDate}`,
+      overdue: false }));
   return reminders.sort((a, b) =>
     Number(b.overdue) - Number(a.overdue) ||
     a.dateKey.localeCompare(b.dateKey) ||

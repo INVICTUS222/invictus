@@ -4771,6 +4771,10 @@ function renderInvictusAiCard() {
           <span aria-hidden="true">✦</span> ${escapeHtml(feature.label)}
         </button>`).join('')}
       </div>
+      <div class="chip-row">
+        <button type="button" class="btn-primary" data-home-tab="ai-study">✦ Open AI Study System</button>
+      </div>
+      <p class="ai-card-note">AI Study System: assistant, notes/flashcard/quiz/written generators, AI Solve, exam prep, podcast, live tutor and simulations — local from your material, cloud only via your secure backend.</p>
       <p class="ai-card-note">${escapeHtml(AI_NOT_CONNECTED_TEXT)}</p>
       <p class="ai-card-note">Using shared data: ${escapeHtml(AI_SHARE_KEYS
         .filter((key) => aiShareNormalize(state.preferences.aiShare)[key])

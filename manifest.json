@@ -13,7 +13,7 @@
     "productivity",
     "education"
   ],
-  "description": "HARI’s personal life-management and student productivity app for academics, attendance, marks, timetable, tasks, habits and goals.",
+  "description": "HARI’s personal life-management and student productivity app for academics, attendance, marks, timetable, tasks, habits, goals and AI-powered study tools.",
   "icons": [
     {
       "src": "icon-192.png",
@@ -55,6 +55,18 @@
       "name": "Planner",
       "short_name": "Planner",
       "url": "./index.html?tab=planner",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "AI Study System",
+      "short_name": "AI Study",
+      "url": "./index.html?tab=ai-study",
       "icons": [
         {
           "src": "icon-192.png",

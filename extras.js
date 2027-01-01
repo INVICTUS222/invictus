@@ -152,6 +152,13 @@ function extrasGlobalSearch(state, query) {
   (state?.preferences?.wishlistItems || []).forEach((i) => add('Wishlist', i.title, i.cost ?? '', 'master'));
   (state?.preferences?.vaultItems || []).forEach((i) => add('Vault', i.title, i.category || '', 'master'));
   (state?.preferences?.debts || []).forEach((d) => add('Debt', d.person, d.direction || '', 'master'));
+  // Steps 37-40: AI Study System records are searchable too.
+  (state?.studyItems || []).forEach((item) => add(
+    { material: 'Study material', studynote: 'Study notes',
+      flashcard: 'Flashcard', quiz: 'Quiz', solved: 'Solved question',
+      examPlan: 'Exam plan', podcast: 'Audio lesson' }[item.kind] || 'Study',
+    item.title, [item.subjectName, item.chapter].filter(Boolean).join(' · '),
+    'ai-study'));
   return hits.slice(0, 60);
 }
 

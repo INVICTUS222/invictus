@@ -26,3 +26,19 @@ budget and profile, in a premium dark purple/black design.
 
 Open `index.html` through any static file server, or use the GitHub Pages
 site, then Add to Home Screen on iPhone.
+
+## AI Study System (Steps 37-40, local/unpublished)
+
+More → **AI Study System** adds, without removing anything:
+AI Study Assistant (local material answers + secure-backend
+contract), Notes Generator, Flashcards with SM-2 spaced
+repetition, Quiz Generator, Written Tests (estimate-labelled),
+AI Solve, Exam Preparation, Personal Study Planner, Podcast
+(browser text-to-speech), Live Tutor (speech APIs where
+supported), interactive Simulations, Learning Analytics, Study
+Library and editable learning context. Records live in the new
+additive IndexedDB `studyItems` store (DB v5/schema v5; older
+backups still import). Local generators are extractive from
+HARI's own material and labelled local — never fake cloud AI.
+PDF/Word/PowerPoint/OCR/audio/YouTube/downloadable-audio need
+HARI's secure backend (see AI-BACKEND-SETUP.md).
