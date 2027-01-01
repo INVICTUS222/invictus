@@ -71,6 +71,10 @@ const DEFAULT_INVICTUS_DB = {
   focusSessions: [],
   habits: [],
   expenses: [],
+  // Step 37: AI Study System records (materials, generated notes,
+  // flashcards, quizzes, tests, solved questions, exam plans,
+  // podcasts, conversations, study sessions). Additive only.
+  studyItems: [],
 };
 
 
@@ -103,8 +107,11 @@ const INVICTUS_DB_NAME = 'invictus-db';
 // AI history and notification category preferences are optional
 // fields in the existing profile/preferences records. Older data and
 // backups load with honest defaults; nothing is invented.
-const INVICTUS_DB_VERSION = 4;
-const INVICTUS_SCHEMA_VERSION = 4;
+// Step 37: version 5 only ADDS the studyItems store for the AI Study
+// System. The upgrade never clears or rewrites existing stores, and
+// schema 2/3/4 backups load with studyItems = [] (see import code).
+const INVICTUS_DB_VERSION = 5;
+const INVICTUS_SCHEMA_VERSION = 5;
 const INVICTUS_DATA_STORES = [
   'settings',
   'subjects',
@@ -120,6 +127,7 @@ const INVICTUS_DATA_STORES = [
   'focusSessions',
   'habits',
   'expenses',
+  'studyItems',
 ];
 const INVICTUS_ALL_STORES = ['meta', ...INVICTUS_DATA_STORES];
 const INVICTUS_MAX_STRING_LENGTH = 10000;
@@ -1282,7 +1290,7 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     'profile', 'preferences', 'streakDays', 'completedPomodoros', 'points',
     'subjects', 'timetable', 'homework', 'events', 'goals', 'notes', 'notifications',
     'attendanceRecords', 'legacyArchive',
-    'focusSessions', 'habits', 'expenses',
+    'focusSessions', 'habits', 'expenses', 'studyItems',
   ]);
   const unknownTopLevel = {};
   for (const [key, value] of Object.entries(input)) {
@@ -1313,6 +1321,11 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
   const habitsInput = invictusRequireArray(input, 'habits', errors, { optional: true });
   const expensesInput = invictusRequireArray(
     input, 'expenses', errors, { optional: true }
+  );
+  // AI Study records arrived in Step 37; older state/exports have
+  // none, which honestly means zero study items.
+  const studyItemsInput = invictusRequireArray(
+    input, 'studyItems', errors, { optional: true }
   );
 
   const profile = {
@@ -1901,6 +1914,50 @@ function invictusConvertLegacyState(input, { source = 'legacy' } = {}) {
     };
   }).filter(Boolean);
 
+  const studyKinds = ['material', 'studynote', 'flashcard', 'quiz',
+    'quizResult', 'writtenTest', 'writtenResult', 'solved', 'examPlan',
+    'podcast', 'conversation', 'studySession', 'folder', 'context',
+    'studyPlan'];
+  const studyIds = new Set();
+  snapshot.studyItems = studyItemsInput.map((item, index) => {
+    const path = `studyItems[${index}]`;
+    if (!invictusIsObject(item)) return null;
+    const kind = invictusHasOwn(item, 'kind') && item.kind !== null
+      ? item.kind : 'material';
+    if (!studyKinds.includes(kind)) {
+      errors.push(`${path}.kind is invalid.`);
+    }
+    const clean = invictusClone(item);
+    // Defensive caps: no single field may break the record limits,
+    // whatever an import file contains. Text is sliced, never run.
+    for (const [key, value] of Object.entries(clean)) {
+      if (typeof value === 'string' && value.length > 9500) {
+        clean[key] = value.slice(0, 9500);
+      }
+      if (Array.isArray(value) && value.length > 500) {
+        clean[key] = value.slice(0, 500);
+      }
+    }
+    return {
+      ...clean,
+      id: invictusRecordId(item, 'study', path, errors, warnings,
+        studyIds, { remapDuplicates: true }),
+      kind: studyKinds.includes(kind) ? kind : 'material',
+      title: invictusStrictString(item, 'title', path, errors,
+        { fallback: '' }).slice(0, 300),
+      subjectId: typeof item.subjectId === 'string'
+        ? item.subjectId.slice(0, 100) : '',
+      subjectName: typeof item.subjectName === 'string'
+        ? item.subjectName.slice(0, 160) : '',
+      chapter: typeof item.chapter === 'string'
+        ? item.chapter.slice(0, 200) : '',
+      folderId: typeof item.folderId === 'string'
+        ? item.folderId.slice(0, 100) : '',
+      createdAt: item.createdAt || now,
+      updatedAt: item.updatedAt || item.createdAt || now,
+    };
+  }).filter(Boolean);
+
   if (errors.length) throw invictusConversionError([...new Set(errors)]);
   const ordered = invictusWithSortOrder(snapshot);
   const validationErrors = invictusValidateSnapshot(ordered);
@@ -2013,6 +2070,8 @@ function invictusSnapshotToLegacyState(snapshot) {
       .map(({ sortOrder, ...habit }) => invictusClone(habit)),
     expenses: invictusSortRecords(snapshot.expenses)
       .map(({ sortOrder, ...expense }) => invictusClone(expense)),
+    studyItems: invictusSortRecords(snapshot.studyItems || [])
+      .map(({ sortOrder, ...item }) => invictusClone(item)),
   };
   if (settings.legacyArchive) state.legacyArchive = invictusClone(settings.legacyArchive);
   const unknown = settings.legacyArchive?.unknownTopLevel;
@@ -2047,7 +2106,7 @@ function invictusNormalizeImportedSnapshot(input) {
       // Backups/rollbacks from before Step 7 have no notes list, and
       // from before Step 10 have no life lists; that honestly means
       // zero of those records, not corrupt data.
-      if (['notes', 'focusSessions', 'habits', 'expenses'].includes(store) &&
+      if (['notes', 'focusSessions', 'habits', 'expenses', 'studyItems'].includes(store) &&
           !invictusHasOwn(input, store)) {
         snapshot[store] = [];
       } else {
@@ -2229,6 +2288,8 @@ function invictusOpenDb() {
       createStore('focusSessions', [['date', 'date'], ['subjectId', 'subjectId']]);
       createStore('habits');
       createStore('expenses', [['date', 'date']]);
+      // Step 37: additive only — existing stores/data untouched.
+      createStore('studyItems', [['kind', 'kind'], ['subjectId', 'subjectId']]);
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -2749,7 +2810,7 @@ function invictusPreviewImportData(data) {
     let snapshot;
     let warnings = [];
     if (data.app === 'INVICTUS' && invictusIsObject(data.data)) {
-      if (![2, 3, INVICTUS_SCHEMA_VERSION].includes(data.schemaVersion)) {
+      if (![2, 3, 4, INVICTUS_SCHEMA_VERSION].includes(data.schemaVersion)) {
         throw invictusConversionError([
           `Unsupported INVICTUS schema version "${data.schemaVersion}".`,
         ]);
@@ -2867,7 +2928,7 @@ const InvictusDB = {
       // A state object from before Step 7 must not wipe saved notes.
       converted.snapshot.notes = invictusClone(current.snapshot.notes);
     }
-    for (const store of ['focusSessions', 'habits', 'expenses']) {
+    for (const store of ['focusSessions', 'habits', 'expenses', 'studyItems']) {
       if (!invictusHasOwn(state, store)) {
         // A state object from before Step 10 must not wipe life data.
         converted.snapshot[store] = invictusClone(current.snapshot[store]);

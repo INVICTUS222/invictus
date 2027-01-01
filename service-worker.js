@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'invictus-cache-';
-const CACHE_NAME = `${CACHE_PREFIX}v37`;
+const CACHE_NAME = `${CACHE_PREFIX}v38`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -22,6 +22,10 @@ const APP_SHELL = [
   './extras.js',
   './master.js',
   './master-ui.js',
+  './study.js',
+  './study-sims.js',
+  './study-ui.js',
+  './study.css',
   './ai.js',
   './settings.js',
   // Step 36: auth.js + firebase-config.js with HARI's real public web

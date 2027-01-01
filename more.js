@@ -9,6 +9,7 @@
 
 const MORE_ITEMS = [
   { id: 'invictus-ai', label: 'INVICTUS AI', tab: 'notes', focusId: '' },
+  { id: 'ai-study', label: 'AI Study System', tab: 'ai-study', focusId: '' },
   { id: 'progress', label: 'Progress', tab: 'progress', focusId: '' },
   { id: 'profile', label: 'Profile', tab: 'profile', focusId: '' },
   { id: 'notifications', label: 'Notifications', tab: 'notifications', focusId: '' },
