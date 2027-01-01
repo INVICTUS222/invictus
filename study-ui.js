@@ -46,12 +46,10 @@ function studyCommit(nextState, message) {
   commit(nextState, message || '');
 }
 function studySubjectSelect(id, selected, includeAll = false) {
-  const options = studySubjectOptions(state);
-  return `<select class="input select" id="${id}" aria-label="Subject">
-    <option value="">${includeAll ? 'All subjects' : 'General / no subject'}</option>
-    ${options.map((s) => `<option value="${studyEsc(s.name)}"
-      ${selected === s.name ? 'selected' : ''}>${studyEsc(s.name)}</option>`).join('')}
-  </select>`;
+  // Step 41: same searchable world-subject picker as the main forms.
+  // Empty means All subjects (filters) / General (forms).
+  return subjectPickerHtml(id, selected || '',
+    includeAll ? 'All subjects — or search any subject…' : 'Search any subject… (BK, OC, SP)');
 }
 function studyMaterialSelect(id, selected) {
   const materials = studyItems(state, 'material')

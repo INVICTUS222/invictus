@@ -21,6 +21,10 @@ budget and profile, in a premium dark purple/black design.
   `FIREBASE-SETUP.md` and
   `firestore.rules`. Signing in never moves local data to the cloud
   by itself.
+- World subject catalogue (Step 41, local): 1,296 searchable
+  subjects across 25 categories with aliases (BK/OC/SP/CS/IT) in
+  every subject picker; selecting one creates/reuses a real subject
+  record. Catalogue is an unverified starting list for board rules.
 - Installable PWA (manifest + service worker) with offline app shell.
 - Export/import backup with preview, confirmation and rollback in Profile.
 - INVICTUS AI is local generators over HARI's shared categories only.

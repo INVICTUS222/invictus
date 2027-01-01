@@ -13,7 +13,7 @@ let plannerFilter = 'all';
 let plannerView = 'day'; // Step 20: day | week | month
 let attendanceMonth = '';
 let gradingDraft = null; // null = show saved rule
-let plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '', room: '', teacher: '', classKind: 'class', classRecurrence: 'weekly', taskRecurrence: 'none' };
+let plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', subjectName: '', priority: 'Medium', subtasks: '', room: '', teacher: '', classKind: 'class', classRecurrence: 'weekly', taskRecurrence: 'none' };
 let plannerAttachment = null;
 let plannerEditing = null; // {type,id} Step 29 edit-in-place
 let editingMarkId = '';
@@ -25,7 +25,7 @@ let plannerPriorityFilter = '';
 let noteSearchQuery = '';
 let noteTagFilter = '';
 let editingNoteId = '';
-let noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+let noteDraft = { title: '', body: '', tags: '', subjectId: '', subjectName: '', pinned: false };
 let dailyNoteDate = '';
 let dailyDraft = '';
 let dailyDraftTouched = false;
@@ -48,7 +48,7 @@ let goalDraft = { title: '', current: '0', target: '', unit: '', targetDate: '',
 let lifeTimer = {
   mode: 'focus', minutes: 25, remainingSeconds: 25 * 60,
   running: false, endsAt: null, startedAt: null, sessionId: null,
-  label: '', subjectId: '',
+  label: '', subjectId: '', subjectName: '',
 };
 let lifeTimerInterval = null;
 let lifeTimerFinishing = false;
@@ -101,7 +101,7 @@ let pendingFocusId = '';
 // Step 19: which navigation item is current, so sidebar, Menu
 // sheet and bottom bar highlight in sync (deep links included).
 let activeSectionId = 'today';
-let examDraft = { title: '', subjectId: '', date: '', time: '' };
+let examDraft = { title: '', subjectId: '', subjectName: '', date: '', time: '' };
 // Step 17 INVICTUS AI UI state (session-only drafts).
 let aiFeatureId = 'study-assistant';
 let aiTopicDraft = '';
@@ -659,6 +659,73 @@ function renderPerformanceGraph(points) {
     </svg>`;
 }
 
+// Step 41: searchable world-subject picker. Value is a subject NAME;
+// saving resolves it through subjectEnsureInState so a catalogue or
+// custom subject becomes/reuses a real subject record (real id, My
+// Subjects) with no duplicates. Empty = General / no subject.
+function subjectPickerHtml(id, selectedName = '', placeholder = 'Search any subject… (BK, OC, SP)') {
+  return `<div class="subject-picker">
+    <input class="input subject-picker-input" id="${escapeHtml(id)}" type="text"
+      autocomplete="off" maxlength="120" role="combobox" aria-expanded="false"
+      aria-controls="${escapeHtml(id)}Results" aria-label="Subject — search the world catalogue or type a custom subject"
+      placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(selectedName || '')}" />
+    <div class="subject-picker-results" id="${escapeHtml(id)}Results" role="listbox" hidden></div>
+  </div>`;
+}
+function subjectNameForId(subjectId) {
+  return state?.subjects.find((x) => x.id === subjectId)?.name || '';
+}
+function bindSubjectPickers() {
+  document.querySelectorAll('.subject-picker-input').forEach((input) => {
+    const results = document.getElementById(`${input.id}Results`);
+    if (!results) return;
+    const renderResults = () => {
+      const query = input.value.trim();
+      const mine = (state?.subjects || []).filter((x) => !x.archived)
+        .filter((x) => !query || subjectNormalizeName(x.name).includes(subjectNormalizeName(query)))
+        .slice(0, 12);
+      const mineNames = new Set(mine.map((x) => subjectNormalizeName(x.name)));
+      const catalogue = subjectSearchCatalogue(query, { limit: 40 })
+        .filter((e) => !mineNames.has(subjectNormalizeName(e.name)));
+      const exact = subjectCatalogueEntry(query)
+        || (state?.subjects || []).some((x) => subjectNormalizeName(x.name) === subjectNormalizeName(query));
+      const row = (name, sub) => `<button type="button" class="subject-picker-row" role="option"
+        data-subject-pick="${escapeHtml(name)}"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(sub)}</small></button>`;
+      results.innerHTML = [
+        row('', 'General / no subject'),
+        ...mine.map((x) => row(x.name, 'My subject')),
+        ...catalogue.map((e) => row(e.name, e.category)),
+        ...(query && !exact ? [row(query, 'Add as custom subject')] : []),
+      ].join('');
+      results.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      results.querySelectorAll('[data-subject-pick]').forEach((btn) => {
+        btn.onmousedown = (event) => {
+          event.preventDefault();
+          input.value = btn.dataset.subjectPick || '';
+          results.hidden = true;
+          input.setAttribute('aria-expanded', 'false');
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+      });
+    };
+    input.onfocus = renderResults;
+    input.oninput = renderResults;
+    input.onkeydown = (event) => {
+      if (event.key === 'Escape') { results.hidden = true; input.setAttribute('aria-expanded', 'false'); }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        results.querySelector('.subject-picker-row')?.focus();
+      }
+    };
+    input.onblur = () => setTimeout(() => { results.hidden = true; }, 150);
+  });
+}
+function ensureSubjectForSave(baseState, subjectName) {
+  return subjectEnsureInState(baseState, subjectName || '',
+    () => invictusMakeId('subject'));
+}
+
 // Step 28: subject combination wizard + personalised dashboard.
 function renderSubjectCombination() {
   if (!comboDraft) comboDraft = comboDraftFromState();
@@ -701,9 +768,12 @@ function renderSubjectCombination() {
       <p class="muted">6–9. Tick subjects and choose compulsory / optional / elective. ${draft.stream && !comboShowAllStreams ? `Showing ${escapeHtml(draft.stream)} + Languages.` : 'Showing every stream.'}</p>
       ${!draft.stream && !comboShowAllStreams && !comboSearchQuery
         ? '<p class="muted"><strong>Catalogue is not your subjects.</strong> Select your stream above (step 5) and the subject list for that stream will appear here. Nothing is added until you tick subjects and tap Save.</p>'
-        : `<p class="muted">Catalogue — not your subjects until you tick and Save (${draft.picks.length} selected).</p><div class="combo-list">
-        ${catalogue.filter((e) => comboShowAllStreams || !draft.stream ||
-            e.streams.includes(draft.stream) || e.category === 'Language')
+        : `<p class="muted">World catalogue (${SUBJECT_CATALOGUE.length} subjects, search BK/OC/SP) — not your subjects until you tick and Save (${draft.picks.length} selected). Showing first 120 matches; search to narrow.</p><div class="combo-list">
+        ${(() => { const visible = catalogue.filter((e) => comboShowAllStreams || !draft.stream ||
+            e.streams.includes(draft.stream) || e.category === 'Language');
+          const pickedEntries = visible.filter((e) => picked.has(subjectNormalizeName(e.name)));
+          const rest = visible.filter((e) => !picked.has(subjectNormalizeName(e.name))).slice(0, 120);
+          return [...pickedEntries, ...rest]; })()
           .map((entry) => {
             const pick = picked.get(subjectNormalizeName(entry.name));
             return `<div class="combo-row ${pick ? 'is-picked' : ''}">
@@ -905,7 +975,7 @@ function renderAcademics() {
         <input class="input" id="subjectSearchInput" placeholder="Search subjects..." aria-label="Search subjects" value="${escapeHtml(subjectSearchQuery)}" />
       </div>
       <div class="form-row">
-        <input class="input" id="newSubjectInput" placeholder="New subject name..." aria-label="New subject name" />
+        ${subjectPickerHtml('newSubjectInput', '', 'Search world subjects or type custom…')}
         <button type="button" class="btn-primary" id="addSubjectBtn">Add</button>
       </div>
       <div class="subject-score-list">
@@ -1193,9 +1263,7 @@ function renderPlannerQuickCreate(selectedKey) {
   const type = plannerQuickType;
   const isTask = plannerIsTaskType(type);
   const dateValue = plannerDraft.date || selectedKey;
-  const subjectOptions = [`<option value="">General / no subject</option>`,
-    ...state.subjects.filter((s) => !s.archived).map((subject) =>
-      `<option value="${escapeHtml(subject.id)}" ${plannerDraft.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`)].join('');
+  const plannerSubjectName = plannerDraft.subjectName || subjectNameForId(plannerDraft.subjectId);
   return `
     <section class="card planner-quick" aria-label="Quick create">
       <div class="section-head">
@@ -1221,7 +1289,7 @@ function renderPlannerQuickCreate(selectedKey) {
       </div>
       ${type !== 'event' ? `
       <div class="form-row">
-        <select class="select" id="plannerSubjectSelect" aria-label="Subject">${subjectOptions}</select>
+        ${subjectPickerHtml('plannerSubjectSelect', plannerSubjectName)}
         ${isTask ? `<select class="select" id="plannerPrioritySelect" aria-label="Priority">
           ${['Low', 'Medium', 'High'].map((priority) =>
             `<option ${plannerDraft.priority === priority ? 'selected' : ''}>${priority}</option>`).join('')}
@@ -1710,9 +1778,7 @@ function renderNotes() {
     ? notes.find((note) => note.id === editingNoteId) : null;
   const daily = dailyNoteForDate(notes, dailyNoteDate);
   const recentDaily = recentDailyNotes(notes, 7);
-  const subjectOptions = ['<option value="">No subject</option>',
-    ...state.subjects.filter((s) => !s.archived).map((subject) =>
-      `<option value="${escapeHtml(subject.id)}" ${noteDraft.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`)].join('');
+  const noteSubjectName = noteDraft.subjectName || subjectNameForId(noteDraft.subjectId);
 
   return `
     <section class="planner-hero notes-hero" aria-label="Notes summary">
@@ -1774,7 +1840,7 @@ function renderNotes() {
           <input class="input" id="noteTagsInput" maxlength="300" placeholder="physics, revision"
             value="${escapeHtml(noteDraft.tags)}" /></label>
         <label class="planner-field">Subject
-          <select class="select" id="noteSubjectSelect">${subjectOptions}</select></label>
+          ${subjectPickerHtml('noteSubjectSelect', noteSubjectName)}</label>
       </div>
       <label class="note-pin-row">
         <input type="checkbox" id="notePinnedInput" ${noteDraft.pinned ? 'checked' : ''} />
@@ -1826,7 +1892,8 @@ function captureNoteDrafts() {
       title: titleInput.value,
       body: document.getElementById('noteBodyInput')?.value || '',
       tags: document.getElementById('noteTagsInput')?.value || '',
-      subjectId: document.getElementById('noteSubjectSelect')?.value || '',
+      subjectName: document.getElementById('noteSubjectSelect')?.value || '',
+      subjectId: '',
       pinned: Boolean(document.getElementById('notePinnedInput')?.checked),
     };
   }
@@ -2621,9 +2688,7 @@ function renderLife() {
   const ringPct = planned > 0
     ? Math.round((lifeTimerElapsedSeconds() / planned) * 100) : 0;
   const timerActive = Boolean(lifeTimer.sessionId);
-  const subjectOptions = ['<option value="">No subject</option>',
-    ...state.subjects.map((subject) =>
-      `<option value="${escapeHtml(subject.id)}" ${lifeTimer.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`)].join('');
+  const lifeSubjectName = lifeTimer.subjectName || subjectNameForId(lifeTimer.subjectId);
   const categories = expenseCategories(state);
   const undatedPomodoros = Math.max(0,
     (Number(state.completedPomodoros) || 0) - focus.completedCount);
@@ -2695,7 +2760,7 @@ function renderLife() {
       </div>
       <div class="form-row">
         <label class="planner-field"><span>Subject (optional)</span>
-          <select class="select" id="lifeTimerSubjectSelect">${subjectOptions}</select></label>
+          ${subjectPickerHtml('lifeTimerSubjectSelect', lifeSubjectName)}</label>
         <label class="planner-field"><span>Minutes</span>
           <input class="input" id="lifeTimerMinutesInput" type="number" min="1"
             max="${LIFE_FOCUS_MODES[lifeTimer.mode].maxMinutes}" step="1"
@@ -3057,7 +3122,8 @@ function captureLifeDrafts() {
     lifeTimer = {
       ...lifeTimer,
       label: timerLabel.value,
-      subjectId: document.getElementById('lifeTimerSubjectSelect')?.value || '',
+      subjectName: document.getElementById('lifeTimerSubjectSelect')?.value || '',
+      subjectId: '',
     };
   }
 }
@@ -3113,7 +3179,9 @@ function lifeTimerFinish(status) {
   const plannedSeconds = lifeTimerPlannedSeconds();
   const elapsed = status === 'completed'
     ? plannedSeconds : lifeTimerElapsedSeconds();
-  const subject = state.subjects.find((item) => item.id === lifeTimer.subjectId);
+  const ensuredLife = ensureSubjectForSave(state,
+    lifeTimer.subjectName || subjectNameForId(lifeTimer.subjectId));
+  const subject = ensuredLife.subject;
   const endedAt = new Date();
   const session = {
     id: lifeTimer.sessionId,
@@ -3142,7 +3210,7 @@ function lifeTimerFinish(status) {
       ? 'Partial focus session saved. No XP for a partial session.'
       : 'Break finished. Ready for your next focus session.';
   // Step 27: finishing on another tab must not wipe typing there.
-  commit(recordFocusSession(state, session), message,
+  commit(recordFocusSession(ensuredLife.state, session), message,
     { skipRender: activeTab !== 'life' });
   lifeTimerFinishing = false;
 }
@@ -4254,10 +4322,7 @@ function renderExams() {
         <input class="input" id="examTitleInput" placeholder="Exam name (e.g. Unit Test 2)" value="${escapeHtml(examDraft.title)}" aria-label="Exam name" />
       </div>
       <div class="form-row">
-        <select class="input select" id="examSubjectSelect" aria-label="Subject">
-          <option value="">General / no subject</option>
-          ${state.subjects.map((subject) => `<option value="${escapeHtml(subject.id)}" ${examDraft.subjectId === subject.id ? 'selected' : ''}>${escapeHtml(subject.name)}</option>`).join('')}
-        </select>
+        ${subjectPickerHtml('examSubjectSelect', examDraft.subjectName || subjectNameForId(examDraft.subjectId))}
         <input class="input" id="examDateInput2" type="date" value="${escapeHtml(examDraft.date)}" aria-label="Exam date" />
         <input class="input" id="examTimeInput" type="time" value="${escapeHtml(examDraft.time)}" aria-label="Exam time" />
       </div>
@@ -5180,6 +5245,7 @@ function renderAiFeature() {
 
 
 function bindEvents() {
+  bindSubjectPickers();
   if (typeof bindMasterEvents === 'function') bindMasterEvents();
   if (typeof bindStudyEvents === 'function') bindStudyEvents();
   // Step 27: Enter submits the obvious single-input add/save forms.
@@ -6004,15 +6070,17 @@ function bindEvents() {
   const addExamBtn = document.getElementById('addExamBtn');
   if (addExamBtn) addExamBtn.onclick = () => {
     const title = document.getElementById('examTitleInput').value.trim();
-    const subjectId = document.getElementById('examSubjectSelect').value;
-    const subject = state.subjects.find((s) => s.id === subjectId);
+    const subjectName = document.getElementById('examSubjectSelect').value;
+    const ensuredExam = ensureSubjectForSave(state, subjectName);
+    const subject = ensuredExam.subject;
+    const subjectId = subject?.id || '';
     const date = document.getElementById('examDateInput2').value;
     const time = document.getElementById('examTimeInput').value;
-    examDraft = { title, subjectId, date, time };
+    examDraft = { title, subjectId, subjectName, date, time };
     if (!title) { setAppStatus('Enter the exam name first.', true); renderApp(); return; }
     if (!plannerValidDateKey(date)) { setAppStatus('Choose the real exam date.', true); renderApp(); return; }
-    examDraft = { title: '', subjectId: '', date: '', time: '' };
-    commit(addPlannerEvent(state, {
+    examDraft = { title: '', subjectId: '', subjectName: '', date: '', time: '' };
+    commit(addPlannerEvent(ensuredExam.state, {
       title, date, type: 'Exam', startTime: time || null,
       subjectId: subjectId || null, subject: subject ? subject.name : '',
     }), 'Exam saved. It also appears in Planner and Calendar.');
@@ -6339,12 +6407,21 @@ function bindEvents() {
   const addSubBtn = document.getElementById('addSubjectBtn');
   if (addSubBtn) {
     addSubBtn.onclick = async () => {
-      const val = document.getElementById('newSubjectInput').value.trim();
+      const val = subjectResolveCatalogueName(
+        document.getElementById('newSubjectInput').value.trim());
       if (!val) {
-        setAppStatus('Type the subject name first, then tap Add.', true); renderApp(); return;
+        setAppStatus('Search or type the subject name first, then tap Add.', true); renderApp(); return;
       }
+      const existing = state.subjects.find((x) =>
+        subjectNormalizeName(x.name) === subjectNormalizeName(val));
+      if (existing) {
+        selectedSubjectId = existing.id;
+        setAppStatus(`${existing.name} is already in My Subjects.`);
+        renderApp(); return;
+      }
+      const entry = subjectCatalogueEntry(val);
       const created = await performDbOperation(
-        () => InvictusDB.subjects.create({ name: val }),
+        () => InvictusDB.subjects.create({ name: val, category: entry?.category || 'Custom' }),
         'Subject saved.'
       );
       if (created) {
@@ -6609,7 +6686,8 @@ function bindEvents() {
       date: document.getElementById('plannerDateInput')?.value || '',
       time: document.getElementById('plannerTimeInput')?.value || '',
       endTime: document.getElementById('plannerEndTimeInput')?.value || '',
-      subjectId: document.getElementById('plannerSubjectSelect')?.value || '',
+      subjectName: document.getElementById('plannerSubjectSelect')?.value || '',
+      subjectId: '',
       priority: document.getElementById('plannerPrioritySelect')?.value || 'Medium',
       subtasks: document.getElementById('plannerSubtasksInput')?.value || '',
       room: document.getElementById('plannerRoomInput')?.value || plannerDraft.room || '',
@@ -6700,8 +6778,10 @@ function bindEvents() {
   if (plannerSaveBtn) {
     plannerSaveBtn.onclick = () => {
       capturePlannerDraft();
-      const { title, date, time, endTime, subjectId, priority, subtasks } = plannerDraft;
-      const subject = state.subjects.find((item) => item.id === subjectId);
+      const { title, date, time, endTime, priority, subtasks } = plannerDraft;
+      const ensured = ensureSubjectForSave(state, plannerDraft.subjectName || subjectNameForId(plannerDraft.subjectId));
+      const baseState = ensured.state;
+      const subject = ensured.subject;
       const fail = (message) => { setAppStatus(message, true); renderApp(); };
       if (!title.trim()) return fail('Give it a title first.');
       if (time && endTime && endTime <= time) {
@@ -6723,8 +6803,8 @@ function bindEvents() {
           recurrence: plannerDraft.taskRecurrence,
           attachment: plannerAttachment,
         };
-        nextState = editing ? updatePlannerItem(state, editing.type, editing.id, taskInput)
-          : addPlannerTask(state, taskInput);
+        nextState = editing ? updatePlannerItem(baseState, editing.type, editing.id, taskInput)
+          : addPlannerTask(baseState, taskInput);
         message = editing ? 'Changes saved.' : `${plannerTypeLabel(plannerQuickType)} saved.`;
       } else if (plannerQuickType === 'event') {
         if (!plannerValidDateKey(date)) return fail('Choose a real date for the event.');
@@ -6746,11 +6826,11 @@ function bindEvents() {
           room: plannerDraft.room, teacher: plannerDraft.teacher,
           kind: plannerDraft.classKind, recurrence: plannerDraft.classRecurrence,
         };
-        nextState = editing ? updatePlannerItem(state, 'class', editing.id, classInput)
-          : addPlannerClass(state, classInput);
+        nextState = editing ? updatePlannerItem(baseState, 'class', editing.id, classInput)
+          : addPlannerClass(baseState, classInput);
         message = editing ? 'Changes saved.' : plannerDraft.classRecurrence === 'daily' ? 'Saved for every day.' : plannerDraft.classRecurrence === 'once' ? 'Saved for that date only.' : `Class saved for every ${PLANNER_WEEKDAYS[plannerWeekday(date)]}.`;
       }
-      plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', priority: 'Medium', subtasks: '', room: '', teacher: '', classKind: 'class', classRecurrence: 'weekly', taskRecurrence: 'none' };
+      plannerDraft = { title: '', date: '', time: '', endTime: '', subjectId: '', subjectName: '', priority: 'Medium', subtasks: '', room: '', teacher: '', classKind: 'class', classRecurrence: 'weekly', taskRecurrence: 'none' };
       plannerAttachment = null;
       plannerEditing = null;
       plannerQuickOpen = false;
@@ -6931,7 +7011,7 @@ function bindEvents() {
   if (newNoteBtn) {
     newNoteBtn.onclick = () => {
       editingNoteId = '';
-      noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+      noteDraft = { title: '', body: '', tags: '', subjectId: '', subjectName: '', pinned: false };
       renderApp();
       document.getElementById('noteTitleInput')?.focus();
     };
@@ -7038,13 +7118,16 @@ function bindEvents() {
         renderApp();
         return;
       }
-      const input = { ...noteDraft, tags: noteNormalizeTags(noteDraft.tags), attachment: noteAttachment };
+      const ensuredNote = ensureSubjectForSave(state,
+        noteDraft.subjectName || subjectNameForId(noteDraft.subjectId));
+      const input = { ...noteDraft, subjectId: ensuredNote.subject?.id || '',
+        tags: noteNormalizeTags(noteDraft.tags), attachment: noteAttachment };
       const wasEditing = Boolean(editingNoteId);
       const nextState = wasEditing
-        ? updateNote(state, editingNoteId, input)
-        : addNote(state, input);
+        ? updateNote(ensuredNote.state, editingNoteId, input)
+        : addNote(ensuredNote.state, input);
       editingNoteId = '';
-      noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+      noteDraft = { title: '', body: '', tags: '', subjectId: '', subjectName: '', pinned: false };
       noteAttachment = null;
       commit(nextState, wasEditing ? 'Note updated.' : 'Note saved.');
     };
@@ -7054,7 +7137,7 @@ function bindEvents() {
     cancelEditNoteBtn.onclick = () => {
       captureNoteDrafts();
       editingNoteId = '';
-      noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+      noteDraft = { title: '', body: '', tags: '', subjectId: '', subjectName: '', pinned: false };
       renderApp();
     };
   }
@@ -7142,7 +7225,7 @@ function bindEvents() {
       if (!window.confirm(`Delete note "${note.title || 'Untitled note'}"?`)) return;
       if (editingNoteId === note.id) {
         editingNoteId = '';
-        noteDraft = { title: '', body: '', tags: '', subjectId: '', pinned: false };
+        noteDraft = { title: '', body: '', tags: '', subjectId: '', subjectName: '', pinned: false };
       }
       commit(extrasRecycleAdd(deleteNote(state, note.id), 'note', note, note.title || 'Untitled note'), 'Note moved to Recycle Bin.');
     };

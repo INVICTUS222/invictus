@@ -89,9 +89,163 @@ const SUBJECT_CATALOGUE_RAW = [
   ['Ardhamagadhi', ['Languages'], 'Language'], ['Sindhi', ['Languages'], 'Language'],
   ['Konkani', ['Languages'], 'Language'], ['Nepali', ['Languages'], 'Language'],
 ];
-const SUBJECT_CATALOGUE = SUBJECT_CATALOGUE_RAW.map(([name, streams, category]) => ({
-  name, streams, category, catalogueNote: 'Unverified starting list — check official rules.',
-}));
+// Step 41: world subject catalogue. Several hundred subjects across
+// school, college, university, professional, vocational, skill, arts
+// and sports study. Still an unverified starting list for board rules:
+// it never states what any board/college requires.
+const SUBJECT_WORLD_STREAMS = {
+  Language: ['Languages'], Mathematics: ['Science', 'Commerce', 'General / Other'],
+  Science: ['Science'], 'Computer Science & IT': ['Science', 'Skill-based'],
+  Engineering: ['Science', 'Vocational'], 'Medicine & Health': ['Science', 'Vocational'],
+  Commerce: ['Commerce'], 'Business & Management': ['Commerce', 'Vocational'],
+  'Finance & Accounting': ['Commerce'], Law: ['Arts / Humanities', 'Vocational'],
+  Humanities: ['Arts / Humanities'], 'Social Sciences': ['Arts / Humanities'],
+  'Arts & Design': ['Arts / Humanities', 'Skill-based'], 'Media & Communication': ['Arts / Humanities', 'Vocational'],
+  'Music & Performing Arts': ['Arts / Humanities', 'Skill-based'], Agriculture: ['Science', 'Vocational'],
+  'Vocational & Trades': ['Vocational'], 'Sports & Physical Education': ['General / Other', 'Skill-based'],
+  'Home Science': ['Science', 'Arts / Humanities'], Education: ['Arts / Humanities'],
+  'Philosophy & Religious Studies': ['Arts / Humanities'], General: ['General / Other'],
+  Skill: ['Skill-based'],
+};
+const SUBJECT_WORLD_RAW = {
+  Language: 'English Literature|English Language|Hindi Literature|Marathi Literature|Sanskrit Literature|Urdu Literature|Bengali Literature|Tamil Literature|Telugu Literature|Kannada Literature|Malayalam Literature|Punjabi Literature|Gujarati Literature|Odia Literature|Assamese Literature|Maithili|Bhojpuri|Rajasthani|Haryanvi|Chhattisgarhi|Dogri|Kashmiri|Manipuri|Bodo|Santali|Tulu|Kodava|French Literature|German Literature|Spanish Literature|Portuguese|Italian|Russian|Dutch|Swedish|Norwegian|Danish|Finnish|Polish|Czech|Slovak|Hungarian|Romanian|Bulgarian|Greek|Latin|Turkish|Persian Literature|Pashto|Hebrew|Yiddish|Armenian|Georgian|Azerbaijani|Kazakh|Uzbek|Tajik|Kyrgyz|Turkmen|Mongolian|Tibetan|Dzongkha|Sinhala|Burmese|Thai|Vietnamese|Khmer|Lao|Malay|Indonesian|Tagalog|Japanese Literature|Korean|Chinese Literature|Cantonese|Amharic|Swahili|Hausa|Yoruba|Igbo|Zulu|Xhosa|Afrikaans|Somali|Sign Language|Braille Literacy|Linguistics|Translation Studies|Creative Writing|Public Speaking and Debate',
+  Mathematics: 'Arithmetic|Algebra|Geometry|Trigonometry|Calculus|Pre-Calculus|Linear Algebra|Abstract Algebra|Number Theory|Probability|Statistics and Probability|Discrete Mathematics|Differential Equations|Integral Calculus|Multivariable Calculus|Real Analysis|Complex Analysis|Topology|Graph Theory|Combinatorics|Mathematical Logic|Set Theory|Vector Calculus|Numerical Methods|Operations Research|Actuarial Mathematics|Financial Mathematics|Applied Mathematics|Pure Mathematics|Further Mathematics|Mental Mathematics|Vedic Mathematics|Mathematical Modelling|Optimization|Cryptography Mathematics|Fractal Geometry|Non-Euclidean Geometry',
+  Science: 'Physics|Chemistry|Biology|General Science|Integrated Science|Earth Science|Environmental Studies|Astronomy|Astrophysics|Geology|Geography and Earth Science|Oceanography|Meteorology|Climate Science|Ecology|Botany|Zoology|Microbiology|Biochemistry|Biotechnology|Genetics|Molecular Biology|Cell Biology|Human Anatomy|Human Physiology|Organic Chemistry|Inorganic Chemistry|Physical Chemistry|Analytical Chemistry|Quantum Physics|Classical Mechanics|Thermodynamics|Electromagnetism|Optics|Nuclear Physics|Particle Physics|Relativity|Materials Science|Nanotechnology|Forensic Science|Food Science|Nutrition Science|Soil Science|Water Science|Renewable Energy|Space Science|Planetary Science|Evolutionary Biology|Marine Biology|Entomology|Ornithology|Herpetology|Ichthyology|Parasitology|Virology|Immunology|Pharmacology|Toxicology|Paleontology|Archaeological Science|Cognitive Science|Neuroscience|Quantum Chemistry|Polymer Science|Textile Science|Dairy Science|Poultry Science|Fisheries Science|Sericulture|Apiculture|Horticulture Science',
+  'Computer Science & IT': 'Computer Science|Information Technology|Information and Communication Technology|Programming|Python Programming|Java Programming|C Programming|C++ Programming|JavaScript|Web Development|Mobile App Development|Data Structures|Algorithms|Database Management|Operating Systems|Computer Networks|Cyber Security|Ethical Hacking|Artificial Intelligence|Machine Learning|Deep Learning|Data Science|Big Data|Cloud Computing|Internet of Things|Blockchain Technology|Robotics|Computer Graphics|Human Computer Interaction|Software Engineering|Software Testing|DevOps|System Administration|Network Administration|Digital Forensics|Cryptography|Quantum Computing|Natural Language Processing|Computer Vision|Game Development|UI UX Design|Graphic Design Technology|Animation Technology|Multimedia Technology|E-Commerce Technology|Information Systems|Management Information Systems|Computer Applications|Computer Fundamentals|Digital Literacy|Coding and Robotics|Data Analytics|Business Analytics|Geographic Information Systems|Embedded Systems|VLSI Design|Microprocessors|Digital Electronics|Analog Electronics|Signal Processing|Image Processing|Speech Processing|Compiler Design|Theory of Computation|Distributed Systems|Parallel Computing',
+  Engineering: 'Civil Engineering|Mechanical Engineering|Electrical Engineering|Electronics Engineering|Electronics and Telecommunication Engineering|Computer Engineering|Chemical Engineering|Biomedical Engineering|Aerospace Engineering|Aeronautical Engineering|Automobile Engineering|Marine Engineering|Mining Engineering|Petroleum Engineering|Metallurgical Engineering|Materials Engineering|Industrial Engineering|Production Engineering|Manufacturing Engineering|Structural Engineering|Geotechnical Engineering|Transportation Engineering|Environmental Engineering|Water Resources Engineering|Power Systems Engineering|Control Systems Engineering|Instrumentation Engineering|Mechatronics Engineering|Robotics Engineering|Agricultural Engineering|Food Technology Engineering|Textile Engineering|Polymer Engineering|Ceramic Engineering|Nuclear Engineering|Renewable Energy Engineering|Construction Engineering|Surveying|Engineering Drawing|Engineering Mechanics|Thermodynamics Engineering|Fluid Mechanics|Strength of Materials|Machine Design|Heat Transfer|Refrigeration and Air Conditioning|Internal Combustion Engines|Electrical Machines|Power Electronics|Digital Signal Processing Engineering|VLSI Engineering|Embedded Engineering|Safety Engineering|Fire Engineering|Railway Engineering|Bridge Engineering|Dam Engineering|Irrigation Engineering|Coastal Engineering|Ocean Engineering|Systems Engineering|Quality Engineering|Reliability Engineering',
+  'Medicine & Health': 'Medicine|Anatomy|Physiology|Biochemistry Medicine|Pathology|Microbiology Medicine|Pharmacology Medicine|Forensic Medicine|Community Medicine|Internal Medicine|Surgery|Pediatrics|Obstetrics and Gynecology|Orthopedics|Ophthalmology|ENT|Dermatology|Psychiatry|Radiology|Anesthesiology|Emergency Medicine|Cardiology|Neurology|Nephrology|Gastroenterology|Pulmonology|Endocrinology|Oncology|Hematology|Rheumatology|Urology|Neurosurgery|Plastic Surgery|Dental Surgery|Dentistry|Orthodontics|Prosthodontics|Periodontics|Oral Surgery|Nursing|Midwifery|Pharmacy|Pharmaceutics|Pharmaceutical Chemistry|Pharmacognosy|Physiotherapy|Occupational Therapy|Speech Therapy|Audiology|Optometry|Radiography|Medical Laboratory Technology|Operation Theatre Technology|Dialysis Technology|Respiratory Therapy|Nutrition and Dietetics|Public Health|Epidemiology|Health Administration|Hospital Administration|Ayurveda|Homeopathy|Unani Medicine|Siddha Medicine|Yoga Therapy|Naturopathy|Veterinary Medicine|Animal Husbandry|Dental Hygiene|Emergency Medical Technology|Paramedical Science|Biomedical Science|Clinical Psychology|Health Education|First Aid',
+  Commerce: 'Accountancy|Book Keeping and Accountancy|Book Keeping|Business Studies|Organisation of Commerce and Management|Secretarial Practice|Economics|Business Economics|Microeconomics|Macroeconomics|International Economics|Development Economics|Agricultural Economics|Industrial Economics|Labour Economics|Public Finance|Monetary Economics|Econometrics|Commerce|Trade and Commerce|Business Organisation|Business Management|Office Management|Stenography|Typewriting|Shorthand|Commercial Arithmetic|Business Communication|Commercial Law|Company Law|Contract Law|Consumer Protection|Marketing Management|Sales Management|Retail Management|Wholesale Trade|Import Export|Foreign Trade|Logistics Management|Supply Chain Management|Inventory Management|Entrepreneurship Development|Small Business Management|Co-operative Studies|Banking and Finance|Insurance Studies|Stock Market|Share Market|Mutual Funds|Investment Management|Personal Finance|Business Ethics|Corporate Governance|Business Statistics|Quantitative Techniques|Operations Management|Production Management|Quality Management|Project Management|Event Management|Tourism Management|Hotel Management|Hospitality Management|Aviation Management|Shipping Management|Real Estate Management',
+  'Business & Management': 'Management|Principles of Management|Human Resource Management|Marketing|Digital Marketing|Brand Management|Advertising|Public Relations|Customer Relationship Management|Business Administration|International Business|Strategic Management|Organizational Behaviour|Leadership Studies|Entrepreneurship|Innovation Management|Technology Management|Knowledge Management|Change Management|Conflict Management|Time Management|Stress Management|Negotiation Skills|Business Analytics Management|Retail Business|E-Business|Family Business Management|Non-Profit Management|Sports Management|Healthcare Management|Education Management|Agribusiness Management|Rural Management|Urban Management|Disaster Management|Risk Management|Insurance Management|Bank Management|Financial Management|Working Capital Management|Capital Budgeting|Corporate Finance|International Finance|Behavioural Finance|Microfinance|Rural Banking|Co-operative Banking|Central Banking|Investment Banking|Portfolio Management|Derivatives|Futures and Options|Commodity Markets|Foreign Exchange|Treasury Management|Credit Management|Loan Management',
+  'Finance & Accounting': 'Financial Accounting|Cost Accounting|Management Accounting|Corporate Accounting|Partnership Accounting|Company Accounts|Bank Accounting|Insurance Accounting|Taxation|Income Tax|Goods and Services Tax|Indirect Tax|Direct Tax|International Taxation|Auditing|Internal Audit|Statutory Audit|Forensic Accounting|Accounting Standards|Financial Reporting|Financial Statement Analysis|Ratio Analysis|Cash Flow Management|Fund Flow Analysis|Budgeting|Cost Control|Standard Costing|Marginal Costing|Activity Based Costing|Payroll Accounting|Tally Accounting|Computerised Accounting|Accounting Software|Chartered Accountancy Studies|Cost and Management Accountancy|Company Secretary Studies|Actuarial Science|Financial Planning|Wealth Management|Retirement Planning|Estate Planning',
+  Law: 'Law|Constitutional Law|Criminal Law|Civil Law|Contract Law Studies|Company Law Studies|Labour Law|Industrial Law|Tax Law|International Law|Human Rights Law|Environmental Law|Consumer Law|Intellectual Property Law|Cyber Law|Family Law|Property Law|Administrative Law|Jurisprudence|Legal Studies|Business Law Studies|Banking Law|Insurance Law|Competition Law|Arbitration Law|Maritime Law|Aviation Law|Space Law|Media Law|Medical Law|Sports Law|Real Estate Law|Immigration Law|Criminal Procedure|Civil Procedure|Evidence Law|Legal Drafting|Legal Research|Moot Court|Alternative Dispute Resolution',
+  Humanities: 'History|Ancient History|Medieval History|Modern History|Indian History|World History|Art History|Cultural History|Military History|Economic History|Geography|Physical Geography|Human Geography|Political Geography|Urban Geography|Rural Geography|Political Science|International Relations|Public Administration|Governance Studies|Sociology|Anthropology|Archaeology|Philosophy|Ethics|Logic|Psychology|Education|Library and Information Science|Museology|Heritage Studies|Cultural Studies|Gender Studies|Women Studies|Dalit Studies|Tribal Studies|Peace Studies|Conflict Studies|Development Studies|Rural Development|Urban Studies|Population Studies|Demography|Social Work|Community Development|Human Rights Studies|Journalism|Mass Communication|Media Studies|Film Studies|Literature|Comparative Literature|English Literature Studies|Hindi Literature Studies|Marathi Literature Studies|Classical Studies|Religious Studies|Theology|Islamic Studies|Hindu Studies|Buddhist Studies|Jain Studies|Sikh Studies|Christian Studies|Comparative Religion|Mythology|Folklore Studies',
+  'Social Sciences': 'Sociology Studies|Social Psychology|Industrial Psychology|Clinical Psychology Studies|Counselling Psychology|Child Psychology|Educational Psychology|Organizational Psychology|Behavioural Science|Criminology|Penology|Victimology|Forensic Psychology|Political Economy|Public Policy|Social Policy|Welfare Studies|Child Development|Family Studies|Gerontology|Disability Studies|Migration Studies|Refugee Studies|Security Studies|Strategic Studies|Defence Studies|Military Science|Police Science|Fire Safety Studies|Disaster Studies|Environmental Studies Social|Climate Policy|Sustainable Development|Gender and Development|Rural Sociology|Urban Sociology|Industrial Sociology|Medical Sociology|Political Sociology|Sociology of Education|Research Methodology|Social Research|Survey Methods|Qualitative Research|Quantitative Research',
+  'Arts & Design': 'Fine Arts|Drawing|Painting|Sculpture|Printmaking|Ceramics|Pottery|Textile Design|Fashion Design|Interior Design|Product Design|Industrial Design|Graphic Design|Visual Communication|Illustration|Animation|Photography|Videography|Film Making|Cinematography|Video Editing|Audio Editing|Sound Design|Web Design|Game Design|User Experience Design|User Interface Design|Design Thinking|Architecture|Landscape Architecture|Urban Design|Town Planning|Regional Planning|Fashion Technology|Garment Construction|Pattern Making|Jewellery Design|Accessory Design|Furniture Design|Toy Design|Packaging Design|Exhibition Design|Stage Design|Costume Design|Makeup Artistry|Hair Styling|Beauty Culture|Calligraphy|Typography|Cartooning|Comic Art|Digital Art|3D Modelling|Visual Effects|Motion Graphics',
+  'Media & Communication': 'Journalism Studies|Print Journalism|Broadcast Journalism|Digital Journalism|Photo Journalism|Sports Journalism|Business Journalism|Political Journalism|Television Production|Radio Production|Podcast Production|Content Writing|Copywriting|Script Writing|Screenwriting|Advertising Studies|Public Relations Studies|Corporate Communication|Development Communication|Health Communication|Science Communication|Social Media Management|Influencer Marketing|Search Engine Optimization|Content Marketing|Email Marketing|Affiliate Marketing|Media Management|Media Law Studies|Media Ethics|Communication Skills|Interpersonal Communication|Mass Media|New Media|Documentary Film|Short Film Making|News Anchoring|Radio Jockeying|Voice Over Artistry|Dubbing Artistry',
+  'Music & Performing Arts': 'Music|Vocal Music|Instrumental Music|Classical Music|Hindustani Classical Music|Carnatic Music|Western Classical Music|Folk Music|Popular Music|Music Theory|Music Composition|Music Production|Sound Engineering|Audio Engineering|Tabla|Harmonium|Piano|Guitar|Violin|Flute|Sitar|Veena|Mridangam|Keyboard Instruments|Drums|Singing|Dance|Classical Dance|Bharatanatyam|Kathak|Kathakali|Kuchipudi|Odissi|Manipuri Dance|Mohiniyattam|Folk Dance|Contemporary Dance|Hip Hop Dance|Ballet|Drama|Theatre|Acting|Direction|Stagecraft|Puppetry|Mime|Stand-up Comedy|Magic Performance|Circus Arts',
+  Agriculture: 'Agriculture|Agronomy|Horticulture|Plant Breeding|Plant Pathology|Entomology Agriculture|Soil Science Agriculture|Irrigation Science|Crop Production|Vegetable Science|Fruit Science|Floriculture|Plantation Crops|Seed Technology|Agricultural Economics Studies|Agricultural Extension|Agricultural Marketing|Agribusiness|Farm Management|Organic Farming|Natural Farming|Precision Farming|Smart Farming|Hydroponics|Aquaponics|Mushroom Cultivation|Beekeeping|Sericulture Studies|Dairy Farming|Poultry Farming|Goat Farming|Fish Farming|Aquaculture|Animal Nutrition|Animal Breeding|Veterinary Science|Forestry|Agroforestry|Silviculture|Wood Science|Agricultural Biotechnology|Agricultural Engineering Studies|Food Processing|Post Harvest Technology|Cold Storage Management',
+  'Vocational & Trades': 'Electrician Trade|Fitter Trade|Welder Trade|Plumber Trade|Carpenter Trade|Mason Trade|Painter Trade|Mechanic Motor Vehicle|Mechanic Diesel|Refrigeration Mechanic|Air Conditioning Mechanic|Electronics Mechanic|Instrument Mechanic|Turner Trade|Machinist Trade|Tool and Die Making|Sheet Metal Work|Foundry Technology|Blacksmithing|Tailoring|Cutting and Sewing|Embroidery|Weaving|Knitting|Leather Technology|Footwear Technology|Printing Technology|Book Binding|Paper Technology|Rubber Technology|Plastic Technology|Paint Technology|Chemical Plant Operation|Petroleum Refining|Mining Technology|Surveying Trade|Draftsmanship|Civil Drafting|Mechanical Drafting|Electrical Drafting|Computer Operator|Data Entry Operation|Stenography English|Stenography Hindi|Secretarial Practice Vocational|Office Assistant|Front Office Management|Housekeeping|Food and Beverage Service|Bakery and Confectionery|Cookery|Catering Technology|Bartending|Travel Agency Operation|Tour Guiding|Ticketing|Logistics Operation|Warehouse Management|Retail Sales|Customer Service|Call Centre Operation|Beauty Therapy|Hair Dressing|Spa Therapy|Fitness Training|Yoga Instruction|Driving|Heavy Vehicle Driving|Crane Operation|Forklift Operation|Welding Inspection|Quality Inspection|Safety Supervision|Fire Fighting|Security Services',
+  'Sports & Physical Education': 'Physical Education|Sports Science|Sports Coaching|Athletics|Cricket|Football|Basketball|Volleyball|Badminton|Table Tennis|Tennis|Hockey|Kabaddi|Kho Kho|Wrestling|Boxing|Judo|Karate|Taekwondo|Kung Fu|Martial Arts|Swimming|Diving|Rowing|Canoeing|Sailing|Surfing|Skating|Ice Skating|Skiing|Mountaineering|Rock Climbing|Trekking|Cycling|Running|Marathon Training|Weightlifting|Powerlifting|Bodybuilding|Gymnastics|Yoga Studies|Meditation|Chess|Carrom|Bridge Card Game|Esports|Sports Nutrition|Sports Psychology|Sports Medicine|Sports Management Studies|Sports Journalism Studies|Adventure Sports|Archery|Shooting Sport|Fencing|Golf|Rugby|Baseball|Softball|Handball|Netball|Squash|Billiards|Snooker|Bowling',
+  'Home Science': 'Home Science|Food and Nutrition|Human Development|Family Resource Management|Textiles and Clothing|Home Management|Child Care|Early Childhood Care|Parenting Education|Consumer Education|Interior Decoration|Meal Planning|Diet Planning|Food Preservation|Food Safety|Household Management|Laundry Science|Garment Care|Embroidery and Needlework|Knitting and Crochet|Home Nursing|First Aid Home|Family Health|Adolescent Health|Women Health|Elderly Care|Disability Care|Community Nutrition|Public Nutrition|Clinical Nutrition|Sports Nutrition Studies',
+  Education: 'Education Studies|Early Childhood Education|Primary Education|Secondary Education|Higher Education|Special Education|Inclusive Education|Adult Education|Distance Education|Online Education|Educational Technology|Curriculum Studies|Pedagogy|Teaching Methodology|Classroom Management|Educational Psychology Studies|Educational Administration|Educational Leadership|Teacher Education|Physical Education Teaching|Language Teaching|Mathematics Teaching|Science Teaching|Social Science Teaching|Computer Education|Value Education|Moral Education|Environmental Education Studies|Health Education Studies|Art Education Studies|Music Education|Vocational Education|Technical Education|Professional Education|Research in Education|Educational Measurement|Educational Evaluation|Guidance and Counselling|Career Counselling|School Counselling',
+  'Philosophy & Religious Studies': 'Philosophy Studies|Indian Philosophy|Western Philosophy|Ethics Studies|Logic Studies|Metaphysics|Epistemology|Aesthetics|Political Philosophy|Philosophy of Science|Philosophy of Mind|Philosophy of Language|Existentialism|Vedanta|Yoga Philosophy|Samkhya Philosophy|Nyaya Philosophy|Vaisheshika Philosophy|Mimamsa Philosophy|Charvaka Philosophy|Buddhist Philosophy|Jain Philosophy|Sikh Philosophy|Islamic Philosophy|Christian Philosophy|Theology Studies|Comparative Theology|Spirituality Studies|Meditation Studies|Mindfulness Studies',
+  General: 'General Knowledge Studies|Current Affairs|Aptitude Studies|Reasoning Ability|Logical Reasoning|Verbal Reasoning|Non-Verbal Reasoning|Quantitative Aptitude|Data Interpretation|General Studies|Civil Services Studies|Competitive Exam Studies|Olympiad Studies|Scholarship Exam Studies|Entrance Exam Studies|Interview Skills|Group Discussion|Personality Development|Communication Skills Studies|Soft Skills|Life Skills Studies|Study Skills|Memory Techniques|Speed Reading|Handwriting Improvement|Typing Skills|Computer Typing|General Awareness|Environmental Awareness|Digital Awareness|Financial Awareness|Legal Awareness|Health Awareness',
+  Skill: 'Coding|Programming Skills|Web Development Skills|App Development Skills|Data Analysis Skills|Artificial Intelligence Skills|Machine Learning Skills|Digital Marketing Skills|Content Creation|Video Creation|Photo Editing|Graphic Designing|Presentation Skills|Excel Skills|Spreadsheet Skills|Word Processing|PowerPoint Skills|Internet Skills|Online Safety|Cyber Safety|Entrepreneurship Skills|Business Skills|Sales Skills|Marketing Skills|Leadership Skills|Teamwork Skills|Problem Solving|Critical Thinking|Creative Thinking|Design Thinking Skills|Innovation Skills|Research Skills|Writing Skills|Reading Skills|Listening Skills|Speaking Skills|Debate Skills|Negotiation Skills Studies|Cooking Skills|Baking Skills|Gardening Skills|Home Repair Skills|Car Maintenance|Bike Maintenance|First Aid Skills|Swimming Skills|Driving Skills',
+};
+const SUBJECT_WORLD_ALIASES = {
+  'Book Keeping & Accountancy': ['BK', 'Book Keeping', 'Accounts', 'Bookkeeping'],
+  'Organisation of Commerce & Management': ['OC', 'OCM', 'Organisation of Commerce'],
+  'Secretarial Practice': ['SP', 'Secretarial'],
+  'Computer Science': ['CS', 'Comp Sci'],
+  'Information Technology': ['IT', 'Info Tech'],
+  'Mathematics': ['Maths', 'Math'],
+  'Physical Education': ['PE', 'PT', 'Physical Training'],
+  'Environmental Science': ['EVS', 'Environment'],
+  'Business Studies': ['BS', 'Business'],
+  'Accountancy': ['Accounts', 'Acc'],
+  'Economics': ['Eco', 'Econ'],
+  'English': ['Eng'],
+  'Hindi': ['Hin'],
+  'Marathi': ['Mar'],
+  'Artificial Intelligence': ['AI'],
+  'Machine Learning': ['ML'],
+  'Data Science': ['DS'],
+  'Goods and Services Tax': ['GST'],
+  'Income Tax': ['IT Tax', 'Tax'],
+  'Human Resource Management': ['HR', 'HRM'],
+  'UI UX Design': ['UI/UX', 'UX', 'UI'],
+  'Search Engine Optimization': ['SEO'],
+  'General Knowledge': ['GK'],
+  'Information and Communication Technology': ['ICT'],
+  'Electronics and Telecommunication Engineering': ['ENTC', 'E&TC', 'EXTC'],
+  'Obstetrics and Gynecology': ['OBGY', 'Gynaecology'],
+  'Ear Nose Throat': ['ENT'],
+  'ENT': ['Ear Nose Throat'],
+  'Chartered Accountancy Studies': ['CA'],
+  'Company Secretary Studies': ['CS Course'],
+  'Cost and Management Accountancy': ['CMA'],
+};
+const SUBJECT_CATALOGUE = (() => {
+  const byName = new Map();
+  const add = (name, streams, category) => {
+    const key = subjectNormalizeName(name);
+    if (!key) return;
+    const aliases = SUBJECT_WORLD_ALIASES[name] || [];
+    if (byName.has(key)) {
+      const entry = byName.get(key);
+      entry.streams = [...new Set([...entry.streams, ...streams])];
+      entry.aliases = [...new Set([...(entry.aliases || []), ...aliases])];
+      return;
+    }
+    byName.set(key, { name, streams: [...streams], category, aliases: [...aliases],
+      catalogueNote: 'Unverified starting list — check official rules.' });
+  };
+  SUBJECT_CATALOGUE_RAW.forEach(([name, streams, category]) => add(name, streams, category));
+  Object.entries(SUBJECT_WORLD_RAW).forEach(([category, names]) => {
+    names.split('|').forEach((name) => add(name.trim(), SUBJECT_WORLD_STREAMS[category] || ['General / Other'], category));
+  });
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+})();
+function subjectCatalogueCategories() {
+  return [...new Set(SUBJECT_CATALOGUE.map((e) => e.category))].sort();
+}
+function subjectCatalogueEntry(name) {
+  const key = subjectNormalizeName(name);
+  return SUBJECT_CATALOGUE.find((e) => subjectNormalizeName(e.name) === key)
+    || SUBJECT_CATALOGUE.find((e) => (e.aliases || []).some((a) => subjectNormalizeName(a) === key))
+    || null;
+}
+function subjectResolveCatalogueName(name) {
+  const entry = subjectCatalogueEntry(name);
+  return entry ? entry.name : subjectClean(name, 120);
+}
+function subjectSearchCatalogue(query = '', { category = '', stream = '', limit = 80 } = {}) {
+  const q = subjectNormalizeName(query);
+  const scored = [];
+  for (const entry of SUBJECT_CATALOGUE) {
+    if (category && entry.category !== category) continue;
+    if (stream && !entry.streams.includes(stream)) continue;
+    if (!q) { scored.push([3, entry]); continue; }
+    const name = subjectNormalizeName(entry.name);
+    const aliases = (entry.aliases || []).map(subjectNormalizeName);
+    let score = -1;
+    if (name === q || aliases.includes(q)) score = 0;
+    else if (name.startsWith(q) || aliases.some((a) => a.startsWith(q))) score = 1;
+    else if (name.includes(q) || aliases.some((a) => a.includes(q))) score = 2;
+    else if (subjectNormalizeName(entry.category).includes(q)) score = 3;
+    if (score >= 0) scored.push([score, entry]);
+  }
+  return scored.sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name))
+    .slice(0, Math.max(1, limit)).map(([, entry]) => entry);
+}
+// Reuse by normalised name (alias-resolved), else create a real
+// subject record. Never deletes or archives anything; selecting an
+// archived subject unarchives it so it appears in My Subjects.
+function subjectEnsureInState(state, rawName, idFactory) {
+  const name = subjectResolveCatalogueName(rawName);
+  if (!name || subjectNormalizeName(name) === 'general / no subject'
+    || subjectNormalizeName(name) === 'general' || subjectNormalizeName(name) === 'no subject') {
+    return { state, subject: null, created: false };
+  }
+  const next = JSON.parse(JSON.stringify(state));
+  next.subjects = Array.isArray(next.subjects) ? next.subjects : [];
+  let subject = next.subjects.find((s) => subjectNormalizeName(s.name) === subjectNormalizeName(name));
+  let created = false;
+  if (!subject) {
+    const entry = subjectCatalogueEntry(name);
+    subject = {
+      id: idFactory(), name, note: '', attended: 0, total: 0, marks: [],
+      chapters: [], archived: false, code: '',
+      category: entry ? entry.category : 'Custom', teacher: '',
+      description: '', credits: 0,
+    };
+    next.subjects.push(subject);
+    created = true;
+  } else if (subject.archived) {
+    subject.archived = false;
+  }
+  return { state: next, subject, created };
+}
 
 function subjectNormalizeName(name) {
   return String(name || '').trim().toLocaleLowerCase().replace(/\s+/g, ' ');
@@ -100,11 +254,7 @@ function subjectClean(value, max = 300) {
   return String(value ?? '').trim().slice(0, max);
 }
 function subjectFilterCatalogue({ stream = '', query = '', category = '' } = {}) {
-  const q = subjectNormalizeName(query);
-  return SUBJECT_CATALOGUE.filter((entry) =>
-    (!stream || entry.streams.includes(stream)) &&
-    (!category || entry.category === category) &&
-    (!q || subjectNormalizeName(entry.name).includes(q)));
+  return subjectSearchCatalogue(query, { stream, category, limit: 10000 });
 }
 function subjectValidateDraft(draft) {
   const errors = [];
@@ -305,6 +455,8 @@ if (typeof module !== 'undefined' && module.exports) {
     SUBJECT_EXAM_TYPES, SUBJECT_CATALOGUE, subjectNormalizeName,
     subjectFilterCatalogue, subjectValidateDraft, subjectApplyCombination,
     subjectArchiveYear, subjectCombinationExport, subjectParseCombinationImport,
-    subjectRecommendations, subjectDashboardRows,
+    subjectRecommendations, subjectDashboardRows, SUBJECT_WORLD_RAW,
+    subjectCatalogueCategories, subjectCatalogueEntry,
+    subjectResolveCatalogueName, subjectSearchCatalogue, subjectEnsureInState,
   };
 }
