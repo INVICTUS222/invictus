@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'invictus-cache-';
-const CACHE_NAME = `${CACHE_PREFIX}v39`;
+const CACHE_NAME = `${CACHE_PREFIX}v40`;
 const APP_SHELL = [
   './',
   './index.html',
