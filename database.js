@@ -137,6 +137,10 @@ const INVICTUS_MAX_STRING_LENGTH = 10000;
 const INVICTUS_MAX_RECORD_BYTES = 100000;
 
 let invictusDbPromise = null;
+// Step 43: per-account IndexedDB spaces keyed by Firebase UID.
+// Guest/legacy space keeps the original database name and data.
+let invictusActiveDbName = INVICTUS_DB_NAME;
+let invictusAccountUid = null;
 let invictusInitPromise = null;
 let invictusWriteQueue = Promise.resolve();
 let invictusRevision = 0;
@@ -2281,7 +2285,7 @@ function invictusOpenDb() {
 
   const promise = new Promise((resolve, reject) => {
     let settled = false;
-    const request = globalThis.indexedDB.open(INVICTUS_DB_NAME, INVICTUS_DB_VERSION);
+    const request = globalThis.indexedDB.open(invictusActiveDbName, INVICTUS_DB_VERSION);
     request.onupgradeneeded = (event) => {
       const db = request.result;
       const createStore = (name, indexes = [], removeIndexes = []) => {
@@ -2508,7 +2512,9 @@ async function invictusInitializeInternal(options = {}) {
     return meta;
   }
 
-  const raw = invictusReadLegacyRaw();
+  // Legacy localStorage belongs to the guest space only; an account
+  // space starts clean and never auto-claims pre-account data.
+  const raw = invictusAccountUid ? null : invictusReadLegacyRaw();
   let initialSnapshot;
   let migratedFrom;
   let migrationWarnings = [];
@@ -2913,7 +2919,7 @@ async function invictusVerifyImportIntegrity(data) {
 
 const InvictusDB = {
   constants: {
-    databaseName: INVICTUS_DB_NAME,
+    get databaseName() { return invictusActiveDbName; },
     databaseVersion: INVICTUS_DB_VERSION,
     schemaVersion: INVICTUS_SCHEMA_VERSION,
     legacyStorageKey: INVICTUS_STORAGE_KEY,
@@ -2941,6 +2947,60 @@ const InvictusDB = {
   async loadState() {
     const snapshot = await invictusLoadSnapshot();
     return invictusSnapshotToLegacyState(snapshot);
+  },
+  // Step 43: switch the active IndexedDB space by Firebase UID
+  // (null = guest/legacy). Closes the current connection first.
+  async setAccountSpace(uid) {
+    const name = uid
+      ? `invictus-db-${String(uid).replace(/[^A-Za-z0-9_-]/g, '')}`
+      : INVICTUS_DB_NAME;
+    if (uid && name === 'invictus-db-') {
+      throw invictusError('Invalid account id.', 'INVALID_ACCOUNT');
+    }
+    if (name === invictusActiveDbName && invictusInitPromise) {
+      return { space: name, uid: invictusAccountUid, changed: false };
+    }
+    if (invictusDbPromise) {
+      try { (await invictusDbPromise).close(); } catch { /* reopen below */ }
+    }
+    invictusDbPromise = null;
+    invictusInitPromise = null;
+    invictusRevision = 0;
+    invictusActiveDbName = name;
+    invictusAccountUid = uid || null;
+    await invictusInitialize();
+    return { space: name, uid: invictusAccountUid, changed: true };
+  },
+  accountSpace() {
+    return { space: invictusActiveDbName, uid: invictusAccountUid };
+  },
+  // Read the guest/legacy space without switching (for explicit,
+  // confirmed import into an account; original stays untouched).
+  async readGuestState() {
+    if (!invictusAccountUid) return invictusLoadSnapshot()
+      .then((snapshot) => invictusSnapshotToLegacyState(snapshot));
+    const db = await new Promise((resolve, reject) => {
+      const request = globalThis.indexedDB.open(
+        INVICTUS_DB_NAME, INVICTUS_DB_VERSION);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ||
+        invictusError('Could not open guest data.'));
+    });
+    try {
+      const transaction = db.transaction(INVICTUS_ALL_STORES, 'readonly');
+      const done = invictusTransactionDone(transaction);
+      const requests = INVICTUS_ALL_STORES.map((store) =>
+        invictusRequestToPromise(transaction.objectStore(store).getAll()));
+      const [results] = await Promise.all([Promise.all(requests), done]);
+      const byStore = Object.fromEntries(INVICTUS_ALL_STORES
+        .map((store, i) => [store, results[i]]));
+      const snapshot = invictusEmptySnapshot();
+      for (const store of INVICTUS_DATA_STORES) {
+        snapshot[store] = invictusSortRecords(byStore[store]);
+      }
+      return invictusSnapshotToLegacyState(
+        invictusStripAppLock(snapshot));
+    } finally { db.close(); }
   },
   async saveState(state, { expectedRevision = invictusRevision } = {}) {
     await invictusInitialize();

@@ -11,6 +11,7 @@ const MORE_ITEMS = [
   { id: 'invictus-ai', label: 'INVICTUS AI', tab: 'notes', focusId: '' },
   { id: 'ai-study', label: 'AI Study System', tab: 'ai-study', focusId: '' },
   { id: 'global-edu', label: 'Global Education', tab: 'global-edu', focusId: '' },
+  { id: 'account', label: 'Account & Logout', tab: 'profile', focusId: 'section-account' },
   { id: 'progress', label: 'Progress', tab: 'progress', focusId: '' },
   { id: 'profile', label: 'Profile', tab: 'profile', focusId: '' },
   { id: 'notifications', label: 'Notifications', tab: 'notifications', focusId: '' },

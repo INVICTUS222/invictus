@@ -93,6 +93,36 @@ let accountConfirmDelete = false;
 let accountRememberMe = true;
 let accountTermsAccepted = false;
 let accountLegal = ''; // '' | 'terms' | 'privacy' (in-app readable text)
+// Step 43: per-account data spaces. activeSpaceUid tracks which
+// IndexedDB space is loaded (null = guest/legacy, never auto-claimed).
+let activeSpaceUid = null;
+let accountSpaceSwitching = false;
+async function switchAccountSpace(user) {
+  const uid = user?.uid || null;
+  if (uid === activeSpaceUid || accountSpaceSwitching) return;
+  accountSpaceSwitching = true;
+  try {
+    await queueAppOperation(async () => {
+      await InvictusDB.setAccountSpace(uid);
+      state = await InvictusDB.loadState();
+      confirmedState = state;
+      databaseRevision = await InvictusDB.getRevision();
+      activeSpaceUid = uid;
+      selectedSubjectId = state.subjects[0]?.id || '';
+      eduDraft = null; eduStep = 1;
+      appUnlocked = false; journalUnlocked = false;
+    });
+    if (user) {
+      accountRegistryRemember(window.localStorage, user);
+      setAppStatus(`Signed in as ${user.email}. Showing only this account's data on this device.`);
+    }
+  } catch (error) {
+    setAppStatus(`Could not switch account data space: ${error.message}`, true);
+  } finally {
+    accountSpaceSwitching = false;
+    if (state) renderApp();
+  }
+}
 let pinFailures = 0; let pinLockedUntil = 0;
 // Step 15 menu state. menuOpen shows the Main sections sheet;
 // pendingFocusId deep-links to a real section after navigation.
@@ -3474,7 +3504,9 @@ function renderAccountCard() {
       : `<span class="chip-row"><button type="button" class="btn-primary account-submit-inline" id="accountDashboardBtn" ${busy ? 'disabled' : ''}>Go to Today dashboard</button>
          <button type="button" class="btn-secondary" id="changePasswordBtn" ${busy ? 'disabled' : ''}>Change password</button>
          ${accountUser.emailVerified ? '' : `<button type="button" class="btn-secondary" id="resendVerificationBtn" ${busy ? 'disabled' : ''}>Resend verification email</button>`}
-         <button type="button" class="btn-secondary profile-signout" id="signOutBtn" ${busy ? 'disabled' : ''}>Sign out</button>
+         <button type="button" class="btn-secondary" id="switchAccountBtn" ${busy ? 'disabled' : ''}>Switch account</button>
+         <button type="button" class="btn-secondary" id="guestImportBtn" ${busy ? 'disabled' : ''}>Import guest/device data</button>
+         <button type="button" class="btn-secondary profile-signout" id="signOutBtn" ${busy ? 'disabled' : ''}>Logout</button>
          <button type="button" class="btn-secondary planner-delete" id="deleteAccountBtn" ${busy ? 'disabled' : ''}>Delete account</button></span>`;
     return `
     <section class="card profile-account" id="section-account" tabindex="-1" aria-label="Account">
@@ -3490,13 +3522,13 @@ function renderAccountCard() {
           <span>Cloud profile: ${escapeHtml(InvictusAuth.userDocPath(accountUser.uid))} (only you can access it)</span>
         </div>
       </div>
-      <p class="muted profile-note">Your INVICTUS data still lives on this device. Signing in did not upload or move it — cloud sync needs your separate approval later. Change password sends a secure Firebase reset link to your email; INVICTUS never sees or stores your password.</p>
+      <p class="muted profile-note">This account has its own private data space on this device (subjects, marks, tasks, notes, AI history and education profile). Other family accounts and guest data are separate and never shown here. Full-record cloud sync is not built; only your Firebase login and owner-only cloud profile exist online. Change password sends a secure Firebase reset link to your email; INVICTUS never sees or stores your password.</p>
       ${message}
       ${confirm}
     </section>`;
   }
 
-  const mode = ['welcome', 'login', 'signup', 'forgot'].includes(accountMode)
+  const mode = ['welcome', 'login', 'signup', 'forgot', 'switch'].includes(accountMode)
     ? accountMode : 'welcome';
   const submitLabel = busy
     ? 'Please wait…'
@@ -3556,7 +3588,17 @@ function renderAccountCard() {
         </div>
       </div>` : '';
 
-  const panelBody = mode === 'welcome' ? `
+  const knownAccounts = accountRegistryRead(window.localStorage);
+  const panelBody = mode === 'switch' ? `
+      <p class="account-intro">Choose an account. You must sign in with that account's own password every time — no private data is shown before sign-in.</p>
+      ${message}
+      <div class="account-welcome-actions">
+        ${knownAccounts.map((a) => `<button type="button" class="btn-secondary account-welcome-signin" data-switch-email="${escapeHtml(a.email)}">${escapeHtml(a.name || a.email)} · ${escapeHtml(a.email)}</button>`).join('') || '<p class="account-note">No saved accounts on this device yet.</p>'}
+        <button type="button" class="btn-primary account-submit" data-account-mode="login">Sign in another account</button>
+        <button type="button" class="btn-secondary account-welcome-signin" data-account-mode="signup">Create new account</button>
+        <button type="button" class="text-link account-forgot-link" data-account-mode="welcome">Back to Welcome</button>
+      </div>`
+    : mode === 'welcome' ? `
       <p class="account-intro">INVICTUS brings your academics, planner, habits, goals and AI Study tools into one private, premium place — local-first on this device, with an optional real account.</p>
       ${ui.status === 'not-connected'
         ? `<div class="account-blocked" role="note"><strong>Firebase setup needed before accounts can work.</strong>
@@ -3565,6 +3607,7 @@ function renderAccountCard() {
       <div class="account-welcome-actions">
         <button type="button" class="btn-primary account-submit" data-account-mode="signup" ${busy ? 'disabled' : ''}>Create Your Account</button>
         <button type="button" class="btn-secondary account-welcome-signin" data-account-mode="login" ${busy ? 'disabled' : ''}>Sign In</button>
+        <button type="button" class="btn-secondary account-welcome-signin" data-account-mode="switch" ${busy ? 'disabled' : ''}>Switch account</button>
         <button type="button" class="text-link account-forgot-link" id="accountContinueBtn">Continue without an account</button>
       </div>
       <p class="account-note">No account is required to use INVICTUS on this device. Your data stays here either way.</p>`
@@ -3739,6 +3782,7 @@ async function handleAccountSubmit(event) {
         Boolean(result.warning));
     }
     if (mode === 'signup' || mode === 'login') {
+      await switchAccountSpace(accountUser);
       // Authenticated users land on the Today dashboard.
       setAppStatus(accountMessage, accountMessageIsError);
       activeTab = 'home';
@@ -3957,7 +4001,7 @@ function renderProfile() {
       <h3 class="menu-more-title">Account & profile</h3>
       <div class="profile-setting-row">
         <div><strong>Account</strong><span>${accountUser ? `Signed in as ${escapeHtml(accountUser.email)}` : accountConfigured ? 'Signed out' : 'Not connected — Firebase setup needed (see Account below)'}</span></div>
-        <button type="button" class="btn-secondary" data-scroll-to="section-account">Open account</button>
+        <span class="chip-row"><button type="button" class="btn-secondary" data-scroll-to="section-account">Open account</button>${accountUser ? '<button type="button" class="btn-secondary" id="settingsLogoutBtn">Logout</button>' : ''}</span>
       </div>
       <div class="profile-setting-row">
         <div><strong>Profile</strong><span>${escapeHtml(profile.name)}${profile.studentId ? ` · ID ${escapeHtml(profile.studentId)}` : ''} — name, picture, class, subjects and goals</span></div>
@@ -7823,6 +7867,38 @@ function bindEvents() {
       renderApp();
     };
   }
+  const switchAccountBtn = document.getElementById('switchAccountBtn');
+  if (switchAccountBtn) switchAccountBtn.onclick = async () => {
+    if (!window.confirm('Switch account? You will be signed out and must sign in with the other account password. Nothing is deleted.')) return;
+    await handleAccountLogout();
+    accountMode = 'switch'; renderApp();
+  };
+  document.querySelectorAll('[data-switch-email]').forEach((btn) => {
+    btn.onclick = () => {
+      accountEmailDraft = btn.dataset.switchEmail;
+      accountMode = 'login'; renderApp();
+      document.getElementById('accountPasswordInput')?.focus();
+    };
+  });
+  const guestImportBtn = document.getElementById('guestImportBtn');
+  if (guestImportBtn) guestImportBtn.onclick = async () => {
+    if (accountBusy || !accountUser) return;
+    try {
+      const guest = await InvictusDB.readGuestState();
+      const plan = accountGuestImportPlan(guest, state);
+      if (!window.confirm(`Import guest/device data into ${accountUser.email}?\nGuest: ${plan.guest.subjects} subjects, ${plan.guest.tasks} tasks, ${plan.guest.notes} notes.\n${plan.warning}`)) return;
+      commit(guest, 'Guest data copied into your account. Original guest data preserved.');
+    } catch (error) {
+      setAccountMessage(`Guest import failed: ${error.message}`, true);
+      renderApp();
+    }
+  };
+  const settingsLogoutBtn = document.getElementById('settingsLogoutBtn');
+  if (settingsLogoutBtn) settingsLogoutBtn.onclick = () => {
+    accountConfirmLogout = true; pendingFocusId = 'section-account';
+    renderApp();
+    document.getElementById('section-account')?.scrollIntoView({ block: 'start' });
+  };
   const accountLogoutCancelBtn =
     document.getElementById('accountLogoutCancelBtn');
   if (accountLogoutCancelBtn) {
@@ -8336,6 +8412,7 @@ async function initializeApp() {
   try {
     state = await loadInvictusDb();
     confirmedState = state;
+    if (accountUser) await switchAccountSpace(accountUser);
     databaseRevision = await InvictusDB.getRevision();
     selectedSubjectId = state.subjects[0]?.id || '';
     recoveryInfo = null;
@@ -8390,7 +8467,9 @@ if (globalThis.InvictusAuth?.onAuthState) {
     accountConfigured = info?.configured === true;
     accountUser = user;
     if (!user) accountConfirmLogout = false;
-    if (state) renderApp();
+    // Step 43: load only this account's data space (guest if signed out).
+    if (state) switchAccountSpace(user);
+    else if (user) accountRegistryRemember(window.localStorage, user);
   });
 }
 
