@@ -1,15 +1,28 @@
-# INVICTUS — Firebase setup for HARI (Step 13 accounts)
+# INVICTUS — Firebase setup for HARI (Steps 13/35/36 accounts)
 
-Accounts are **not live yet**. The app already has the sign-up / login /
-logout / forgot-password screens and the integration code (`auth.js`),
-but they stay blocked — honestly labelled "Not connected" — until your
-own Firebase project config is added. INVICTUS keeps working fully
-local-only in the meantime, and your data on this phone is not moved
-anywhere by signing in. Moving local data to the cloud is a separate
-step that needs your approval first.
+## Status (2027-01-01)
 
-You can do all of this on your iPhone in Safari. It is free (Spark
-plan). Take it slowly, one step at a time.
+Console setup is **completed** and the config is integrated locally in
+Step 36, but this is **not published yet** and live signup/login has
+**not** been tested on a phone yet. Do not claim live login works
+until HARI approves publishing Steps 35+36 and a real iPhone/Android
+sign-up → log out → log in → forgot-password test passes.
+
+Completed in the Firebase console on 2027-01-01 (free Spark plan):
+
+- Project `invictus-e9529` created.
+- Web app "INVICTUS web" registered (no Firebase Hosting); its public
+  web config is in `firebase-config.js`.
+- Authentication → Email/Password enabled (email link disabled).
+- Authorised domain `invictus222.github.io` added.
+- Firestore Database created: Standard edition, `asia-south1`
+  (Mumbai), production mode.
+- Owner-only rules from `firestore.rules` published.
+- No test user was created.
+
+Your data on this phone is not moved anywhere by signing in. Moving
+local data to the cloud is a separate step that needs your approval
+first.
 
 ## Safety first
 
@@ -20,37 +33,14 @@ plan). Take it slowly, one step at a time.
 - Never download or share a **service-account / private key** file.
   INVICTUS never needs one.
 
-## Steps
+## Next step (needs HARI's approval)
 
-1. Open **console.firebase.google.com** in Safari and sign in with your
-   Google account.
-2. Tap **Create a project** (or "Add project"). Name it e.g.
-   `invictus-hari`. Google Analytics is optional — you can turn it off.
-   Wait for the project to finish creating.
-3. On the project home, tap the **web icon `</>`** ("Add app" → Web).
-   Nickname it `INVICTUS web`. Do **not** tick Firebase Hosting.
-   Tap **Register app**.
-4. Firebase shows a `firebaseConfig` code block. **Copy the whole
-   block and send it to Muse** (config only — never your password).
-   Muse pastes it into `firebase-config.js`, replacing the
-   `REPLACE_WITH_HARI_CONFIG` nulls, and bumps the offline cache.
-   Then tap **Continue to console**.
-5. Turn on email login: left menu **Build → Authentication → Get
-   started → Sign-in method → Email/Password → Enable → Save.**
-6. Add the website domain: **Authentication → Settings → Authorised
-   domains → Add domain →** type `invictus222.github.io` **→ Add.**
-   (Without this, login on the published site is refused.)
-7. Create the database: **Build → Firestore Database → Create
-   database →** choose a location near you (e.g. Mumbai `asia-south1`
-   if offered) **→ Start in production mode → Create.**
-8. Paste the security rules: **Firestore Database → Rules** tab →
-   delete what is there → paste the full contents of
-   **`firestore.rules`** from this repo → **Publish.**
-   These rules mean: each signed-in user can touch only their own
-   `users/{their-id}` document. Nobody else can read it.
-9. Tell Muse "Firebase is ready" and approve publishing. Then test on
-   your iPhone: Profile → Account → Sign up with your email, log out,
-   log in again, and try **Forgot password** to see the reset email.
+1. HARI approves publishing Steps 35+36.
+2. After publishing, test on iPhone (and Android if possible):
+   Profile → Account → Sign up with your email, verify email if asked,
+   log out, log in again, and try **Forgot password** to see the
+   reset email.
+3. Report exactly what worked and any error message shown.
 
 ## What happens after setup
 

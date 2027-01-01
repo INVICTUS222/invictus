@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'invictus-cache-';
-const CACHE_NAME = `${CACHE_PREFIX}v36`;
+const CACHE_NAME = `${CACHE_PREFIX}v37`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -24,10 +24,9 @@ const APP_SHELL = [
   './master-ui.js',
   './ai.js',
   './settings.js',
-  // Step 13: auth.js + the placeholder firebase-config.js (all-null,
-  // REPLACE_WITH_HARI_CONFIG). Only public web config identifiers may
-  // ever go in that file — never a password or private key — and the
-  // cache version must be bumped when HARI's real config is added.
+  // Step 36: auth.js + firebase-config.js with HARI's real public web
+  // config (project invictus-e9529). Only public web config identifiers
+  // may ever go in that file — never a password or private key.
   './firebase-config.js',
   './auth.js',
   './app.js',

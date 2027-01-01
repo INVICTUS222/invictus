@@ -1,11 +1,10 @@
 /*
- * Step 13 — Firebase web configuration placeholder.
+ * Step 36 — Firebase web configuration for HARI's INVICTUS project.
  *
- * REPLACE_WITH_HARI_CONFIG
- *
- * This file intentionally contains NO real Firebase project values yet.
- * HARI: after creating your own Firebase project (see FIREBASE-SETUP.md),
- * the real web-app config object goes here in place of the nulls below.
+ * Console setup completed 2027-01-01: project invictus-e9529, Web app
+ * "INVICTUS web", Email/Password sign-in enabled, authorised domain
+ * invictus222.github.io, Firestore (asia-south1, production mode) with
+ * the owner-only rules from firestore.rules published.
  *
  * Safety rules:
  * - Only the public Firebase *web* config identifiers belong here
@@ -15,18 +14,15 @@
  *   other secret in this file or anywhere else in INVICTUS.
  * - Security comes from Firebase Authentication plus the owner-only
  *   Firestore rules in firestore.rules — not from hiding this config.
- * - While every value below is null, INVICTUS stays fully local-only:
- *   the account screen explains that setup is needed, no account or
- *   session is created, and the Firebase SDK is never even downloaded.
- * - After pasting a real config, bump the service-worker cache version
- *   in service-worker.js so phones pick the new file up promptly.
+ * - Signing in does not move local IndexedDB data to the cloud; cloud
+ *   sync/migration is a separate step needing HARI's approval first.
  */
 globalThis.INVICTUS_FIREBASE_CONFIG = {
-  apiKey: null, // REPLACE_WITH_HARI_CONFIG
-  authDomain: null, // REPLACE_WITH_HARI_CONFIG
-  projectId: null, // REPLACE_WITH_HARI_CONFIG
-  storageBucket: null, // REPLACE_WITH_HARI_CONFIG (optional)
-  messagingSenderId: null, // REPLACE_WITH_HARI_CONFIG (optional)
-  appId: null, // REPLACE_WITH_HARI_CONFIG
-  measurementId: null, // REPLACE_WITH_HARI_CONFIG (optional)
+  apiKey: "AIzaSyDzgVDfTz3YA6jtrHsD54uaYg1bQUeWAJ0",
+  authDomain: "invictus-e9529.firebaseapp.com",
+  projectId: "invictus-e9529",
+  storageBucket: "invictus-e9529.firebasestorage.app",
+  messagingSenderId: "594050279226",
+  appId: "1:594050279226:web:4675b74ab3e7eeff879203",
+  measurementId: "G-P9BF5D8QZD",
 };

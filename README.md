@@ -9,12 +9,15 @@ budget and profile, in a premium dark purple/black design.
 
 - Vanilla HTML, CSS and JavaScript. No framework, no build step.
 - Local-first: all data stays on the device in IndexedDB.
-- Accounts (Step 13): sign-up / login / logout / forgot-password UI and
-  Firebase Auth + Firestore integration code are ready, but no Firebase
-  project is connected yet (`firebase-config.js` is an all-null
-  placeholder), so accounts are honestly blocked and the app remains
-  fully local-only. See `FIREBASE-SETUP.md` and `firestore.rules`.
-  Signing in never moves local data to the cloud by itself.
+- Accounts (Steps 13/35/36): sign-up / login / logout / forgot-password
+  with Firebase Auth + Firestore. HARI's Firebase project
+  `invictus-e9529` was set up on 2027-01-01 (Email/Password enabled,
+  authorised domain `invictus222.github.io`, Firestore asia-south1
+  production mode, owner-only rules published) and its public web
+  config is in `firebase-config.js`. Live signup/login still needs a
+  real phone test after publishing. See `FIREBASE-SETUP.md` and
+  `firestore.rules`. Signing in never moves local data to the cloud
+  by itself.
 - Installable PWA (manifest + service worker) with offline app shell.
 - Export/import backup with preview, confirmation and rollback in Profile.
 - INVICTUS AI is local generators over HARI's shared categories only.
